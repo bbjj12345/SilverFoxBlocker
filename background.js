@@ -3321,6 +3321,239 @@ function _dlBlProtected(host, settings) {
   return false;
 }
 // 记一次拦截：只记「下载文件所在的注册域名」（载荷域名），落地页域名仅作来源元数据留档
+// ===== 自动学习下载黑名单：统一入库入口（2026-11-29，v1.16.13）=====
+// 背景：银狐的「立即下载」按钮指向的是**同源跳转端点**，例如
+//   https://deepseek-nf.com/go/event?type=download&t=eyJ1IjoiaHR0cHM6Ly93d3cubmIxZDV2LmNvbS9kc2x1YyJ9
+// 真实分发域藏在 t 的 base64 JSON 里（{"u":"https://www.nb1d5v.com/dsluc"}），DOM 与下载项 url 都看不到。
+// 旧实现有四个入库点，只有 _resolverEnd 做了同域过滤，其余三处直接 parseHost(url) 入库：
+//   cancelDownload / sf-record-blocked-download / 判危挂起下载 —— 于是把「落地页自己」学成了载荷域
+//   （实测 deepseek-nf.com 反复被记，真正的 nb1d5v.com 一条都进不来，还占掉了去重位）。
+// 现在四条路径统一走 _dlLearn：先尝试从 token 解出真实目标（纯本地解码、不需要网络，两家浏览器都成立），
+// 解不出再按「同注册域 / 跳转端点」判定该不该记。判定过程同时打到控制台与 storage.local，便于自检。
+
+// 把一段文本里出现的 http(s) 地址抠出来（限 8 条）
+function _dlUrlsInText(txt) {
+  const out = [];
+  const s = String(txt || '');
+  const re = /https?:\/\/[^\s"'<>\\)\]}]+/ig;
+  let m;
+  while ((m = re.exec(s)) && out.length < 8) {
+    const u = m[0].replace(/[.,;]+$/, '');
+    if (out.indexOf(u) === -1) out.push(u);
+  }
+  return out;
+}
+
+// 解一段 base64 / base64url，返回其中出现的 http(s) 地址
+function _dlUrlsFromB64(s) {
+  const out = [];
+  let t = String(s || '');
+  if (t.length < 16 || !/^[A-Za-z0-9_\-+/=]+$/.test(t)) return out;
+  t = t.replace(/-/g, '+').replace(/_/g, '/');
+  while (t.length % 4) t += '=';
+  let txt = '';
+  try { txt = atob(t); } catch (e) { return out; }
+  if (!txt) return out;
+  const naked = txt.replace(/[\u0000-\u001f]+/g, '').trim();
+  if (/^https?:\/\/\S+$/i.test(naked)) { out.push(naked); return out; }
+  try {
+    const obj = JSON.parse(naked);
+    (function walk(x, d) {
+      if (!x || d > 4 || out.length > 8) return;
+      if (typeof x === 'string') { if (/^https?:\/\/\S+$/i.test(x)) out.push(x); return; }
+      if (Array.isArray(x)) { for (let i = 0; i < x.length; i++) walk(x[i], d + 1); return; }
+      if (typeof x === 'object') { const ks = Object.keys(x); for (let i = 0; i < ks.length; i++) walk(x[ks[i]], d + 1); }
+    })(obj, 0);
+    if (out.length) return out;
+  } catch (e) {}
+  return _dlUrlsInText(naked);
+}
+
+// 从一段参数值里抽出所有 http(s) 地址
+// ★ 2026-11-29（v1.16.14）：银狐把 token 改成了「payload.signature」两段式，例如
+//   ...IjoiaG9tZSJ9.zUQtzpaGR2nCpFGvLfqn8hBv9uFFGa5PpA
+//   旧实现拿**整串**做 base64 字符集校验，点号不在 [A-Za-z0-9_-+/=] 里 → 直接放弃解码 →
+//   _dlLearn 退化成「同注册域，非载荷」，一条都学不到（实测 sf_dl_learn_log 只有一条 skip）。
+//   现在按点切成段逐段试：payload 段解出 JSON，签名段解不出来也不影响。
+function _dlB64Urls(v) {
+  const out = [];
+  let s = String(v || '').trim();
+  if (!s) return out;
+  try { s = decodeURIComponent(s); } catch (e) {}
+  const push = function (list) {
+    for (let i = 0; i < list.length && out.length < 8; i++) {
+      if (out.indexOf(list[i]) === -1) out.push(list[i]);
+    }
+  };
+  const parts = s.split('.').filter(function (x) { return x.length >= 16; });
+  const cands = parts.length ? parts : [s];
+  for (let i = 0; i < cands.length && out.length < 8; i++) push(_dlUrlsFromB64(cands[i]));
+  if (!out.length) push(_dlUrlsInText(s));   // 参数值本身就是/含有明文地址
+  return out;
+}
+
+// 从跳转端点的参数里解出「真正的载荷地址」；解不出 / 解出来仍同域 → ''
+function _dlDecodeRedirectTarget(url, fromReg) {
+  let u = null;
+  try { u = new URL(String(url || '')); } catch (e) { return ''; }
+  const cands = [];
+  const add = function (x) {
+    const v = String(x || '').trim();
+    if (v && /^https?:\/\//i.test(v) && cands.length < 24) cands.push(v);
+  };
+  const scan = function (v) {
+    let dv = v;
+    try { dv = decodeURIComponent(v); } catch (e) {}
+    add(dv);                      // ?url=https://… / ?u=https://…
+    _dlB64Urls(v).forEach(add);   // ?t=eyJ1Ijoi…（base64 JSON）
+  };
+  try { u.searchParams.forEach(scan); } catch (e) {}
+  if (u.hash && u.hash.length > 1) {
+    try { new URLSearchParams(u.hash.replace(/^#\/?[^?]*\??/, '')).forEach(scan); } catch (e) {}
+  }
+  for (let i = 0; i < cands.length; i++) {
+    let h = '';
+    try { h = new URL(cands[i]).hostname.toLowerCase(); } catch (e) { continue; }
+    const r = _regDomain(h);
+    if (!h || !r) continue;
+    if (fromReg && r === fromReg) continue;   // 解出来还是自己 → 不是载荷
+    return { host: h, url: cands[i] };
+  }
+  return '';
+}
+
+// 是否只是「跳转 / 中继端点」，本身不是文件所在地
+function _dlLooksRedirectEndpoint(url) {
+  let u = null;
+  try { u = new URL(String(url || '')); } catch (e) { return false; }
+  if (/\/(go|goto|jump|redirect|redir|out|link|click|event|transfer)(\/|$)/i.test(u.pathname || '')) return true;
+  if (/[?&](url|u|target|to|redirect|redir|jump|link)=(https?%3a|https?:|\/)/i.test(u.search || '')) return true;
+  return false;
+}
+
+// ★ 2026-11-29（v1.16.16）：「302 下一跳」的提前学习兜底判定。
+//   背景：onBeforeRedirect 是唯一能在「浏览器发起下一跳连接之前」拿到明文目标域的钩子，
+//   但旧实现要求探测标签页（_resolverProbes）已存在，于是三种情况下必然漏学：
+//     ① 危险判定还没跑完、探测未启动；② tabId 为 -1（页面 JS / meta refresh 触发）；
+//     ③ 这一跳被归为非文档类请求（object/media 等，不在 types 列表里）。
+//   这里把判定抽成纯函数，便于单测；命中条件很窄，只认「本次请求本身就是跳转端点」。
+function _dlRedirectLearnCandidate(d) {
+  if (!d || !d.redirectUrl) return null;
+  const tgt = String(d.redirectUrl);
+  if (!/^https?:/i.test(tgt)) return null;
+  const srcUrl = String(d.url || '');
+  // 门槛：srcUrl 必须像跳转端点（/go/、/goto/、?url=、type=download…）。
+  //   为什么必须有这道门槛：onBeforeRedirect 会对全站 302 触发，不加限制的话
+  //   广告跳转、统计重定向、短链都会被学成「载荷域」，黑名单半天就脏了。
+  if (!_dlLooksRedirectEndpoint(srcUrl)) return null;
+  const hostOf = function (u) {
+    try { return new URL(String(u || '')).hostname.toLowerCase(); } catch (e) { return ''; }
+  };
+  const th = hostOf(tgt);
+  const tr = th ? _regDomain(th) : '';
+  if (!th || !tr) return null;
+  // 来源域：优先 initiator（Firefox 上有），其次 documentUrl（Chromium 上有），最后退回 srcUrl 自身
+  let fromHost = hostOf(d.initiator) || hostOf(d.documentUrl) || hostOf(srcUrl);
+  const fr = fromHost ? _regDomain(fromHost) : '';
+  if (fr && tr === fr) return null;   // 同注册域的下一跳不是载荷
+  return { url: srcUrl, from: fromHost || hostOf(srcUrl), redirectUrl: tgt };
+}
+
+// 最近学习判定（与 console 同步一份到 storage.local，选项页「存储」里可直接查）
+let _dlLearnRing = [];
+function _dlLearnLog(kind, url, host, note) {
+  try { console.log('[dl-learn] ' + kind + ' | ' + (host || '-') + ' | ' + (note || '') + ' | ' + String(url || '').slice(0, 200)); } catch (e) {}
+  try {
+    const rec = { t: Date.now(), kind: kind, host: host || '', note: note || '', url: String(url || '').slice(0, 300) };
+    _dlLearnRing.push(rec);
+    if (_dlLearnRing.length > 40) _dlLearnRing.shift();
+    chrome.storage.local.get({ sf_dl_learn_log: [] }, function (r) {
+      const arr = Array.isArray(r.sf_dl_learn_log) ? r.sf_dl_learn_log : [];
+      arr.push(rec);
+      while (arr.length > 40) arr.shift();
+      try { chrome.storage.local.set({ sf_dl_learn_log: arr }); } catch (e) {}
+    });
+  } catch (e) {}
+}
+
+// 兜底：跟随一次跳转拿重定向终点（只读 res.url，立刻丢弃 body）
+// ★ 2026-11-29（v1.16.14）：解析器跟随（开不可见标签页）要靠内容脚本触发，Firefox 上不一定发得出去；
+//   token 也随时可能换成加密格式。这里用后台 fetch 跟随一次：res.url 就是重定向链的终点，
+//   只取地址、不读内容（拿到响应头就 cancel body + abort），credentials=omit（不带 Cookie）。
+//   受「运行时取链探测（解析器跟随）」开关控制，与开标签页那条路同口径；同一 URL 60s 内只跟随一次。
+const _dlFetchResolved = new Map();   // url -> { t, host }
+const DL_FETCH_TIMEOUT_MS = 6000;
+function _dlResolveByFetch(url) {
+  const raw = String(url || '');
+  if (!/^https?:\/\//i.test(raw)) return Promise.resolve('');
+  const now = Date.now();
+  const prev = _dlFetchResolved.get(raw);
+  if (prev && now - prev.t < 60000) return Promise.resolve(prev.host || '');
+  let ctrl = null, timer = null;
+  try { ctrl = new AbortController(); } catch (e) { return Promise.resolve(''); }
+  timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, DL_FETCH_TIMEOUT_MS);
+  const done = function (h) {
+    try { clearTimeout(timer); } catch (e) {}
+    _dlFetchResolved.set(raw, { t: now, host: h || '' });
+    return h || '';
+  };
+  return fetch(raw, {
+    method: 'GET', redirect: 'follow', credentials: 'omit', cache: 'no-store', signal: ctrl.signal
+  }).then(function (res) {
+    const finalUrl = String((res && res.url) || '');
+    try { if (res && res.body && res.body.cancel) res.body.cancel(); } catch (e) {}
+    try { ctrl.abort(); } catch (e) {}
+    let h = '';
+    try { h = new URL(finalUrl).hostname.toLowerCase(); } catch (e) {}
+    return done(h);
+  }).catch(function () { return done(''); });
+}
+
+// 统一入库：所有「自动学习」路径都必须走这里
+// ★ 2026-11-29（v1.16.15）：加一层外层兜底 —— 之前调用方都是 `try { _dlLearn(…) } catch (e) {}`，
+//   内部一旦抛异常就被静默吞掉，外部表现是「黑名单没变、sf_dl_learn_log 也没有新条目」，无从判断。
+//   现在任何异常都会落一条 kind:'error' 的记录，并把 message 写进去。
+function _dlLearn(url, meta) {
+  try { return _dlLearnCore(url, meta); }
+  catch (e) { _dlLearnLog('error', url, '', '内部异常 ' + String((e && e.message) || e)); return Promise.resolve(''); }
+}
+function _dlLearnCore(url, meta) {
+  const m = meta || {};
+  const raw = String(url || '').trim();
+  const fromHost = String(m.from || '').toLowerCase().replace(/:\d+$/, '');
+  const fromReg = fromHost ? _regDomain(fromHost) : '';
+  if (!/^https?:/i.test(raw)) { _dlLearnLog('skip', raw, '', '非 http'); return Promise.resolve(''); }
+  let host = '';
+  try { host = new URL(raw).hostname.toLowerCase(); } catch (e) { return Promise.resolve(''); }
+  // ① 先解 token（本地解码）：命中就直接记真实分发域
+  const dec = _dlDecodeRedirectTarget(raw, fromReg);
+  if (dec) {
+    _dlLearnLog('decode', raw, dec.host, '从跳转端点解出真实分发域');
+    return Promise.resolve(dlBlacklistAdd(dec.host, { filename: m.filename || '', from: fromHost, via: 'goto-decode' }))
+      .then(function () { return dec.host; });
+  }
+  // ② 是跳转端点 → 跟随一次拿重定向终点（受 resolverFollow 控制）
+  if (_dlLooksRedirectEndpoint(raw)) {
+    let on = true;
+    try { if (_settingsCache && _settingsCache.resolverFollow === false) on = false; } catch (e) {}
+    if (!on) { _dlLearnLog('skip', raw, host, '跳转端点，且解析器跟随已关闭'); return Promise.resolve(''); }
+    return _dlResolveByFetch(raw).then(function (fh) {
+      const fhReg = fh ? _regDomain(fh) : '';
+      if (!fh || !fhReg) { _dlLearnLog('skip', raw, '', '跟随跳转未取到地址'); return ''; }
+      if (fromReg && fhReg === fromReg) { _dlLearnLog('skip', raw, fh, '跟随跳转仍落在同注册域'); return ''; }
+      _dlLearnLog('fetch', raw, fh, '跟随跳转取到真实分发域');
+      return Promise.resolve(dlBlacklistAdd(fh, { filename: m.filename || '', from: fromHost, via: 'fetch-resolve' }))
+        .then(function () { return fh; });
+    });
+  }
+  const reg = _regDomain(host);
+  // ③ 与来源页同注册域 → 页面自己，不是载荷
+  if (fromReg && reg === fromReg) { _dlLearnLog('skip', raw, host, '同注册域，非载荷'); return Promise.resolve(''); }
+  _dlLearnLog('add', raw, host, m.filename ? '文件名 ' + String(m.filename).slice(0, 60) : '');
+  return Promise.resolve(dlBlacklistAdd(host, { filename: m.filename || '', from: fromHost, via: m.via || '' }))
+    .then(function () { return host; });
+}
+
 function dlBlacklistAdd(downloadHost, meta) {
   const h = (downloadHost || '').toLowerCase();
   if (!h) return;
@@ -3390,25 +3623,38 @@ function learnPayloadHosts(msg) {
       const it = items[i] || {};
       const url = String(it.url || '');
       if (!/^https?:/i.test(url)) continue;
+      // ★ 2026-11-29（v1.16.13）：DOM 上抓到的也可能只是同源跳转端点，先从 token 解出真实目标
+      let urlEff = url;
+      if (_dlLooksRedirectEndpoint(url)) {
+        const _d = _dlDecodeRedirectTarget(url, pageReg);
+        if (_d) urlEff = _d.url;
+      }
       let host = '';
-      try { host = new URL(url).hostname.toLowerCase(); } catch (e) { continue; }
+      try { host = new URL(urlEff).hostname.toLowerCase(); } catch (e) { continue; }
       if (!host) continue;
-      if (_dlBlProtected(host, settings)) continue;
+      // ★ 2026-11-29（v1.16.15）：嗅探这条路径以前完全不写诊断日志，所以「页面加载时到底扫到了什么」
+      //   在 sf_dl_learn_log 里看不到。现在每个分支都留痕（含 urlEff，能看出是否走了 token 解码）。
+      if (_dlBlProtected(host, settings)) { _dlLearnLog('skip', url, host, '嗅探：受保护域名'); continue; }
       const reg = _regDomain(host);
       if (!reg) continue;
-      if (pageReg && reg === pageReg) continue;
+      if (pageReg && reg === pageReg) { _dlLearnLog('skip', url, host, '嗅探：同注册域，非载荷'); continue; }
       const key = _dlKeyFor(host);
-      if (!key) continue;                       // 太宽（平台根域）→ 不记
+      if (!key) { _dlLearnLog('skip', url, host, '嗅探：记账键过宽'); continue; }
       const now = Date.now();
       const cur = _dlBl[key];
-      if (cur) { cur.last = now; cur.hits = (cur.hits || 1) + 1; continue; }
+      if (cur) {
+        cur.last = now; cur.hits = (cur.hits || 1) + 1;
+        _dlLearnLog('add', urlEff, host, '嗅探：已存在，计数 +1');
+        continue;
+      }
       _dlBl[key] = {
         first: now, last: now, hits: 1,
-        sample: (_fileOfUrl(url) || '').slice(0, 80),
+        sample: (_fileOfUrl(urlEff) || '').slice(0, 80),
         from: pageHost.slice(0, 120),
         via: 'sniff'
       };
       learned.push(key);
+      _dlLearnLog('add', urlEff, host, urlEff === url ? '嗅探：新增' : '嗅探：从 token 解出后新增');
     }
     if (learned.length) { _dlBlPrune(); _dlBlSave(); }
     return learned;
@@ -3416,6 +3662,14 @@ function learnPayloadHosts(msg) {
 }
 // service worker 一启动就预热，保证 downloads.onCreated（同步判断）能立即查到黑名单
 try { _dlBlLoad(); } catch (e) {}
+
+// ★ 2026-11-29（v1.16.15）：启动标记。Firefox 的「存储」面板不会自动刷新，改了代码也看不出来；
+//   这里在后台每次启动时写一条 sf_bg_boot，面板里看到版本号变了才说明新代码真的在跑。
+try {
+  const _sfBootVer = (chrome.runtime.getManifest() || {}).version || '?';
+  chrome.storage.local.set({ sf_bg_boot: { v: _sfBootVer, t: Date.now() } });
+  try { console.log('[dl-learn] boot v' + _sfBootVer + ' · 学习入口就绪'); } catch (e) {}
+} catch (e) {}
 
 // ===== 跳转解析器跟随（resolver follow，2026-11-20 新增，方案 A）=====
 // 背景：银狐的「下载」按钮往往不是直链，而是同源的解析器端点，例如
@@ -3446,9 +3700,23 @@ function _resolverEnd(tabId, hitHost, hitUrl, reason) {
   _resolverProbes.delete(tabId);
   try { clearTimeout(p.timer); } catch (e) {}
   try { chrome.tabs.remove(tabId); } catch (e) {}
+  // ★ 2026-11-29（v1.16.12）：命中域与探测起点**同注册域** → 那不是载荷，是解析器自己。
+  //   旧行为无条件入库并弹「已记录」，于是 downloads 兜底分支把 goto 端点学成了载荷域：
+  //   实测 Firefox 上 https://deepseek-nf.com/go/event?type=download&t=… 被学成 deepseek-nf.com，
+  //   真正的载荷域 www.nb1d5v.com 反而一条都进不来（落地页自我污染，还把真条目占掉）。
+  //   这条排除对全部命中来源一致生效，与「只认跨注册域载荷」的原始口径对齐。
+  if (hitHost) {
+    const hitReg = _resolverRegOf(hitHost);
+    if (hitReg && hitReg === p.fromReg) {
+      console.log('[resolver] 同域命中已忽略：' + hitHost + '（起点 ' + p.url + '，' + (reason || '') + '）');
+      hitHost = '';
+      hitUrl = '';
+      reason = (reason ? reason + '+' : '') + 'same-site';
+    }
+  }
   if (hitHost) {
     // 与页面级拦截同一条学习链路：受保护域名（GitHub/微软/官方/用户白名单）由 _dlBlProtected 排除
-    try { dlBlacklistAdd(hitHost, { filename: '', from: p.fromHost }); } catch (e) {}
+    try { dlBlacklistAdd(hitHost, { filename: '', from: p.fromHost, via: 'resolver' }); } catch (e) {}
     if (p.srcTabId != null) {
       try { safeTabMsg(p.srcTabId, { type: 'sf-resolver-hit', host: hitHost, url: hitUrl || '', from: p.fromHost }); } catch (e) {}
     }
@@ -3465,7 +3733,12 @@ function _resolverLooksPayload(url) {
   if (/\.(exe|msi|zip|rar|7z|iso|img|apk|bat|cmd|scr|vbs|jar|dmg|pkg|tgz|tar|gz)(\?|#|$)/i.test(u)) return true;
   try {
     const t = (SF && SF.classifyLink) ? SF.classifyLink(u) : 'other';
-    return t === 'exec' || t === 'archive' || t === 'cloud';
+    if (t === 'exec' || t === 'archive' || t === 'cloud') return true;
+    // ★ 2026-11-29（v1.16.12）：补「分发路径」特征。
+    //   原来只认扩展名 + classifyLink，而 classifyLink 只匹配 download 字样；
+    //   银狐用的是 /dsluc、/dsnw 这类拼写变体（如 www.nb1d5v.com/dsluc）——
+    //   既没有扩展名、也不含 download，于是被当成统计请求放行，探测标签只能等到超时。
+    return /(\/dsluc|\/dsnw|\/dl\/|\/go\/|\/down(load)?\/|type=download)/i.test(u);
   } catch (e) { return false; }
 }
 
@@ -3506,6 +3779,7 @@ function followResolver(url, srcTabId) {
       };
       probe.timer = setTimeout(function () { _resolverEnd(tabId, '', '', 'timeout'); }, RESOLVER_TIMEOUT_MS);
       _resolverProbes.set(tabId, probe);
+      try { console.log('[resolver] 开始探测（tab ' + tabId + '）：' + abs); } catch (e) {}
       try {
         chrome.tabs.update(tabId, { url: abs }, function () { void chrome.runtime.lastError; });
       } catch (e) { _resolverEnd(tabId, '', '', 'update-failed'); }
@@ -3520,6 +3794,9 @@ try {
     chrome.webRequest.onBeforeRequest.addListener(function (d) {
       const p = _resolverProbes.get(d.tabId);
       if (!p || !d.url) return;
+      // ★ 2026-11-29（v1.16.13）：前 12 条请求打日志，便于判断探测标签到底有没有真正发出去
+      p.seen = (p.seen || 0) + 1;
+      if (p.seen <= 12) { try { console.log('[resolver] 观察 #' + p.seen + ' ' + d.type + ' ' + d.url); } catch (e) {} }
       const h = parseHost(d.url);
       if (!h) return;
       const reg = _resolverRegOf(h);
@@ -3534,6 +3811,36 @@ try {
         _resolverEnd(d.tabId, h, d.url, 'subresource');
       }
     }, { urls: ['<all_urls>'], types: ['main_frame', 'xmlhttprequest', 'other', 'script'] }, []);
+  }
+} catch (e) {}
+
+// ★ 2026-11-29（v1.16.12）：onBeforeRedirect —— 「302 的下一跳」在这里是明文，且**两家都实现**。
+//   为什么必须有这一条：Firefox 的 downloads.DownloadItem **没有 finalUrl**（Bugzilla #1624757：
+//   Firefox 的 url 是跳转前地址、且未实现 finalUrl；Chromium 的 url 同样是跳转前，靠 finalUrl 拿跳转后）。
+//   而 onBeforeRequest 对「跳转后直接变成下载」的那一跳，在 Firefox 上不一定再以 main_frame 触发；
+//   上面的观察器于是永远等不到结果，最后落到 downloads 兜底，把 goto 端点自己学成载荷域。
+//   跳转响应本身（/go/event → 302）不受「下一跳是文档还是下载」影响，所以这里一定拿得到目标域名。
+try {
+  if (chrome.webRequest && chrome.webRequest.onBeforeRedirect) {
+    chrome.webRequest.onBeforeRedirect.addListener(function (d) {
+      const p = _resolverProbes.get(d.tabId);
+      if (p && d.redirectUrl) {
+        const h = parseHost(d.redirectUrl);
+        const reg = _resolverRegOf(h);
+        // 同注册域的下一跳（a.example.com → dl.example.com）不是载荷，继续跟
+        try { console.log('[resolver] 跳转 ' + d.url + ' → ' + d.redirectUrl + '（' + d.statusCode + '）'); } catch (e) {}
+        if (!h || !reg) return;
+        if (reg !== p.fromReg) _resolverEnd(d.tabId, h, d.redirectUrl, 'before-redirect');
+        return;
+      }
+      // ★ 2026-11-29（v1.16.16）：没有探测标签页时的兜底学习。
+      //   它比 downloads.onCreated 早一整轮（下载项还没创建），也不依赖 tabId 是否有效。
+      //   注意：这里只「学习」，不阻断当前这一跳 —— 真正拦下一次访问要等黑名单生效或 DNR（后续版本）。
+      const c = _dlRedirectLearnCandidate(d);
+      if (!c) return;
+      try { console.log('[dl-learn] 302 提前学习 ' + c.url + ' → ' + c.redirectUrl); } catch (e) {}
+      try { _dlLearn(c.url, { from: c.from, via: 'before-redirect' }); } catch (e) {}
+    }, { urls: ['<all_urls>'] }, []);   // v1.16.16：去掉 types 限制，避免 object/media 等归类漏掉
   }
 } catch (e) {}
 // 兜底：标签页自己完成了跳转（webRequest 因权限/时机漏掉时）也能收网
@@ -4642,8 +4949,9 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     // 内容脚本在页面级（点击/入口/表单）拦截了一次下载——后台并未走 chrome.downloads 取消流程，
     // 故在此补计「拦截下载次数」并把载荷域名写入自动学习的下载黑名单（与 cancelDownload 同源逻辑）。
     // 受保护域名（可信下载源/官方/用户白名单）由 dlBlacklistAdd 内部 _dlBlProtected 自动排除，不会误入库。
+    // ★ 2026-11-29（v1.16.13）：同样改走 _dlLearn（见上方 _dlLearn 注释）。
     try {
-      dlBlacklistAdd(parseHost((msg.url || '').trim()), { filename: '', from: (msg.host || '') });
+      _dlLearn((msg.url || '').trim(), { filename: '', from: (msg.host || '') });
     } catch (e) {}
     try {
       chrome.storage.local.get({ stats: { warnings: 0, blocks: 0, recent: [] } }, function (r) {
@@ -5053,7 +5361,8 @@ function resolveAnalysis(tabId, level) {
     if (held && held.length) {
       held.forEach(function (h) {
         // 闸门挂起期间的下载在判危后等同于「已拦截」，其载荷域名同样入库（#16）
-        try { dlBlacklistAdd(parseHost(h.url), { filename: h.filename, from: lastTopUrl[tabId] ? parseHost(lastTopUrl[tabId]) : '' }); } catch (e) {}
+        // ★ 2026-11-29（v1.16.13）：改走 _dlLearn（挂起下载的 url 同样可能是跳转端点）
+        try { _dlLearn(h.url, { filename: h.filename, from: lastTopUrl[tabId] ? parseHost(lastTopUrl[tabId]) : '' }); } catch (e) {}
         try { safeTabMsg(tabId, { type: 'sf-download-blocked', host: parseHost(h.url), url: h.url, filename: h.filename }); } catch (e) {}
         // ★ 2026-11-26：挂起方式已改为 pause，这里必须显式取消，否则会一直停在「已暂停」。
         //   判危场景就是要拦死，取消 + 擦除是最终结果。
@@ -5101,7 +5410,12 @@ if (chrome.downloads && chrome.downloads.onCreated) {
     //   探测只需读到「跳到哪个域名」，文件本身必须当场取消并擦除，避免为抓情报反而把木马存到磁盘。
     try {
       if (item.tabId != null && item.tabId >= 0 && _resolverProbes.has(item.tabId)) {
-        _resolverEnd(item.tabId, parseHost(item.url), item.url, 'download-blocked');
+        // ★ 2026-11-29（v1.16.12）：优先 finalUrl —— Chromium 在它里面给的是 302 **之后**的地址；
+        //   Firefox 没有这个属性、url 又是跳转前的地址，这里就退化成起点自己（deepseek-nf.com），
+        //   由 _resolverEnd 的同域排除挡住，不再把它学成载荷域。真正的载荷靠上面的
+        //   onBeforeRedirect 拿，那条路不依赖下载项字段。
+        const _probeHitUrl = (item.finalUrl && /^https?:/i.test(item.finalUrl)) ? item.finalUrl : item.url;
+        _resolverEnd(item.tabId, parseHost(_probeHitUrl), _probeHitUrl, 'download-blocked');
         // try { chrome.downloads.cancel(item.id); } catch (e) {}
         // try { chrome.downloads.erase(item.id); } catch (e) {}
         // ★ 2026-11-23：erase 必须传 { id } 查询对象（传数字会同步抛 No matching signature），
@@ -5443,7 +5757,22 @@ function cancelDownload(id, host, tabIds, url, filename, extBlock) {
   // ★ 自动入库（#16）：把本次被拦下载的「载荷域名」记进下载黑名单，供后续跨站复用识别。
   //   host 参数是「落地页/来源域名」，真正要记的是文件所在域名（parseHost(url)），
   //   落地页只作来源元数据留档 —— 银狐换落地页比换载荷 CDN 勤快得多。
-  try { dlBlacklistAdd(parseHost(url), { filename: filename, from: host }); } catch (e) {}
+  // ★ 2026-11-29（v1.16.13）：改走 _dlLearn —— 被拦下载的 url 常常就是「同源跳转端点」
+  //   （/go/event?type=download&t=…），旧代码直接 parseHost(url) 入库，会把落地页学成载荷域。
+  // 旧（静默入库，保留备查）：
+  // try { _dlLearn(url, { filename: filename, from: host }); } catch (e) {}
+  // ★ 2026-11-29（v1.16.16）：学到之后回一条 toast。
+  //   之前这条路径只入库、不提示，用户无法区分「没学到」和「学到了但没提示」——
+  //   另外两条路径（sf-resolver-hit / sf-payload-learned）都会弹，唯独主路径不弹，很容易误判。
+  try {
+    Promise.resolve(_dlLearn(url, { filename: filename, from: host })).then(function (learned) {
+      if (!learned) return;
+      const tabs = (tabIds || []).filter(function (t) { return t != null && t >= 0; });
+      tabs.forEach(function (tid) {
+        try { safeTabMsg(tid, { type: 'sf-dl-learned', host: learned, via: 'goto-decode' }); } catch (e) {}
+      });
+    }).catch(function () {});
+  } catch (e) {}
   // ★★ 2026-11-27（一）：先确认「到底拦没拦住」，再决定说什么。
   //   旧实现无条件按「已拦截」记账 + 弹「下载已被拦截」。一旦条目已被 IDM / NDM / FDM / 迅雷
   //   之流 `cancel + erase` 接走，`cancel` 会报 Invalid download ID（或条目直接查不到），

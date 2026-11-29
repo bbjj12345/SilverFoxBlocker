@@ -353,9 +353,12 @@
 
   // ===== 页面内轻提示（去抖，绝不刷屏）=====
   let toastEl = null, toastTimer = null, lastToastAt = 0;
-  function showToast(msg) {
+  // ★ 2026-11-29（v1.16.17）：加 force —— 「自动学习」类提示必须能穿透 1.5s 去抖。
+  //   实测：判危瞬间往往先弹过别的提示，紧跟着的「已识别分发域名」被去抖吞掉，
+  //   表现就是「学是学到了，但页面上什么都没看到」。
+  function showToast(msg, force) {
     const now = Date.now();
-    if (now - lastToastAt < 1500) return; // 去抖：1.5s 内不重复弹
+    if (!force && now - lastToastAt < 1500) return; // 去抖：1.5s 内不重复弹
     lastToastAt = now;
     if (!toastEl || !document.body.contains(toastEl)) {
       toastEl = document.createElement('div');
@@ -1876,10 +1879,18 @@
     harvestPayloadTargets(true);
     try {
       if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', function () { scheduleHarvestPayloads(200, true); }, { once: true });
+        document.addEventListener('DOMContentLoaded', function () {
+          scheduleHarvestPayloads(200, true);
+          probeHiddenDownloadResolvers();          // ★ v1.16.17：DOM 就绪后再试一次（首次可能 _blockedEls 还空）
+        }, { once: true });
       }
-      window.addEventListener('load', function () { scheduleHarvestPayloads(200, true); }, { once: true });
+      window.addEventListener('load', function () {
+        scheduleHarvestPayloads(200, true);
+        probeHiddenDownloadResolvers();            // ★ v1.16.17
+      }, { once: true });
     } catch (e) {}
+    // ★ 2026-11-29（v1.16.17）：懒加载按钮 / 延迟注入脚本的补扫——静态嗅探与探测器各再来一次。
+    setTimeout(function () { harvestPayloadTargets(true); probeHiddenDownloadResolvers(); }, 2500);
     // 兜底：延迟注入的按钮 / 懒加载脚本（6s 后再强制扫一次）。
     // 这里用独立 setTimeout 而不是上面的共用定时器 —— 共用定时器会被后续的观察器回调顶掉，
     // 导致「必须补扫一次」的承诺落空（实测内联脚本里的地址就是这样漏掉的）。
@@ -1902,7 +1913,8 @@
   function probeHiddenDownloadResolvers() {
     if (!resolverFollowOn) return;
     if (_resolverProbedOnce) return;
-    _resolverProbedOnce = true;
+    // 旧（一进来就置位，哪怕一个候选都没有，导致整页永久失去探测机会；保留备查）：
+    // _resolverProbedOnce = true;
     try {
       if (!chrome.runtime || !chrome.runtime.sendMessage) return;
       const pageReg = regDomainOf(location.hostname);
@@ -1935,6 +1947,11 @@
           });
         } catch (e) {}
       }
+      // ★ 2026-11-29（v1.16.17）：只有真的发出去了，才算「这页的机会用掉了」。
+      //   否则（_blockedEls 还空着 / 按钮是 <button> 没有 href）保留 false，
+      //   交给 DOMContentLoaded、load、2.5s 补扫再试 —— 这是「打开页面学不到、非要点一下」的主因之一。
+      if (sent > 0) _resolverProbedOnce = true;
+      else { try { console.log('[resolver] 无可用探测目标（blockedEls=' + list.length + '）'); } catch (e) {} }
     } catch (e) {}
   }
 
@@ -1985,7 +2002,14 @@
         try { host = new URL(abs).hostname.toLowerCase(); } catch (e) { return; }
         if (!host) return;
         const reg = regDomainOf(host);
-        if (!reg || reg === pageReg) return;          // 同站交给「解析器跟随」那条路
+        if (!reg) return;
+        // ★ 2026-11-29（v1.16.17）：同注册域不再一律丢弃。
+        //   银狐的「立即下载」多指向同源跳转端点 /go/event?type=download&t=<token>，
+        //   真实分发域写在 token 里（本例解出 www.nb1d5v.com）。旧写法在这里就 return，
+        //   后台 learnPayloadHosts 的解码逻辑（v1.16.13 加的）根本没机会执行 ——
+        //   这是「打开页面学不到、点一下才学到」最直接的原因。
+        //   纯同域直链仍然跳过；后台还会再判一次同注册域，不会把页面自己学成载荷。
+        if (reg === pageReg && !/(\/go\/|\/event|\/goto|redirect|jump|type=|url=|target=)/i.test(abs)) return;
         const isPayload = PAYLOAD_EXT_RE.test(abs);
         if (!isPayload && !DL_PATH_RE.test(abs)) return;
         if (seen[abs]) return;
@@ -2032,6 +2056,14 @@
           let m;
           let guard = 0;
           while ((m = re.exec(txt)) && guard++ < 200) push(m[0]);
+          // ★ 2026-11-29（v1.16.17）：内联脚本里的**相对**跳转端点也要抠。
+          //   站点常把下载入口写成 fetch("/go/event?type=download&t=…") 或 a.href='/go/event?…'，
+          //   相对路径不会被上面的 https?:// 正则捞到，按钮又是 <button> 时 DOM 里也没有 href，
+          //   于是只剩「点击」一条路。这里补上字面量相对端点。
+          const reRel = /['"](\/(?:go|goto|jump|redirect|redir|out|link|click|event|transfer)\/[^'"\s<>]{0,300})['"]/g;
+          let m2;
+          let guard2 = 0;
+          while ((m2 = reRel.exec(txt)) && guard2++ < 100) push(m2[1]);
         }
       } catch (e) {}
       if (!out.length) return;
@@ -4408,7 +4440,7 @@
     }
     // ★ 2026-11-20：后台跟随跳转端点后推回的「隐藏分发域」，已同时写入自动学习黑名单
     if (msg && msg.type === 'sf-resolver-hit') {
-      try { showToast('🔎 已识别隐藏分发域名：' + (msg.host || '') + '，已加入下载黑名单'); } catch (e) {}
+      try { showToast('🔎 已识别隐藏分发域名：' + (msg.host || '') + '，已加入下载黑名单', true); } catch (e) {}
     }
     // ★ 2026-11-24：危险页「按钮背后的载荷地址」静态嗅探结果 → 后台已写入下载黑名单，这里只告知。
     //   与解析器跟随的差异：这条完全不需要联网，地址本来就写在页面里（href / data-* / 内联脚本）。
@@ -4416,9 +4448,16 @@
       try {
         const hs = (msg.hosts || []).filter(Boolean).slice(0, 4);
         if (hs.length) {
-          showToast('🔎 已记录 ' + hs.length + ' 个分发域名：' + hs.join('、') + '（已加入下载黑名单）');
+          showToast('🔎 已记录 ' + hs.length + ' 个分发域名：' + hs.join('、') + '（已加入下载黑名单）', true);
         }
       } catch (e) {}
+    }
+    // ★ 2026-11-29（v1.16.16）：被拦下载的「入库」提示。
+    //   路径是 cancelDownload → _dlLearn，发生在点击之后、下载项已建时（比嗅探晚，但会兜住
+    //   「探测没启动 / 下载器接管导致 onCreated 不触发」的情况）。文案里点明「来自本次下载」，
+    //   以免和上面两条「未点击就识别到」的提示混淆。
+    if (msg && msg.type === 'sf-dl-learned') {
+      try { showToast('🔎 已记录分发域名：' + (msg.host || '') + '，已加入下载黑名单（来自本次下载）', true); } catch (e) {}
     }
     // ★ 2026-11-22：云端名单同步完成 → 作废本页的旧名单副本，并挂一条「建议重判」横幅。
     //   为什么要在这里作废缓存：本页的 analyzer 名单集合是页面加载时灌进去的，
