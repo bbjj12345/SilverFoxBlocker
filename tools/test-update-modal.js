@@ -54,7 +54,8 @@ t('「立即更新」在主按钮位（btn-primary），「稍后」为中性次
   /class="btn upd-secondary" id="updLater"/.test(html) && /class="btn btn-primary" id="updNow"/.test(html));
 t('弹窗带 aria-modal / aria-labelledby（可被读屏识别）',
   /role="dialog" aria-modal="true" aria-labelledby="updTitle"/.test(html));
-t('options.js 缓存戳已更新到 20261129c', /options\.js\?v=20261129c/.test(html));
+t('options.js 缓存戳已更新到 20261129e', /options\.js\?v=20261129e/.test(html));
+t('options.css 缓存戳同步更新（本轮改了样式，必须换戳否则旧样式会被缓存）', /options\.css\?v=20261129d/.test(html));
 
 group('伪横幅结构（ui/options.html）');
 t('横幅 #updateBusy 默认 hidden（不占位、不闪）', /id="updateBusy" hidden/.test(html));

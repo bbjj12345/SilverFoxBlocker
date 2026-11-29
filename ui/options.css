@@ -2151,3 +2151,32 @@ html.upd-busy-on .sidebar .nav-item { cursor: progress; }
 /* 开了「减弱动画效果」时不转圈（全局规则已把动画压成 0.001ms，这里显式去掉避免残留半帧） */
 html.reduce-motion .upd-busy-spin { animation: none !important; opacity: .75; }
 html.reduce-motion .upd-busy { animation: none !important; }
+
+/* ============================================================================
+ * 2026-11-29（Firefox 适配）：host 权限未授予时的提示条
+ * ----------------------------------------------------------------------------
+ * 只在「用户撤销了网站访问权限」时出现（Firefox 的 MV3 host 权限可随时撤销）。
+ * Chrome/Edge 安装即授予，盒子带 hidden，不占位。
+ * ========================================================================== */
+.perm-gate {
+  display: flex; align-items: center; gap: 14px;
+  margin: 0 0 16px; padding: 12px 16px;
+  border: 1px solid rgba(255, 176, 32, .38);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(255, 186, 66, .16), rgba(255, 120, 60, .10));
+}
+.perm-gate[hidden] { display: none !important; }
+.perm-gate-t { flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.perm-gate-t b { font-size: calc(13px * var(--sf-scale)); color: #ffd18a; }
+.perm-gate-t span { font-size: calc(12px * var(--sf-scale)); line-height: 1.5; opacity: .78; }
+.perm-gate .btn { flex: 0 0 auto; padding: 9px 14px; }
+html.theme-light .perm-gate {
+  border-color: rgba(196, 122, 10, .34);
+  background: linear-gradient(135deg, rgba(255, 196, 92, .30), rgba(255, 150, 80, .16));
+}
+html.theme-light .perm-gate-t b { color: #8a5200; }
+html.theme-light .perm-gate-t span { color: rgba(27, 35, 51, .78); opacity: 1; }
+@media (max-width: 640px) {
+  .perm-gate { flex-direction: column; align-items: stretch; }
+  .perm-gate .btn { width: 100%; }
+}

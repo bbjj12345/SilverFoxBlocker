@@ -433,3 +433,27 @@ html.theme-light .report-btn:hover { color: #1b2333; background: rgba(58,123,240
 html.theme-light .report-menu { background: rgba(255,255,255,.92); border-color: rgba(20,34,64,.12); box-shadow: 0 12px 30px rgba(40,60,110,.14); }
 html.theme-light .report-menu-title { color: rgba(27,35,51,.7); }
 html.theme-light .report-item { color: #fff; }
+
+/* ============================================================================
+ * 2026-11-29（Firefox 适配）：host 权限未授予时的紧凑提示（弹窗宽 360 左右）
+ * ========================================================================== */
+.perm-gate {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 0 10px; padding: 9px 12px;
+  border: 1px solid rgba(255, 176, 32, .38);
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(255, 186, 66, .16), rgba(255, 120, 60, .10));
+}
+.perm-gate[hidden] { display: none !important; }
+.perm-gate-t { flex: 1 1 auto; min-width: 0; font-size: 12px; line-height: 1.45; color: #ffd18a; }
+.perm-gate-btn {
+  flex: 0 0 auto; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 700;
+  color: #1b2333; background: linear-gradient(135deg, #ffd18a, #ffb347);
+  border: none; border-radius: 9px; padding: 7px 11px;
+}
+.perm-gate-btn:hover { filter: brightness(1.06); }
+html.theme-light .perm-gate {
+  border-color: rgba(196, 122, 10, .34);
+  background: linear-gradient(135deg, rgba(255, 196, 92, .30), rgba(255, 150, 80, .16));
+}
+html.theme-light .perm-gate-t { color: #8a5200; }

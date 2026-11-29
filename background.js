@@ -9,7 +9,20 @@
  */
 'use strict';
 
-importScripts('rules/iocs.js', 'rules/analyzer.js', 'rules/liststore.js', 'crypto-helper.js');
+/* ★ 2026-11-29（Firefox 适配）：Firefox 的 MV3 后台是 event page（普通页面上下文），
+   没有 importScripts；依赖改由 manifest 的 background.scripts 按顺序加载。
+   Chrome/Edge 仍走 service worker，只有那里存在 importScripts，所以这里判一下再用，
+   两端共用同一份 background.js，不必维护两个分支文件。 */
+// importScripts('rules/iocs.js', 'rules/analyzer.js', 'rules/liststore.js', 'crypto-helper.js');
+if (typeof importScripts === 'function') {
+  importScripts('rules/iocs.js', 'rules/analyzer.js', 'rules/liststore.js', 'crypto-helper.js');
+}
+
+/* 运行环境判别：Firefox 扩展页 URL 是 moz-extension://，Chrome/Edge 是 chrome-extension://。
+   只用于「同一份代码、两套默认值」的极少数分支（ICP 默认值、通知按钮、权限引导）。 */
+const SF_IS_FIREFOX = (function () {
+  try { return String(chrome.runtime.getURL('')).indexOf('moz-extension') === 0; } catch (e) { return false; }
+})();
 
 // 兼容 service worker（self，无 window）与内容脚本（window 隔离世界）两种上下文：
 // iocs.js / analyzer.js 已同时挂到 self 与 window。兜底 stub 防止依赖缺失时崩溃。
@@ -833,7 +846,9 @@ function confirmHighRiskDownload(item, tabId, reason, siteKey) {
             message: '来自 ' + (host || '未知站点') + ' 的 ' + (filename || '文件') + ' 可能不是由你的点击触发的，已暂停。点「继续下载」放行，或到下载栏里恢复 / 删除。',
             priority: 1,
             // 没有页面内确认条可挂时的唯一出口，必须给「继续」和「保持拦截」两条路
-            buttons: [{ title: '继续下载' }, { title: '保持拦截' }],
+            // ★ 2026-11-29：Firefox 的 notifications 只认 type/title/message/iconUrl，
+            //   传 buttons 会被直接忽略（Chrome/Edge 照旧显示两个按钮），这里按环境省略。
+            ...(SF_IS_FIREFOX ? {} : { buttons: [{ title: '继续下载' }, { title: '保持拦截' }] }),
             requireInteraction: false
           }, function () { void chrome.runtime.lastError; });
         }
@@ -1037,7 +1052,11 @@ const DEFAULTS = {
   remindMode: 'normal',    // 扩展整体报毒识别/提醒偏好：'normal' 正常（危险告警 + 适度主动提示）| 'quiet' 安静（仅危险告警，不弹软提示/主动建议）
   // ICP 备案权威核验总开关：关闭后完全不向第三方备案接口发起任何请求，
   // 备案判定退回「仅扫描页面文本」的旧行为（判定更保守，但零外部请求）。
-  icpApiVerify: true,
+  // ★ 2026-11-29（Firefox 上架合规）：备案接口会把「当前页域名」发给第三方（uapis.cn），
+  //   按 AMO 的数据条款属于 browsingActivity（个人信息），必须由用户主动开启（opt-in）。
+  //   因此 Firefox 默认关闭；Chrome/Edge 维持原有默认开启，老用户体验不变。
+  // icpApiVerify: true,
+  icpApiVerify: !SF_IS_FIREFOX,
   enabled: {
     knownIoc: true, vmDetection: true, domainImpersonation: true, execDownload: true,
     cloudDiskDist: true, obfuscatedJs: true, fakeOfficial: true,
@@ -1779,12 +1798,13 @@ const _INTEL_CACHE_TTL = 10 * 60 * 1000;
 // 任一成功即采用，最大化在受限网络下也能更新成功。
 // 中国大陆网络常无法解析 cdn.jsdelivr.net / raw.githubusercontent.com（DNS 污染/封锁）。
 // 故优先使用 jsDelivr 的备用域名（fastly / gcore / testingcf，实测均返回真实 feed 且带 CORS *），
-// 再退到 GitHub 反代(gh-proxy.com)，最后才用原域名与 openphish 官方源兜底；任一成功即采用。
+// 最后才用原域名与 openphish 官方源兜底；任一成功即采用（2026-11-29 起不再走第三方反代）。
 const OPENPHISH_FEED_SOURCES = [
   'https://fastly.jsdelivr.net/gh/openphish/public_feed@main/feed.txt',
   'https://gcore.jsdelivr.net/gh/openphish/public_feed@main/feed.txt',
   'https://testingcf.jsdelivr.net/gh/openphish/public_feed@main/feed.txt',
-  'https://gh-proxy.com/https://raw.githubusercontent.com/openphish/public_feed/refs/heads/main/feed.txt',
+// ★ 2026-11-29（Firefox 上架合规）：第三方反代（gh-proxy.com）已停用 —— 它既不是上游官方源，也无法让审核员核实其内容是否被改写；上面已有 jsDelivr（fastly / gcore / testingcf）与 raw 直链可用。
+//   'https://gh-proxy.com/https://raw.githubusercontent.com/openphish/public_feed/refs/heads/main/feed.txt',
   'https://cdn.jsdelivr.net/gh/openphish/public_feed@main/feed.txt',
   'https://raw.githubusercontent.com/openphish/public_feed/refs/heads/main/feed.txt',
   'https://openphish.com/feed.txt'
@@ -1979,7 +1999,8 @@ const PD_FEED_SOURCES = [
   'https://fastly.jsdelivr.net/gh/phishdestroy/destroylist@main/rootlist/formats/primary_active/domains.txt',
   'https://gcore.jsdelivr.net/gh/phishdestroy/destroylist@main/rootlist/formats/primary_active/domains.txt',
   'https://testingcf.jsdelivr.net/gh/phishdestroy/destroylist@main/rootlist/formats/primary_active/domains.txt',
-  'https://gh-proxy.com/https://raw.githubusercontent.com/phishdestroy/destroylist/main/rootlist/formats/primary_active/domains.txt'
+// ★ 2026-11-29（Firefox 上架合规）：第三方反代（gh-proxy.com）已停用 —— 它既不是上游官方源，也无法让审核员核实其内容是否被改写；上面已有 jsDelivr（fastly / gcore / testingcf）与 raw 直链可用。
+//   'https://gh-proxy.com/https://raw.githubusercontent.com/phishdestroy/destroylist/main/rootlist/formats/primary_active/domains.txt'
 ];
 const PD_DOMAINS_KEY = 'sfPhishDestroyDomains';
 const PD_META_KEY = 'sfPhishDestroyMeta';
@@ -2109,7 +2130,9 @@ function hgFeedSources(variant) {
     'https://fastly.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/' + file,
     'https://gcore.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/' + file,
     'https://testingcf.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/' + file,
-    'https://gh-proxy.com/https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/' + file
+    // ★ 2026-11-29：第三方反代（gh-proxy.com）不是上游官方源，AMO 审核会把「从非官方镜像取数据」
+    //   当成风险点，已停用；只保留 jsDelivr 与 raw.githubusercontent 这两个官方/官方 CDN 源。
+    // 'https://gh-proxy.com/https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/' + file
   ];
 }
 // 名单体积参考值（解压后的字节数）。CDN 通常以 gzip/br 传输，此时 content-length 是
@@ -2482,12 +2505,13 @@ const ADL_LISTS = {
     idbKey: 'adlist-ubadware',
     metaKey: 'sfUBlockBadwareMeta',
     expectBytes: 273771,
-    // 直链优先，镜像兜底（raw 被墙时走 jsDelivr，再不行走文件反代）
+    // 直链优先，镜像兜底（raw 被墙时走 jsDelivr；2026-11-29 起不再走第三方文件反代）
     sources: [
       'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt',
       'https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/filters/badware.txt',
       'https://fastly.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/filters/badware.txt',
-      'https://gh-proxy.com/https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt'
+// ★ 2026-11-29（Firefox 上架合规）：第三方反代（gh-proxy.com）已停用 —— 它既不是上游官方源，也无法让审核员核实其内容是否被改写；上面已有 jsDelivr（fastly / gcore / testingcf）与 raw 直链可用。
+//       'https://gh-proxy.com/https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt'
     ]
   },
   dsam: {
@@ -2502,7 +2526,8 @@ const ADL_LISTS = {
       // 直接解析会把整页 HTML 当名单 → 这里改用等价的可直接读取镜像（jsDelivr CDN）。
       "https://cdn.jsdelivr.net/gh/DandelionSprout/adfilt@master/Dandelion%20Sprout's%20Anti-Malware%20List.txt",
       "https://fastly.jsdelivr.net/gh/DandelionSprout/adfilt@master/Dandelion%20Sprout's%20Anti-Malware%20List.txt",
-      "https://gh-proxy.com/https://raw.githubusercontent.com/DandelionSprout/adfilt/master/Dandelion%20Sprout's%20Anti-Malware%20List.txt"
+// ★ 2026-11-29（Firefox 上架合规）：第三方反代（gh-proxy.com）已停用 —— 它既不是上游官方源，也无法让审核员核实其内容是否被改写；上面已有 jsDelivr（fastly / gcore / testingcf）与 raw 直链可用。
+//       "https://gh-proxy.com/https://raw.githubusercontent.com/DandelionSprout/adfilt/master/Dandelion%20Sprout's%20Anti-Malware%20List.txt"
     ]
   }
 };
@@ -3624,7 +3649,11 @@ const ICP_PROVIDERS = [
   },
   {
     // 公开 demo 凭据，上游可能随时撤销；撤销后本源静默失败并回退首源/页面扫描，不影响判定安全性
-    name: 'apihz', rateLimitPerMin: 10, id: '88888888', key: '88888888',
+    // ★ 2026-11-29（Firefox 上架合规）：公开 demo 凭据（id / key 都是 88888888）已停用 ——
+    //   那是上游给演示用的共享凭据，既随时被限流，也不适合随扩展一起分发（等于用别人的配额）。
+    //   现在本源 enabled:false，queryIcp 会直接跳过；要恢复请填自己的 id/key 并置 enabled:true。
+    // name: 'apihz', rateLimitPerMin: 10, id: '88888888', key: '88888888',
+    name: 'apihz', rateLimitPerMin: 10, id: '', key: '', enabled: false,
     // ★ 2026-11-24：对冲延迟 —— 见 queryIcp 顶部注释。uapis 有备案时 70~200ms 就答完，
     //   这 400ms 的推迟让「有备案的正常站」根本不会向第二个接口披露域名；只有 uapis 迟迟
     //   不答（无备案要 8~10s）时才真正发出请求。
@@ -3798,7 +3827,10 @@ async function queryIcp(domain) {
     });
   }
 
-  const tasks = ICP_PROVIDERS.map(function (p) { return attempt(p); });
+  // ★ 2026-11-29：只跑 enabled !== false 的源（apihz 的公开 demo 凭据已停用，见 ICP_PROVIDERS 注释）
+  const activeProviders = ICP_PROVIDERS.filter(function (p) { return p.enabled !== false; });
+  if (!activeProviders.length) return { queried: false, hasIcp: false };
+  const tasks = activeProviders.map(function (p) { return attempt(p); });
   const result = await new Promise(function (resolve) {
     let left = tasks.length;
     let done = false;
@@ -5705,10 +5737,13 @@ function sfUpdateNotify(latest, local) {
             type: 'basic',
             iconUrl: chrome.runtime.getURL('icons/icon128.png'),
             title: 'SilverFoxBlocker 有新版本 v' + tag,
-            message: '当前 v' + cur + '，点此打开「关于」页的更新入口（GitHub / Gitee / 蓝奏云）。',
+            message: SF_IS_FIREFOX
+              ? ('当前 v' + cur + '，点这条通知打开「关于」页的更新入口。')
+              : ('当前 v' + cur + '，点此打开「关于」页的更新入口（GitHub / Gitee / 蓝奏云）。'),
             priority: 1,
             requireInteraction: false,
-            buttons: [{ title: '查看更新' }]
+            // ★ 2026-11-29：Firefox 不认 buttons（onButtonClicked 也不会触发），只在 Chromium 侧给按钮
+            ...(SF_IS_FIREFOX ? {} : { buttons: [{ title: '查看更新' }] })
           }, function () { void chrome.runtime.lastError; });
           chrome.storage.local.set({ [SF_NOTIFIED_VER_KEY]: tag });
           console.log('[SilverFoxBlocker][更新通知] 已弹出系统通知：v' + tag);

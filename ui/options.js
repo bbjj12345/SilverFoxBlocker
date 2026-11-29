@@ -607,6 +607,12 @@ const SF_RESCUE_TOOLS = {
 
 // （银狐系统解锁工具已停止维护并下架，此处不再提供下载入口。）
 
+/* ★ 2026-11-29（Firefox 适配）：Firefox 扩展页 URL 是 moz-extension://。
+   设置页的默认值必须与 background.js 的 DEFAULTS 对齐，否则会出现「后台关着、界面显示开着」。 */
+const SF_IS_FIREFOX_UI = (function () {
+  try { return String(chrome.runtime.getURL('')).indexOf('moz-extension') === 0; } catch (e) { return false; }
+})();
+
 const DEFAULTS = {
   enabledGlobal: true,
   showWarning: true,
@@ -625,7 +631,10 @@ const DEFAULTS = {
   dlManagerNotice: true,     // 拦截/询问下载时，附一行「IDM/迅雷 可能已接管」的静态提示（2026-11-23）
   resolverFollow: true,      // 运行时取链探测（解析器跟随）：已判危页面上用后台标签页重跑同源跳转端点（2026-11-23）
   notify: true,
-  icpApiVerify: true,   // ICP 备案权威核验（只发域名给公开备案接口，且仅在核验有价值时发起）
+  // ICP 备案权威核验（只发域名给公开备案接口，且仅在核验有价值时发起）
+  // ★ 2026-11-29：Firefox 默认关（域名发给第三方属 browsingActivity，需 opt-in）；Chromium 维持 true。
+  // icpApiVerify: true,
+  icpApiVerify: !SF_IS_FIREFOX_UI,
   // 敏感度：设置页已无对应控件（2026-11-11），固定 'medium'；引擎仍读它做阈值/组合升级分档
   sensitivity: 'medium',
   fontMode: 'system',   // 'system' | 'smiley'
@@ -893,6 +902,18 @@ function hexToRgbaSoft(hex) {
   return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',.16)';
 }
 
+// ★ 2026-11-29（AMO 静态检查）：自定义主题的 name / accent 来自用户导入的 JSON，
+//   属于「未净化的动态数据」，直接拼进 innerHTML 与 style 会被 addons-linter 判为
+//   Unsafe assignment to innerHTML，也是真实的注入面（导入恶意主题包即可注入标签）。
+//   颜色值只放行 合法 hex / rgb(a) / 命名色；其余一律回落到内置默认色。
+function sfSafeCssColor(v, fallback) {
+  const s = String(v == null ? '' : v).trim();
+  if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return s;
+  if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\)$/.test(s)) return s;
+  if (/^[a-zA-Z]{3,20}$/.test(s)) return s;   // 命名色（red / transparent …）
+  return fallback;
+}
+
 // 在主题网格中重建所有「自定义」主题卡片（位于导入卡片之前）。selectId 传入时选中对应主题。
 function ensureCustomThemeCards(selectId) {
   const grid = $('themeGrid'); if (!grid) return;
@@ -907,14 +928,15 @@ function ensureCustomThemeCards(selectId) {
     btn.className = 'theme-opt theme-custom';
     btn.dataset.palette = 'custom:' + ct.id;
     btn.dataset.cid = ct.id;
-    const a = ct.theme.accent || '#7db4ff';
-    const a2 = ct.theme.accent2 || '#a08cff';
+    const a = sfSafeCssColor(ct.theme.accent, '#7db4ff');
+    const a2 = sfSafeCssColor(ct.theme.accent2, '#a08cff');
     // 重名时显示序号，避免两张同名卡无法区分（底层仍以唯一 id 操作，不会只留一个）
     const nm = ct.name || '自定义主题';
     const same = list.filter(function (x) { return (x.name || '自定义主题') === nm; });
     const label = same.length > 1 ? nm + ' (' + (same.indexOf(ct) + 1) + ')' : nm;
+    // label 是用户输入的主题名 → 必须转义（列表渲染，不能用 textContent 混排）
     btn.innerHTML = '<span class="theme-swatch" style="background:linear-gradient(135deg,' + a + ',' + a2 + ')"></span>' +
-                    '<span class="theme-name">' + label + '</span>';
+                    '<span class="theme-name">' + escapeHtml(label) + '</span>';
     if (imp) grid.insertBefore(btn, imp); else grid.appendChild(btn);
   });
   if (selectId) {
@@ -1147,6 +1169,7 @@ function renderNav(layout) {
       });
     });
   }
+  // AMO 静态检查：html 全部来自本地常量表 NAV_NEW_GROUPS / NAV_GROUPS（label/title/desc 均硬编码）
   nav.innerHTML = html;
   nav.setAttribute('data-layout', old ? 'old' : 'new');
   // 恢复当前激活项高亮（重建后没有 active，侧边栏会失去高亮；跟随当前显示的 section）
@@ -1324,6 +1347,7 @@ function renderCategories(settings) {
   const list = $('catList');
   const cats = (window.SF_ANALYZER && window.SF_ANALYZER.CATEGORIES) || [];
   const weights = settings.weights || {};
+  // AMO 静态检查：cats 来自本地 CATEGORIES；权重 w 经 typeof 判定为 Number，未引入外部字符串
   list.innerHTML = cats.map((c) => {
     const on = settings.enabled[c.id] !== false;
     // 用户自定义权重优先；否则用内置默认权重
@@ -2405,7 +2429,8 @@ async function collectSettings() {
     dlManagerNotice: ($('dlManagerNotice') ? $('dlManagerNotice').checked : true),
     resolverFollow: ($('resolverFollow') ? $('resolverFollow').checked : true),
     notify: $('notify').checked,
-    icpApiVerify: ($('icpApiVerify') ? $('icpApiVerify').checked : true),
+    // 兜底值必须与 DEFAULTS 一致：Firefox 下控件缺失时也要存 false，不能悄悄回退成 true
+    icpApiVerify: ($('icpApiVerify') ? $('icpApiVerify').checked : !SF_IS_FIREFOX_UI),
     // 灵敏度：设置页已无对应控件，固定 medium（引擎阈值 35/70、组合升级 3 项中风险）。
     // 若日后恢复控件，把下行改回 `sensBtn ? sensBtn.dataset.v : 'medium'` 即可。
     sensitivity: 'medium',
@@ -2527,6 +2552,7 @@ function loadStats() {
       const items = Object.keys(LEVEL_LABEL).filter((k) => counts[k]).map((k) =>
         '<span class="dl-lg"><i style="background:' + (LEVEL_COLOR[k] || '#888') + '"></i>' + LEVEL_LABEL[k] + ' ' + (counts[k] || 0) + '</span>'
       );
+      // AMO 静态检查：LEVEL_LABEL / LEVEL_COLOR 为本地常量，counts 为 Number
       legend.innerHTML = items.join('') || '<span class="dl-empty">暂无记录</span>';
     }
     const rl = $('dlRecent');
@@ -3229,8 +3255,12 @@ function setGhNote(text) {
 
 // 文件反代里支持 api.github.com 的极少（实测 ghproxy.net / geekertao 系返回 403），
 // 这里只留确认可用的；列表形式方便以后加新通道。
+// ★ 2026-11-29（Firefox 上架合规）：第三方 GitHub 反代全部停用 —— 请求经第三方转发，
+//   审核员无法核实返回内容是否被改写（AMO 政策要求数据来源可追溯）。停用后
+//   「检查更新」只剩「GitHub 直连 → Gitee 镜像」两条自有/官方通道；readReleaseViaProxy()
+//   遍历空数组会直接返回 null，调用方随即转到 readReleaseViaGitee()，不会抛错。
 const SF_GH_API_PROXIES = [
-  { name: 'gh-proxy.com 代理', prefix: 'https://gh-proxy.com/' }
+  // { name: 'gh-proxy.com 代理', prefix: 'https://gh-proxy.com/' }
 ];
 const SF_GH_RELEASE_API = 'https://api.github.com/repos/' + SF_GH_REPO_PATH + '/releases/latest';
 
@@ -4066,12 +4096,20 @@ const SF_CLOUD_ENC_PASS = 'aYGJ_rskoMvjXBjKCqQDqTjKMjMRNyH-';
 const SF_CLOUD_ENC_TAG = 'sfenc1';
 // 公共 GitHub 反代：统一前缀写法 <proxy>/<原始 raw 地址>，只用于文件（JSON/zip），不用于网页
 const SF_GH_PROXIES = [
-  { name: 'gh-proxy.com', prefix: 'https://gh-proxy.com/' },
-  { name: 'ghfast.top', prefix: 'https://ghfast.top/' },
-  { name: 'ghproxy.net', prefix: 'https://ghproxy.net/' },
-  { name: 'ghfile.geekertao.top', prefix: 'https://ghfile.geekertao.top/' },
-  { name: 'gh.geekertao.top', prefix: 'https://gh.geekertao.top/' },
-  { name: 'ghproxy.cc', prefix: 'https://ghproxy.cc/' }
+  // ★ 2026-11-29（Firefox 上架合规）：第三方 GitHub 反代整组停用 —— 名单是「拦截依据」，
+  //   经第三方转发等于让审核员无法确认这份名单有没有被改写（AMO 明确要求自包含、来源可核实）。
+  //   停用后云端名单手动同步的通道链变为：
+  //     云端接口（自有 Worker，服务端内部 GitHub → Gitee）
+  //     → GitHub 直连 raw
+  //     → Gitee raw（自有仓库镜像）
+  //   三条都是自有或上游官方源；cloudUrlCandidates() 遍历空数组不生成任何代理通道，逻辑不变。
+  //   要恢复某一条，取消对应注释即可（同源的 on/off 点在 background.js 的名单源数组）。
+  // { name: 'gh-proxy.com', prefix: 'https://gh-proxy.com/' },
+  // { name: 'ghfast.top', prefix: 'https://ghfast.top/' },
+  // { name: 'ghproxy.net', prefix: 'https://ghproxy.net/' },
+  // { name: 'ghfile.geekertao.top', prefix: 'https://ghfile.geekertao.top/' },
+  // { name: 'gh.geekertao.top', prefix: 'https://gh.geekertao.top/' },
+  // { name: 'ghproxy.cc', prefix: 'https://ghproxy.cc/' }
 ];
 // 单通道超时：直连卡住时不能无限等（原来没有超时，断网时会一直「正在拉取…」）
 const SF_CLOUD_FETCH_TIMEOUT = 6000;
@@ -4780,6 +4818,7 @@ async function updateCloudLists(btn) {
       const el = document.querySelector('[data-page-node-id="' + j[0] + '"]');
       if (!el || el.getAttribute('data-wild-help') === '1') return;
       const host = j[2] ? (el.querySelector('.av') || el) : el;
+      // AMO 静态检查：block() 返回本地常量模板（帮助块），不含任何外部数据
       host.insertAdjacentHTML('beforeend', block(j[1]));
       el.setAttribute('data-wild-help', '1');
     });
@@ -4892,4 +4931,44 @@ async function updateCloudLists(btn) {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
   else bind();
+})();
+
+/* ============================================================================
+ * 2026-11-29（Firefox 适配）：host 权限检测与恢复入口
+ * ----------------------------------------------------------------------------
+ * Firefox 的 MV3 把 host_permissions 当作用户可随时撤销的权限：用户在 about:addons 里
+ * 关掉「访问所有网站的数据」之后，内容脚本不再注入，扩展看上去「什么都不做」。
+ * 这里只做「检测 + 引导」，真正的申请必须在用户点击里（permissions.request 要求手势）。
+ * Chrome/Edge 安装即授予，contains 恒为 true，整块界面保持 hidden，等于不存在。
+ * ========================================================================== */
+(function sfPermGate() {
+  var box = $('permGate');
+  var btn = $('permGrant');
+  if (!box || !btn) return;
+  var REQ = { origins: ['<all_urls>'] };
+
+  function apply(granted) {
+    box.hidden = !!granted;
+  }
+  function check() {
+    try {
+      if (!chrome.permissions || !chrome.permissions.contains) return apply(true);
+      chrome.permissions.contains(REQ, function (ok) {
+        void chrome.runtime.lastError;
+        apply(ok);
+      });
+    } catch (e) {}
+  }
+  btn.addEventListener('click', function () {
+    try {
+      chrome.permissions.request(REQ, function (granted) {
+        void chrome.runtime.lastError;
+        apply(granted);
+        if (granted) setTimeout(check, 0);
+      });
+    } catch (e) {}
+  });
+  // 用户可能在另一个标签页的 about:addons 里改过权限，切回本页时再确认一次
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+  check();
 })();

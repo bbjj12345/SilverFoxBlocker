@@ -90,8 +90,10 @@ function makeChrome(opts) {
     },
     tabs: { create: function (o) { calls.opened.push(o.url); } }
   };
-  const api = new Function('chrome', constSrc + '\n' + verSrc + '\n' + badgeSrc + '\n' +
-    'return { apply: sfUpdateBadgeApply, restore: sfUpdateBadgeRestore, notify: sfUpdateNotify, open: sfUpdateNotifyOpen };')(chrome);
+  // ★ 2026-11-29：真实代码里 SF_IS_FIREFOX 是 background.js 顶层常量（按 getURL 前缀判断），
+  //   抽取片段时它不在作用域内，这里显式注入；opts.ff = true 用来覆盖 Firefox 分支。
+  const api = new Function('chrome', 'SF_IS_FIREFOX', constSrc + '\n' + verSrc + '\n' + badgeSrc + '\n' +
+    'return { apply: sfUpdateBadgeApply, restore: sfUpdateBadgeRestore, notify: sfUpdateNotify, open: sfUpdateNotifyOpen };')(chrome, !!opts.ff);
   return { api: api, chrome: chrome, calls: calls, handlers: handlers, sync: sync, local: local };
 }
 
@@ -190,6 +192,28 @@ console.log('\n【系统通知：独立开关 + 同版本只提醒一次】');
   });
   up.api.notify('1.14.10', '1.14.10');
   t('通知过的版本已经装上 → 不弹', up.calls.created.length === 0);
+
+  // ★ 2026-11-29（Firefox）：Firefox 的 notifications 只认 type/title/message/iconUrl，
+  //   传 buttons 会被忽略、onButtonClicked 也不会触发 —— 所以 Firefox 分支必须不传按钮，
+  //   并把出口写进正文（点通知本体仍然能打开「关于」页）。
+  const ff = makeChrome({ version: '1.14.9', sync: { notifyOnUpdate: true }, ff: true });
+  ff.api.notify('1.14.10', '1.14.9');
+  t('Firefox：通知不带 buttons', ff.calls.created.length === 1 && ff.calls.created[0].opt.buttons === undefined);
+  t('Firefox：正文改成「点这条通知打开……」', /点这条通知/.test(ff.calls.created[0].opt.message));
+  t('Firefox：标题/正文仍带两个版本号',
+    /1\.14\.10/.test(ff.calls.created[0].opt.title) && /1\.14\.9/.test(ff.calls.created[0].opt.message));
+  t('Firefox：点通知本体照样能打开「关于」页',
+    (function () { ff.handlers.clicked('sf-upd-1.14.10'); return /#sec=about&hl=ver$/.test(ff.calls.opened[0] || ''); })());
+})();
+
+console.log('\n【环境判别：moz-extension 前缀】');
+(function () {
+  const expr = slice(source, 'const SF_IS_FIREFOX = (function () {', '})();') + '})();';
+  const mk = (p) => new Function('chrome', 'return ' + expr.replace('const SF_IS_FIREFOX = ', '') )({ runtime: { getURL: () => p } });
+  t('moz-extension:// → 判为 Firefox', mk('moz-extension://abc/') === true);
+  t('chrome-extension:// → 判为非 Firefox', mk('chrome-extension://abc/') === false);
+  t('getURL 抛错时按非 Firefox 处理（保守：保持旧默认）',
+    (function () { try { return new Function('chrome', 'return ' + expr.replace('const SF_IS_FIREFOX = ', ''))({ runtime: { getURL: () => { throw new Error('x'); } } }) === false; } catch (e) { return false; } })());
 })();
 
 console.log('\n【点通知的落点】');

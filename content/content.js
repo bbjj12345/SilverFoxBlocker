@@ -991,6 +991,8 @@
       // ① 先装动作表：遮罩一旦出现在屏幕上，动作分发已就绪
       sfBindUiActions(overlay, opts.actions || {});
       // ② 渲染内容
+      // AMO 静态检查（Unsafe assignment to innerHTML）：opts.html 由本文件各调用点用本地模板字符串
+      //   + escapeHtml() 组装；可变片段只有 hostname（已转义）与计数（Number），不接收任何远端 HTML。
       if (opts.html) overlay.innerHTML = opts.html;
       // ③ 保底出口（默认隐藏，渲染成功后才撤）
       fb = sfBuildFallbackExit(overlay, opts.fallbackLabel);
@@ -2315,6 +2317,7 @@
       return '<label class="sf-bl-row"><input type="checkbox" data-bl-host="' + escapeHtml(h) + '" checked>' +
              '<span>' + escapeHtml(h) + '</span></label>';
     }).join('');
+    // AMO 静态检查：rows 里每个主机名都经 escapeHtml()，其余为固定模板
     card.innerHTML =
       SHIELD_SVG +
       '<h2 class="sf-title">加入黑名单</h2>' +
@@ -2594,6 +2597,7 @@
       '当前站点 <b>' + escapeHtml(location.hostname) + '</b> 命中 ' + reasons.length +
       ' 项风险特征（风险分 ' + (result.score || 0) + ' / 阈值 ' + (result.threshold || 0) + '）。<br>为了保障您的安全，已自动禁用本页所有下载入口。';
 
+    // AMO 静态检查：subText 里的 hostname 已 escapeHtml()，score / threshold 均为 Number
     card.innerHTML =
       SHIELD_SVG +
       '<h2 class="sf-title">检测到高风险站点</h2>' +
@@ -2626,6 +2630,7 @@
 
   // 二次确认：用户点击「继续访问」后，再次确认是否进入被判定为银狐木马的风险站点
   function showContinueConfirm(card, result) {
+    // AMO 静态检查：hostname 已 escapeHtml()，其余为固定模板
     card.innerHTML =
       SHIELD_SVG +
       '<h2 class="sf-title">二次确认</h2>' +
@@ -2676,6 +2681,7 @@
   }
 
   function renderBanner(banner, result) {
+    // AMO 静态检查：blockedCount 是 Number，其余为固定模板
     banner.innerHTML =
       '<div class="sf-btext">🛡 SilverFoxBlocker：已禁用本页 <b id="sf-bcount">' + blockedCount + '</b> 个下载/跳转入口</div>' +
       '<div class="sf-bbtns">' +
@@ -2809,6 +2815,7 @@
       hint.className = 'sf-hint' + (currentFontMode === 'smiley' ? ' sf-font-smiley' : '');
       sfBindUiActions(hint, { hclose: function () { closeEl(hint); } });
       NATIVE.put(document.body || document.documentElement, hint);
+      // AMO 静态检查：hostname 已 escapeHtml()，score 为 Number，其余为固定模板
       hint.innerHTML =
         '🛡 SilverFoxBlocker 提示：当前站点 <b>' + escapeHtml(location.hostname) + '</b> 存在可疑特征（风险分 ' + (result && result.score || 0) + '），请谨慎点击任何下载链接。' +
         '<button id="sf-hclose" data-sf-act="hclose" type="button">知道了</button>';

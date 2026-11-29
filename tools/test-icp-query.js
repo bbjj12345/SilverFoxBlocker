@@ -32,7 +32,15 @@ const ctx = {
 };
 ctx.self = ctx;
 const context = vm.createContext(ctx);
-vm.runInContext(src + '\n;globalThis.__q = queryIcp;', context, { filename: 'background.js' });
+vm.runInContext(src + '\n;globalThis.__q = queryIcp; globalThis.__provs = ICP_PROVIDERS;', context, { filename: 'background.js' });
+
+// ★ 2026-11-29：apihz 的公开 demo 凭据（id/key 均为 88888888）已停用，provider 默认 enabled:false，
+//   queryIcp 会直接跳过它。下面的「换源 / 对冲」用例仍要覆盖这段逻辑，所以在测试里显式打开它
+//   （id/key 为空不影响断言：桩 fetch 只按 URL 里的主机名匹配）。
+const _provs = ctx.__provs;
+t('apihz 默认停用（不再随包分发公开 demo 凭据）',
+  _provs.some((p) => p.name === 'apihz' && p.enabled === false));
+_provs.forEach((p) => { if (p.name === 'apihz') p.enabled = true; });
 
 let calls = [];
 const resp = (status, body) => () => Promise.resolve({
