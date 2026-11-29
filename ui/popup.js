@@ -259,37 +259,3 @@ async function init() {
 }
 
 init();
-
-/* ============================================================================
- * 2026-11-29（Firefox 适配）：host 权限检测与恢复入口
- * ----------------------------------------------------------------------------
- * Firefox 允许用户随时撤销「访问所有网站」，撤销后内容脚本不注入、本弹窗也只能看到 0 分。
- * 这里给一个一键恢复入口（permissions.request 必须发生在用户点击里）。
- * Chrome/Edge 安装即授予，contains 恒 true，整块界面 hidden。
- * ========================================================================== */
-(function sfPermGate() {
-  var box = $('permGate');
-  var btn = $('permGrant');
-  if (!box || !btn) return;
-  var REQ = { origins: ['<all_urls>'] };
-
-  function apply(granted) { box.hidden = !!granted; }
-  function check() {
-    try {
-      if (!chrome.permissions || !chrome.permissions.contains) return apply(true);
-      chrome.permissions.contains(REQ, function (ok) {
-        void chrome.runtime.lastError;
-        apply(ok);
-      });
-    } catch (e) {}
-  }
-  btn.addEventListener('click', function () {
-    try {
-      chrome.permissions.request(REQ, function (granted) {
-        void chrome.runtime.lastError;
-        apply(granted);
-      });
-    } catch (e) {}
-  });
-  check();
-})();

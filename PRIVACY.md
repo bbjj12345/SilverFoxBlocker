@@ -6,7 +6,7 @@
 
 **2026-11-29 补充**：关于页新增第三枚开关「**检查到更新时发送系统通知**」（**默认关闭**，`storage.sync.notifyOnUpdate`）。它只控制本机的一条系统提醒（`chrome.notifications`，用的是原本就有的 `notifications` 权限），**不发起任何请求、不上送任何字段、不新增权限、不新增第三方**；同一版本只提醒一次（`storage.local.sfNotifiedVersion`），点通知只打开本机「关于」页。同日还修了一处**纯本地**的显示问题：扩展重载 / 浏览器重启后，工具栏的「新」字红点会按 `sfAutoUpdate` 里缓存的版本号自动还原（只读本地，不联网）。详见 §4.4 与 §5。
 
-**2026-11-29（v1.16.10）跨浏览器版本**：本版唯一的目的，是让 **Mozilla Firefox 140+ 也能安装**。**同一份代码、同一个 zip 同时发布到 Chromium 系（Microsoft Edge / Chrome）与 Firefox；对 Edge 用户的行为没有任何变化** —— 检测、拦截、下载闸门、名单、更新与通知逐项与 v1.15.10 一致。数据面同样没有变化：**没有新增权限（仍是 7 项 API + `<all_urls>`）、没有新增第三方、没有新增请求目标、没有新增上送字段**；反而**删掉了两个** —— `apihz` 备案接口的公开演示凭据（原为 ICP 核验的第二源，现已停用，实际只剩 `uapis.cn`），以及全部第三方公共反代 `gh-proxy.com` / `ghfast.top` / `ghproxy.net` / `ghproxy.cc` / `geekertao` 系（社区名单改走 jsDelivr 与 `raw.githubusercontent.com` 官方源；云端名单兜底只留 GitHub raw 与 Gitee raw；「检查更新」只留 GitHub 直连、`api.github.com` 与 Gitee）。Firefox 侧有三处**只会更保守**的默认值：① **ICP 备案核验默认关闭** —— 把当前页域名发给第三方，按 AMO 的定义属于浏览活动（browsingActivity），必须由你主动开启，Chromium 维持默认开启；② **系统通知不带按钮** —— Firefox 不支持 `buttons`，改为点击通知本体打开本机「关于」页；③ 新增一条「网站访问权限未授予」提示条 —— Firefox 允许你随时撤销「访问所有网站」，撤销后扩展不再向页面注入脚本，设置页与弹窗里会出现这条提示，点它才在你的点击手势里调用 `permissions.request`，不点不发起任何请求、也不读取任何页面。manifest 新增 `browser_specific_settings.gecko`：固定扩展 ID `silverfoxblocker@silverfoxblocker.dpdns.org`、最低版本 140.0（`data_collection_permissions` 自 Firefox 140 起才被识别，下限必须与之一致，否则声明不生效）、数据声明 `required: ["none"]` / `optional: ["browsingActivity"]`，该字段本身不含任何用户数据。**扩展仍然不加载、不执行任何远程代码**：Firefox 上云端与社区名单同样只是域名字符串数据，取回后只做本地比对。详见 §4.4 与 §5。
+**2026-11-29（v1.16.10）双线拆分**：本仓库（Chromium：Chrome / Edge）自本版起与 Firefox 线（独立仓库 `SilverFoxBlocker_for_FireFox`）硬隔离、各自维护。**数据面没有任何变化**：没有新增权限（仍是 7 项 API ＋ `<all_urls>`）、没有新增第三方、没有新增请求目标、没有新增上送字段。本线**保留** v1.15.10 的全部网络兜底 —— 社区名单的 `gh-proxy.com` 等镜像、云端名单的 6 个公共反代、`apihz` 备案备用源、检查更新的反代一级；只有 Firefox 线因 AMO 政策停用了它们，两条线的上架文案与本政策各自只描述「自己实际会走的通道」。唯一功能改动是一处**纯本机 UI 注入加固**：自定义主题卡片的主题名改为 `escapeHtml()`、强调色只接受合法 `hex` / `rgb(a)` / 命名色（`sfSafeCssColor()`），不涉及任何网络请求与数据收集。
 
 ---
 ## 一、概述
@@ -71,7 +71,7 @@
 > 提示：上述服务由各自厂商运营，其数据处理受其隐私政策约束。若你极度在意 URL 外泄会导致隐私泄露，请勿开启 Google Safe Browsing，也请注意 URLhaus 会收到当前页面 URL。
 
 **社区黑名单更新（默认关闭，需先开总开关）**
-开启后，扩展会按天（或手动点击「立即更新」时）从 jsDelivr / fastly / gcore / testingcf / raw.githubusercontent.com 等镜像**下载**公开名单文件（第三方公共反代自 2026-11-29 起停用）（OpenPhish、PhishDestroy、HaGeZi's TIF、uBlock Origin - Badware risks、Dandelion Sprout's Anti-Malware List）。这是单向 GET，**不上传任何内容**，也不包含你的访问记录。
+开启后，扩展会按天（或手动点击「立即更新」时）从 jsDelivr / fastly / gcore / testingcf / raw.githubusercontent.com / gh-proxy.com 等镜像**下载**公开名单文件（OpenPhish、PhishDestroy、HaGeZi's TIF、uBlock Origin - Badware risks、Dandelion Sprout's Anti-Malware List）。这是单向 GET，**不上传任何内容**，也不包含你的访问记录。
 
 点击某份名单的「立即更新」时，扩展会**先**把本区块的开关状态（总开关 + 五份名单子开关 + HaGeZi 名单版本共 6 个键）写入 `chrome.storage.sync`，再发起下载——等价于点一次「保存设置」，但只写这 6 个键，不触碰白名单、自定义名单、权重与外观，也不会因此产生任何额外请求。
 
@@ -87,7 +87,7 @@ https://api.silverfoxblocker.dpdns.org/list?type=black&_=<时间戳>
 - **发出什么**：只有查询参数 `type`、缓存规避用的时间戳，以及一个随扩展分发的只读 `X-API-Key`（用于接口鉴权，**不是你的身份标识**）。**不发送你的浏览记录、本地名单、设置、设备标识或任何个人信息**。
 - **收到什么**：作者维护的域名清单（纯数据，不含代码）。自 2026-11-12 起，白名单文件还可附带一份「品牌词 → 正确官网」映射（`correct_sites`），同样是纯数据，仅用于拦截浮层的「访问正确的页面」按钮，不参与放行 / 拦截判定；自 2026-11-23 起，白名单文件还可附带一份 exceptions（云端例外：可推翻云端黑名单的放行规则），同样是纯域名数据，在本地参与放行判定。Worker 实时从作者的私有 GitHub 仓库读取后转发；GitHub 不可达时改从作者的私有 Gitee 镜像仓库读取同一份文件（此过程完全发生在服务端，你的浏览器不直接访问 Gitee）。响应经清洗校验后整体覆盖写入本机 `storage.local`，任一份失败则两份都不写入。
 - **日志**：该 Worker 开启了 Cloudflare 调用日志，因此服务端可能记录请求时间、来源 IP 与请求路径；日志中不含有你填写的内容。
-- **备用通道（仅当上述接口不通时）**：会改为从公开仓库（GitHub 的 `raw.githubusercontent.com`；失败时再改用 `gitee.com` 上的同一份文件；第三方公共反代自 2026-11-29 起停用）GET 一份**加密快照**（`Cloud/*.json.enc`），顺序上始终是「GitHub 优先、Gitee 兜底」。文件本身是密文，只有扩展用内置口令在本机解密后才能得到名单；此请求**不带 `X-API-Key`、不带任何本地数据**；GitHub / Gitee 作为托管方能看到请求方 IP 与所取文件名。解密失败（口令不符 / 文件被篡改）时同步中止，不会把名单清空。
+- **备用通道（仅当上述接口不通时）**：会改为从公开仓库（GitHub 的 `raw.githubusercontent.com` 及其公共反代；都失败时再改用 `gitee.com` 上的同一份文件）GET 一份**加密快照**（`Cloud/*.json.enc`），顺序上始终是「GitHub 优先、Gitee 兜底」。文件本身是密文，只有扩展用内置口令在本机解密后才能得到名单；此请求**不带 `X-API-Key`、不带任何本地数据**，但第三方反代能看到请求方 IP 与所取文件名。解密失败（口令不符 / 文件被篡改）时同步中止，不会把名单清空。
 
 早期上游版本的第三方「云端官方域名库」（`site-directory-cache.pages.dev`）已于 2026-11-01 完整移除，当前版本拉取的是作者自行维护的黑 / 白名单，不含官方站点整库。
 
@@ -152,9 +152,9 @@ https://api.silverfoxblocker.dpdns.org/list?type=black&_=<时间戳>
 
 - 优先直连 `https://github.com/bbjj12345/SilverFoxBlocker/releases/latest`（先 HEAD，失败再 GET），从 GitHub 301 后跳转到的 `/releases/tag/vX.Y.Z` 地址里读取版本号；
 - 直连不通时改问 `api.github.com` 的 `releases/latest`（公开 JSON）；
-- 仍不通时直接改为向 `gitee.com` 查询（第三方反代自 2026-11-29 起停用，不再经任何代理转发）；
+- 仍不通时经 `gh-proxy.com` 反代读取同一个公开 JSON；
 - 以上都不通时，改为向 `gitee.com` 查询同一发布信息：先读 OpenAPI `api/v5/repos/bbjj12345/SilverFoxBlocker/releases/latest`，失败再读 `…/releases/latest` 的 302 落点地址。Gitee 是国内站点，该请求**不带任何键值、不带任何本地数据**，但 Gitee 侧可能记录请求 IP 与时间。
-- 三条通道都只读取**公开的版本号**，不下载安装包、不发送任何本地数据；查询结果仅用于在你本机比对版本，不写入存储、不上报。三条都失败时只提示「查询失败」，不会谎称「无可用更新」。
+- 四级通道都只读取**公开的版本号**，不下载安装包、不发送任何本地数据；查询结果仅用于在你本机比对版本，不写入存储、不上报。四级都失败时只提示「查询失败」，不会谎称「无可用更新」。
 
 > 下拉菜单里的「一键上报网站」只是快捷打开「关于」页，本身不发送任何数据。
 
@@ -210,18 +210,18 @@ https://api.silverfoxblocker.dpdns.org/list?type=black&_=<时间戳>
 | 第三方 | 用途 | 默认 |
 |---|---|---|
 | RDAP 注册局 / `rdap.org` | 域名年龄 | 开 |
-| `uapis.cn`（`cn.apihz.cn` 自 2026-11-29 起停用：原用的公开 demo 凭据不适合随包分发） | ICP 备案核验 | Chromium：开（可关）；**Firefox：默认关**（域名属浏览活动，需 opt-in） |
+| `uapis.cn`、`cn.apihz.cn` | ICP 备案核验 | 开（可关） |
 | VirusTotal | 域名/URL 信誉 | 关 |
 | abuse.ch（URLhaus） | 恶意 URL 情报 | 关 |
 | NetAPI | 失陷情报 | 关 |
 | Google Safe Browsing | 安全浏览判定 | 关 |
 | 银狐防护云端名单（FoxAPI） | 云端官网/信任名单判据（不成横幅，只影响评分） | 关 |
-| jsDelivr（cdn / fastly / gcore / testingcf）、`raw.githubusercontent.com`（第三方公共反代 2026-11-29 起全部停用） | 社区名单分发 | 关 |
+| jsDelivr / GitHub Raw / gh-proxy 等镜像 | 社区名单分发 | 关 |
 | Cloudflare（Worker） | 云端名单转发、反馈/名单上报邮件、限流与日志 | 需点击（无自动定时） |
 | Cloudflare Turnstile（`challenges.cloudflare.com`） | 反馈/名单上报前的人机验证：挑战页加载其验证组件，Worker 调 `siteverify` 核对凭据。**只在你点击发送后发生，且不携带你填写的任何内容**；Cloudflare 会看到你的 IP 与常规请求头 | 服务端开启时生效（作者可关，关掉即退回纯签名） |
 | GitHub（私有仓库 / Issues） | 云端名单内容源、公开反馈 | 需点击 |
-| `kkgithub.com` / `bgithub.xyz`（GitHub 网页镜像） | 直连 `github.com` 不通时，把刚打开的标签页改道到同一更新页**供你浏览**；扩展不解析、不注入其内容 | 需点击 |
-| `gitee.com`（版本更新镜像、公开仓库加密快照） | 「前往 Gitee 查看更新」跳转；「检查更新」在前几级都不通时读取公开版本号；「从云端更新名单」在云端接口与 GitHub raw 全部失败时取 `Cloud/*.json.enc` 密文（仅本机解密） | 需点击 |
+| `kkgithub.com` / `bgithub.xyz` / `gh-proxy.com`（GitHub 镜像与反代） | 直连 `github.com` 不通时打开同一更新页；点「检查更新」时作为兜底通道读取版本号 | 需点击 |
+| `gitee.com`（版本更新镜像、公开仓库加密快照） | 「前往 Gitee 查看更新」跳转；「检查更新」在前几级都不通时读取公开版本号；「从云端更新名单」在 GitHub 与公共反代全部失败时取 `Cloud/*.json.enc` 密文（仅本机解密） | 需点击 |
 | Brevo | 代发反馈邮件 | 需点击 |
 | Kaspersky / Malwarebytes | KVRT / AdwCleaner 官方直链 | 需点击 |
 | 360 / 火绒官方域名 | 急救工具版本探测与下载 | 需点击 |
@@ -321,8 +321,6 @@ https://api.silverfoxblocker.dpdns.org/list?type=black&_=<时间戳>
 
 **SilverFoxBlocker v1.16.10** runs all detection, scoring, list matching and blocking **on your device**. There are no accounts, no analytics, no telemetry, and no upload of browsing history, cookies, credentials or page content.
 
-**Cross-browser build (v1.16.10):** the same package now installs on Mozilla Firefox 140+ as well as Chromium browsers (Edge / Chrome), and **nothing changes for Edge users**. Permissions, third parties, request targets, uploaded fields and stored keys are unchanged; two request paths were actually **removed** (the public demo credential of the `apihz` ICP endpoint, and **all third-party GitHub mirrors** — `gh-proxy.com` / `ghfast.top` / `ghproxy.net` / `ghproxy.cc` / `geekertao` — used for community lists, the cloud-list fallback and the release-version lookup; only jsDelivr, `raw.githubusercontent.com` and `gitee.com` remain). On Firefox only, the ICP registry check is **off by default** (sending the current page's domain to a third party counts as browsing activity under AMO rules, so it is opt-in), system notifications carry no buttons (Firefox does not support them; clicking the notification itself opens the local About page), and a "re-grant site access" banner appears if you revoke the host permission in `about:addons`. The manifest declares `data_collection_permissions.required = ["none"]` and `optional = ["browsingActivity"]`. The extension still loads and executes **no remote code**; cloud and community lists are domain strings only, compared locally.
-
 **Built-in list data fix (v1.14.10):** one entry in the built-in "correct official site" table (Seewo / EasiNote) had its columns misaligned (a domain written into the brand-word column, the site column left empty), so it was dropped at load and the console showed an empty warning on every page. It is now merged with the existing Seewo entry (three sites) and empty values are skipped silently instead of being logged. Local list data and one console message only: **no permission, third-party, request, uploaded field or storage key is added or changed**, and detection results are unchanged.
 **Version alignment (v1.14.9):** that release only aligned the version number with `manifest.json` (`1.13.15` → `1.14.9`). Permissions, third parties, network requests, uploaded fields and stored keys are unchanged.
 
@@ -350,7 +348,7 @@ https://api.silverfoxblocker.dpdns.org/list?type=black&_=<时间戳>
 
 **Automatic (opt-out) requests since 2026-11-28:** two About-page switches, both ON by default. "Auto check for updates" reads the public release tag from `api.github.com` every 6 hours (no payload, no local data, no installer download; a "新" badge on the toolbar icon, one line on the About page, and an in-page "new version" dialog shared with the manual check button when a newer tag exists; dismissing it now stores nothing — the dismissal is kept in memory for the current page load only, so a refresh or a newly opened settings tab will offer the update again until you actually update); on browser startup a catch-up run happens when the last successful check is older than 90% of the period, and opening the settings page sends an internal "is it due?" message to the same gate (no network request unless due) while showing a short local "checking for updates…" bar with a mouse-only shield. "Auto update cloud lists" pulls the same two public lists from `api.silverfoxblocker.dpdns.org/list` every 24 hours and stores them locally (the built-in list API key is sent, no user data; both lists must succeed or nothing is written). Turning either switch off stops its requests immediately; the boolean flags live in `chrome.storage.sync` as `autoCheckUpdate` / `autoCloudUpdate`. **A third, OFF-by-default switch since 2026-11-29** ("send a system notification when an update is found", `storage.sync.notifyOnUpdate`) only controls a local `chrome.notifications` toast — no request, no upload, no new permission; the same version is announced at most once (`storage.local.sfNotifiedVersion`), and clicking it merely opens the local About page.
 
-**Other user-initiated requests:** the version-row "检查更新" button reads only the public latest tag — first from `github.com/…/releases/latest` (via the post-redirect URL), then `api.github.com`, then `gitee.com` (third-party mirrors were removed on 2026-11-29) — and compares it locally; nothing is uploaded and no installer is downloaded. Also rescue-tool downloads from 360 / Huorong / Kaspersky (KVRT) / Malwarebytes (AdwCleaner) official hosts, plus ordinary external links (Lanzou update mirror with a clipboard-copied extraction code, SoftcnKiller share page, SilverFoxCleaner share page, 123pan, GitHub, GitHub Issues, Afdian) opened in new tabs without injected parameters.
+**Other user-initiated requests:** the version-row "检查更新" button reads only the public latest tag — first from `github.com/…/releases/latest` (via the post-redirect URL), then `api.github.com`, then the `gh-proxy.com` mirror — and compares it locally; nothing is uploaded and no installer is downloaded. Also rescue-tool downloads from 360 / Huorong / Kaspersky (KVRT) / Malwarebytes (AdwCleaner) official hosts, plus ordinary external links (Lanzou update mirror with a clipboard-copied extraction code, SoftcnKiller share page, SilverFoxCleaner share page, 123pan, GitHub, GitHub Issues, Afdian) opened in new tabs without injected parameters.
 
 **Local storage:** settings and custom lists in `chrome.storage.sync` (browser-account sync only, never via our servers), including the three API keys (VirusTotal, Google Safe Browsing, FoxAPI) as AES-GCM ciphertext; statistics, downloaded lists, cloud-list snapshot and metadata, plus the per-site first-download confirmation list, in `chrome.storage.local`; HaGeZi's Bloom-filter bitmap (~4.8 MB) plus two much smaller bitmaps for the uBlock and Dandelion lists in IndexedDB. No remote code is loaded; the MV3 CSP is `script-src 'self'; object-src 'self'; connect-src 'self' https:` — note that `connect-src` **allows any HTTPS host** rather than a domain allowlist, so actual destinations are governed by the fixed list in code.
 

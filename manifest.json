@@ -21,24 +21,7 @@
     "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https:; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'"
   },
   "background": {
-    "service_worker": "background.js",
-    "scripts": [
-      "rules/iocs.js",
-      "rules/analyzer.js",
-      "rules/liststore.js",
-      "crypto-helper.js",
-      "background.js"
-    ]
-  },
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "silverfoxblocker@silverfoxblocker.dpdns.org",
-      "strict_min_version": "140.0",
-      "data_collection_permissions": {
-        "required": ["none"],
-        "optional": ["browsingActivity"]
-      }
-    }
+    "service_worker": "background.js"
   },
   "action": {
     "default_popup": "ui/popup.html",

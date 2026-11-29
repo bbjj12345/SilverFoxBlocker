@@ -37,9 +37,13 @@ t('README 的「当前版本」= manifest', readme.includes('当前版本 **v' +
   '未找到 “当前版本 **v' + cur + '**”');
 
 // ---------- 3. 打包命令里的 zip 名 ----------
-const zipName = 'SilverFoxBlocker-' + cur + '.zip';
+// ★ 2026-11-29（双线拆分）：打包改为 tools/build_release.py 产出，断言产物路径与版本号一致
+const zipName = 'SilverFoxBlocker_v' + cur + '.zip';
 const zipHits = readme.split(zipName).length - 1;
-t('README 打包命令的 zip 名 = manifest（两处）', zipHits === 2, '实际命中 ' + zipHits + ' 处');
+t('README 产物名 = manifest（至少一处）', zipHits >= 1, '实际命中 ' + zipHits + ' 处');
+t('README 给出 Chromium 产物目录',
+  readme.includes('Release/SilverFoxBlocker/SilverFoxBlocker_v' + cur + '.zip'),
+  '未找到 Chromium 产物目录');
 
 // ---------- 4. PRIVACY 的「适用版本」与英文摘要 ----------
 t('PRIVACY 的「适用版本」= manifest', privacy.includes('适用版本：v' + cur),

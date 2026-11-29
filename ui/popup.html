@@ -3,17 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="stylesheet" href="popup.css?v=20261129d">
+  <link rel="stylesheet" href="popup.css">
   <title>SilverFoxBlocker</title>
 </head>
 <body>
   <div class="app">
-    <!-- ★ 2026-11-29（Firefox 适配）：用户撤销「访问所有网站」后，内容脚本不再注入，
-         这里给一条恢复入口；Chrome/Edge 权限装完即授予，本块自动隐藏。 -->
-    <div class="perm-gate" id="permGate" hidden>
-      <div class="perm-gate-t">网站访问权限未授予，检测与拦截不会生效。</div>
-      <button type="button" class="perm-gate-btn" id="permGrant">重新授权</button>
-    </div>
     <header class="head sf-rise" style="--d:0">
       <div class="brand">
         <img class="logo" src="../icons/icon128.png" alt="SilverFoxBlocker">
@@ -64,6 +58,6 @@
     </div>
   </div>
   <script src="theme-mode.js?v=20261123"></script>
-  <script src="popup.js?v=20261129d"></script>
+  <script src="popup.js"></script>
 </body>
 </html>

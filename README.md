@@ -1,6 +1,6 @@
 # SilverFoxBlocker
 
-Chrome / Edge / Firefox 浏览器扩展（Manifest V3，当前版本 **v1.16.10**，以 `manifest.json` 的 `version` 为准；**同一份源码、同一个 zip 同时支持 Chromium 系与 Mozilla Firefox 140+**，Edge 用户行为不变，Firefox 用户可直接安装，见「🦊 Firefox（AMO）适配」），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v1.16.10**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 37 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单手动同步（Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口。
 
@@ -28,13 +28,13 @@ Chrome / Edge / Firefox 浏览器扩展（Manifest V3，当前版本 **v1.16.10*
 | **分析闸门（判定前默认拒绝）** | 页面加载完成但判定尚未出来时，本页下载与下载跳转**先被阻止**（页面顶部常驻一条提示横幅），已进入浏览器的下载先**暂停**（条目留在下载栏、显示「已暂停」，不是取消），页面上的下载入口同时置灰（降低误点冲动），顶部横幅为深红警示色；判定安全则**自动恢复同一条下载**（继续传输，不重新发请求），判定危险则取消并擦除，判定超时（11 秒未出结论）则保持暂停、由你在下载栏自行恢复或删除。**不依赖「自动拦截下载」开关**。SPA（`pushState` 换路由）也会重新起闸并重判，旧路由的迟到结论按代数丢弃 | 开启 | 否 |
 | **下载授权（每页 / 每站首次确认）** | 高危文件（exe / msi / zip / dmg / 网盘）**不再享受白名单豁免**：没有对应点击就自己开始的下载先暂停，并在右下角弹一条不阻塞页面的确认条（保持拦截 / 继续下载），「继续下载」是**恢复同一条下载**（续传，不重新发请求、文件名与 Referer 都保持原样）；本页确认一次即授权整页（刷新即失效），同站**第一次**下载可执行文件时必须再确认一次（按注册域记账、本机保存 180 天、点「保持拦截」不记账）；鉴定为「用户意图」而放行时，左下角显示一条 10 秒自动关闭的轻提示（可点「知道了」提前关），让你知道扩展看见了这次下载 | 开启 | 否 |
 | **六类名单 + 三层例外** | 云端 / 内置 / 自定义，各有黑、白两份；**任意黑名单 > 任意白名单**；另有**三层例外**（云端 / 内置 / 自定义）可按优先级推翻对应层级的黑名单；支持域名级、`*` `?` 同级别通配、以及「域名/路径」条目 | 内置名单开启 | 否（查表在本地） |
-| **云端黑 / 白名单** | 「关于 → 从云端更新名单」手动同步作者维护的名单；Worker 优先读 GitHub、失败回落 Gitee，扩展侧再按 GitHub raw → Gitee raw 逐级兜底（第三方公共反代自 2026-11-29 起全部停用）。**自 v1.14.10（2026-11-28）起，该行右侧多一枚「自动更新」开关（默认开）**：打开时后台每天自动同步一次（只走云端接口，两份名单同时成功才写盘），关掉后回到纯手动 | 开关默认开启（每 24 小时一次） | 是（自动同步时） |
+| **云端黑 / 白名单** | 「关于 → 从云端更新名单」手动同步作者维护的名单；Worker 优先读 GitHub、失败回落 Gitee，扩展侧再按 GitHub raw → 6 个公共反代 → Gitee raw 逐级兜底。**自 v1.14.10（2026-11-28）起，该行右侧多一枚「自动更新」开关（默认开）**：打开时后台每天自动同步一次（只走云端接口，两份名单同时成功才写盘），关掉后回到纯手动 | 开关默认开启（每 24 小时一次） | 是（自动同步时） |
 | **威胁情报（可选）** | VirusTotal、URLhaus、NetAPI、Google Safe Browsing 四项，命中后横幅显示依据；VT 可展开逐引擎检出。另有 FoxAPI（银狐防护云端名单）：不显示横幅，仅作评分判据（未收录 +45 分） | 关闭 | 是（开启后） |
 | **社区黑名单（可选）** | OpenPhish、PhishDestroy、HaGeZi TIF、uBlock Origin - Badware risks、Dandelion Sprout 五份，每日自动更新，本地比对；后三份用布隆过滤器位图 | 关闭 | 是（开启后） |
 | **银狐急救** | 360 急救箱 / 火绒专杀 / KVRT / AdwCleaner / SoftcnKiller / **SilverFoxCleaner（自制银狐专杀，试验阶段）** 的官方下载与查杀顺序引导；hosts 修复、关闭内存完整性等分步说明 | 可用 | 是（点击时） |
 | **统计与界面** | 拦截/告警计数、近期记录、逐站评分；**黑暗 / 明亮 / 跟随系统 / 反转系统**四种明暗模式 + 5 套配色（classic / gold / neon / mist / space，另有隐藏彩蛋）+ 自定义主题导入、自定义背景、字号缩放；规则与名单可导出为 JSON 或导入他人分享的配置 | 开启 | 否 |
 | **反馈与上报** | GitHub / Gitee Issue 预填、邮件反馈（经自建 Worker）、把自定义名单发给作者 | 需手动点击 | 是（点击时） |
-| **版本更新** | 「检查更新」三级接力（直连 GitHub → api.github.com → Gitee）；GitHub / Gitee / 蓝奏云三个下载入口。**「版本」行右侧另有「自动检查更新」开关（默认开），其下方还有一枚「检查到更新时发送系统通知」开关（默认关，同一版本只提醒一次）**：每 6 小时读一次公开版本号，有新版本在工具栏图标标「新」。**手动检查与自动检查共用同一套判定，任一方查到新版本都会弹「发现新版本」窗**（最新版本 / 当前版本 + 「立即更新」/「稍后」）。每次打开设置页会先显示约 0.5~2.2 秒的「正在检查更新……」伪横幅（顶部胶囊 + 透明挡板，只挡鼠标、Esc 可撤） | 开关默认开启（每 6 小时一次；浏览器启动时若已过期会补查一次） | 是（自动检查时） |
+| **版本更新** | 「检查更新」四级接力（直连 GitHub → api.github.com → 公共反代 → Gitee）；GitHub / Gitee / 蓝奏云三个下载入口。**「版本」行右侧另有「自动检查更新」开关（默认开），其下方还有一枚「检查到更新时发送系统通知」开关（默认关，同一版本只提醒一次）**：每 6 小时读一次公开版本号，有新版本在工具栏图标标「新」。**手动检查与自动检查共用同一套判定，任一方查到新版本都会弹「发现新版本」窗**（最新版本 / 当前版本 + 「立即更新」/「稍后」）。每次打开设置页会先显示约 0.5~2.2 秒的「正在检查更新……」伪横幅（顶部胶囊 + 透明挡板，只挡鼠标、Esc 可撤） | 开关默认开启（每 6 小时一次；浏览器启动时若已过期会补查一次） | 是（自动检查时） |
 
 > 一句话：**判定永远在本机做**；联网只用于「取公开名单 / 公开版本号」这类取数，且分成三类——默认关闭（威胁情报、社区名单）、必须你点一下（手动同步、反馈）、以及**两枚默认开启但可一键关掉的自动开关**（自动检查更新、自动更新云端名单，见「七、其他」）。
 
@@ -54,7 +54,7 @@ Chrome / Edge / Firefox 浏览器扩展（Manifest V3，当前版本 **v1.16.10*
 - **通用缩写 + 裸域：段匹配豁免（v1.13.6，已解决）**：`erp.com` 曾被「段精确匹配」直接判 60 分，加「缺备案 18」就是 78 分判危，而 `erp` 是行业通用缩写（企业资源计划），做 ERP 的公司注册 `erp.com` 完全合法，仿冒者也不会拿一个没有「官方」可冒充的缩写当目标。现在段匹配多一道判据 —— 三条同时成立才豁免：① 去掉公共后缀后**只剩一个标签**（域名主干就是这个词）；② 该标签**整体**等于品牌词；③ 该词在 `_GENERIC_ABBR`（`erp` / `crm` / `oa` / `mes` / `wms` / `bi` / `saas` / `vpn` / `api` 等 27 个）里。命中后只是**跳过这一条品牌词**，其余品牌词与子串 / 编辑距离 / 数字形近各分支照常跑。为什么不做成「把词从品牌词表删掉」：那会连 `erp-login.xxx.top`（标签 `erp-login` 拆分后命中 `erp`）与 `erp.evil.com`（多一层子域）这两类真仿冒一起废掉；为什么 `msi` 这类「既是缩写又是真实品牌名」的词不收 —— 收进来就等于放过裸域 `msi.net`。实测：`erp.com` / `www.erp.com` 0 分，`erp.cn` / `erp.com.cn` 只剩缺备案 18 分（安全）；`erp-login.xxx.top` 86 分、`erp.evil.com` 78 分仍是判危，`msi.net` 未受影响；9424 个英文词全量扫描后段匹配例外归零。当前品牌词表里只有 `erp` 落在这一格（`pdf` 早已被「通用词表」整体剔除，`data` / `crm` / `oa` 根本没进词表）。
 - **下载页误报治理：扩展名 / 平台名 / 通用名词品牌词（v1.13.9）**：`www.libreoffice.org/download/` 与 `www.onlyoffice.com/zh/download-desktop` 曾被判 **116 分拦截**，逐条核对后**三条都是扩展自身的逻辑错误**，与站点行为无关：① **`.msi` 扩展名被当品牌词「msi」（微星）** —— `LibreOffice_26.8.3_Win_x86-64.msi` 里的后缀命中品牌词表，叠加「可执行/压缩包」判据直接触发「品牌仿冒安装包」+40 强特征；② **路径段 `android` 被当品牌词** —— `.../install/mobile/android/onlyoffice-documents.apk`；③ **`office` 作为通用名词参与拼接判定** —— `libre`/`only` + `office` 被当作「品牌词 + 填充片段」的拼接式仿冒 +30。修法分别是：新增 `_cleanBrandBlob()`，匹配前**只抹「点 + 扩展名」形式**（`.msi` / `.apk` / `.zip` …，绝不碰路径段 `/msi/` 与词内 `MSI_Afterburner`）并剔除平台/系统名（`android` / `windows` / `x64` …），`detBrandedExe` 与 `detBrandedSoftSite` 两个维度同口径；新增 `_VARIANT_SKIP_KW`（当前 `office` / `android`），只让它们**不参与「嵌入」与「插入」两条弱分支**，basic 的段匹配（`office-login.xxx.top` 仍 60 分）、编辑距离（`offlce.com` 仍 45 分）与数字形近全部照常。修复后两个页面降到 **38 / 28 分（safe）**，剩下的「链接分析异常 16 / 直链可执行文件 12 / 下载链接跨域 10」是官网下载页的**事实特征**，不再叠加仿冒分后已低于可疑线，无需加白名单即可正常访问；反向验证：`WeChat_Setup.exe`、`MSI_Afterburner_Setup.exe` 这类真木马化投递仍判 40 分「品牌仿冒安装包」。等价性：45,267 例对比中差异只有「含 `.msi`/`.apk` 的下载页 24,038 例（去掉误报）」与目标站 4 例，其余 `score/level/reasons` 逐字相同。回归用例见 `tools/test-brand-variant.js` 第 17 节（12 条）。
 - **邮件反馈失败可诊断（v1.13.9）**：此前「发送反馈到作者邮箱」遇到任何失败都只显示「发送失败，请稍后重试。」—— `fetch` 的 `.catch` 不接参数，异常被整块吞掉，换台电脑发不出去时用户无从判断是断网、DNS、代理，还是服务端 429/500。现在按失败阶段分层显示：**① 网络层**（请求没到服务端）给出浏览器原始异常 + 四种常见原因，并附**本机扩展 ID**；**② HTTP 层**（服务端回了非 2xx）按状态码给解释（400/401/403/404/405/413/415/429/500/502/503/504），并**优先显示 Worker 在 body 里返回的 `{ error }` 中文说明**；**③ 主请求失败后再做一次可达性探测**：用 `mode:'no-cors'` + `HEAD` 复打同一地址，该模式不做 CORS 校验，只要网络层通就拿到 opaque 响应 —— 探测成功即说明「请求到达了服务端、是浏览器拒绝交付响应」，可直接指向「扩展 ID 不在服务端 `ALLOWED_ORIGINS` 白名单」；探测也失败才是真断网。顺带把请求超时从「无上限」改成 15 秒，网络黑洞时不再一直转圈。实测该接口：白名单内 Origin 返回 `400 + Access-Control-Allow-Origin`，未知 Origin 返回 `403 + 无 CORS 头`（浏览器侧因此只表现为 `TypeError: Failed to fetch`）——这正是「商店版能用、新电脑加载已解压版发不出去」的机制（403 也带 CORS 头，见下面 v1.14.9 条目）。探测只在失败时发一次、同接口、无响应体、无新目标；回归用例见 `tools/test-mail-failure.js`。
-- **跨浏览器支持：同一份代码同时支持 Microsoft Edge（Chromium）与 Mozilla Firefox（v1.16.10）**：目标只有一个 —— 让 **Firefox 140+ 也能装上**，**Edge 用户不受影响**（Edge 仍走 `background.service_worker`，检测与拦截的判定结果、下载闸门、更新与通知与 v1.15.10 逐项一致；Edge 侧唯一可见的差异是网络兜底少了几条 —— ICP 核验只剩 `uapis.cn` 一个源，社区名单 / 云端名单 / 版本号查询的第三方公共反代全部停用（只留上游官方源与自有通道），见 ⑥）。改动全部集中在「同一个 manifest 让两端都认」与「少数只在 Firefox 上才走的默认值」：① `manifest.json` 的 `background` 同时写 `service_worker` 与 `scripts`（Firefox 121+ 忽略前者、按后者把后台当 event page 加载；Chrome/Edge 121+ 反过来忽略 `scripts`），并新增 `browser_specific_settings.gecko`：固定扩展 ID `silverfoxblocker@silverfoxblocker.dpdns.org`、`strict_min_version 140.0`、`data_collection_permissions.required = ["none"]` + `optional = ["browsingActivity"]`（AMO 自 2025-11-03 起强制声明，缺失直接拦提交；该键自 **Firefox 140** 起才被识别，声明 128 会被 addons-linter 判为「manifest key not supported by the specified minimum Firefox version」，故下限随之上移到 140）；② `background.js` 顶层的 `importScripts` 加 `typeof … === 'function'` 守卫 —— Firefox 的 event page 里没有这个函数，原写法会抛 `TypeError` 让整个后台不启动；同时新增 `SF_IS_FIREFOX`（按 `moz-extension:` 前缀判断）供少数分支使用；③ Firefox 允许用户随时撤销「访问所有网站」，撤销后内容脚本不再注入、扩展看上去「什么都不做」，因此设置页与弹窗各加一条 `.perm-gate` 提示条：`permissions.contains({origins:['<all_urls>']})` 为假时出现，点按钮才在**点击手势里**调 `permissions.request`，恢复后自动隐藏（Chromium 装完即授予，这块永远不显示）；④ ICP 备案核验在 Firefox 默认**关闭**（把当前页域名发给 `uapis.cn` 属于 AMO 定义的 browsingActivity，须 opt-in），Chromium 维持默认开启；⑤ Firefox 的 `notifications` 不认 `buttons`、也不会触发 `onButtonClicked`，通知参数按环境展开，更新通知正文改成「点这条通知打开…」（点通知本体照旧打开本机「关于」页）；⑥ 删掉两个不该随包分发的东西：`apihz` 的公开 demo 凭据（id/key 均为 `88888888`，已 `enabled:false`，`queryIcp` 只跑启用源）与全部第三方公共反代（`background.js` 的 5 处名单源 + `ui/options.js` 的 `SF_GH_PROXIES`(6 条) 与 `SF_GH_API_PROXIES`(1 条) 全部注释停用；只留 jsDelivr、`raw.githubusercontent.com`、Gitee 与自有 Worker）——这两条同时减少了请求目标（对 Edge 也是净收益），但确实是行为差异：Edge 上 ICP 核验少了备用源（无备案域名只能等 `uapis.cn` 那 8~10 秒的 404）、社区名单少了 raw 不可达时的第三方兜底（只剩 jsDelivr），判定结果不变；⑦ 补 `fonts/OFL.txt`（得意黑 SIL OFL 1.1 全文 + 版权行），AMO 审核会查包里字体的许可证。**权限仍是 7 项 API + `<all_urls>`，一项没加**；新增的只有 manifest 里的 Firefox 专用字段与两条 `perm-gate` 提示条。回归用例：新增 `tools/test-firefox-boot.js`（12 条，按 `background.scripts` 顺序在**没有 `importScripts`** 的上下文里真跑一遍，确认 `SF_ANALYZER` / `queryIcp` / `sfUpdateBadgeApply` 全部就绪）与 `tools/test-perm-gate.js`（21 条）；`test-icp-query` / `test-update-badge` / `test-update-modal` 同步补 Firefox 分支断言。
+- **Chromium 线独立维护 ＋ 自定义主题注入加固（v1.16.10）**：本版把仓库硬隔离成两条线 —— Chromium（本仓库）与 Firefox（`SilverFoxBlocker_for_FireFox`）。Firefox 线为过 AMO 审核去掉了双后台声明、停用了第三方反代与 `apihz` 备用源；**本仓库保留 v1.15.10 的全部网络兜底，一项不减**：社区名单仍按 「jsDelivr 四个域名 → raw → `gh-proxy.com` 反代 → 官方源」逐个尝试，云端名单仍是「Worker → GitHub raw → 6 个公共反代 → Gitee raw」，ICP 核验仍是 `uapis` + `apihz` 双源对冲，「检查更新」仍是「直连 GitHub → `api.github.com` → 反代 → Gitee」四级接力。相对 v1.15.10，本线只有一处功能改动：**自定义主题卡片的注入加固** —— 主题名（来自用户导入的 JSON）统一走 `escapeHtml()`，强调色只放行合法 `hex` / `rgb(a)` / 命名色、其余回落内置默认（新增 `sfSafeCssColor()`）。这处注入面是 v1.16.10 在 Firefox 侧跑商店静态检查时发现的，两条线都已修。**不新增权限、不新增第三方、不新增请求目标、不新增上送字段**；回归用例 `tools/test-version-sync.js` 同步改为核对本线产物名。
 - **关于页自动开关 ＋ 版本更新弹窗合并 ＋ 系统通知开关 ＋ 工具栏「新」红点修复（v1.15.10）**：把此前几轮「更新相关」的改动一次性收口。① 关于页新增「自动检查更新」（每 6 小时读一次公开版本号）与「自动更新」（每天同步一次云端名单）两枚**默认开启**的开关，浏览器启动 / 扩展更新时按「上次成功时间」补跑一次（闸门 = 周期的 90%，单轮锁 + 时间戳去重），关掉即不再发起任何周期请求；② 手动「检查更新」与后台自动检查合并成同一个出口 `sfAnnounceNewVersion()`：同一句版本行小字 + 同一个「发现新版本」弹窗（最新/当前版本 ＋「立即更新」/「稍后」），「稍后」只在本次页面加载内记忆，刷新或新开设置页会再提醒；打开设置页先显示 0.5~2.2 秒的「正在检查更新……」伪横幅（只挡鼠标、Esc 可撤），用户正在输入框打字时先挂起、最多 6 秒后不抢焦点地弹出；③ 新增第三枚开关「检查到更新时发送系统通知」（**默认关闭**）：查到更新时用 `chrome.notifications` 弹一条系统通知（同一版本只提醒一次），点通知打开本机「关于」页并高亮「版本更新」行；④ 修掉工具栏「新」红点消失的问题：徽标改为唯一出口 `sfUpdateBadgeApply()`，并新增**不联网**的 `sfUpdateBadgeRestore()`（按 `sfAutoUpdate` 缓存、以当前真实版本重算），worker 唤醒 / 闹钟被闸门跳过 / 扩展重载都会还原，不再依赖「刚好跑成功」。**不新增权限、不新增第三方、不新增上送字段**（仍是 7 项 API ＋ `<all_urls>`）；新增两个本地键：`storage.sync.notifyOnUpdate`（开关）、`storage.local.sfNotifiedVersion`（已提醒过的版本号）。回归用例：`tools/test-auto-update.js`（54）、`tools/test-update-modal.js`（105）、`tools/test-update-badge.js`（29）。
 - **2026-11-29（这轮改动并入 v1.15.10）：版本更新合并成一个弹窗**：此前「检查更新」按钮只在版本行右侧写一行「检测到新版本：vX」，后台自动检查另写一行「后台自动检查（时间）发现新版本 vX，点『检查更新』可再确认一次」——两套说法、位置不同，且都没有下载入口。现在两条路径都走 `ui/options.js` 的 `sfAnnounceNewVersion()`：同一句小字 + 同一个「发现新版本」弹窗（最新版本 / 当前版本 / 「立即更新」/「稍后」）。「立即更新」不新开标签页，就在本页切到「关于」→ 滚到「版本更新」行并高亮两次；「稍后」记忆在 `storage.local.sfUpdatePopupDismissed`，同一版本的后台检查不再弹，手动检查仍弹。弹窗 DOM 复用既有 `.modal-overlay` / `.modal`，四套外观主题与明亮模式自动继承；「稍后」用新增的中性 `upd-secondary`（原来的 `btn-ghost` 是红色危险样式，语义不对）。**不新增权限、不新增网络请求**；回归用例 `tools/test-update-modal.js`（60 条）。
   - 同日再改（v2）：①「稍后」改为**仅本次页面加载内生效**——原来写进 `storage.local.sfUpdatePopupDismissed` 是永久的，按一次就再也提醒不到，与「只要没更新就每次打开都提一句」正好相反；现在刷新 / 重开 / 再开一个标签会重新评估，「同一页内的子页切换」由 `_sfUpdAnnouncedTag` 去重，不会反复弹。② 每次打开设置页先走一段「正在检查更新……」**伪横幅**：顶部胶囊 + 一层透明挡板（`z-index: 90`，低于 `.modal-overlay`），在 0.52~2.2 秒内只挡鼠标指针（光标变 `progress`），挡板加了 `Esc` 立即撤除、`reduce-motion` 下不转圈；同时向后台发一条 `SF_AUTO_CHECK_IF_DUE`，走**同一道闸门**（没到点直接回 `skipped`，不发任何请求），所以「多开几个设置页」不会变成多打几次接口。③ **焦点兜底**：弹窗前判 `document.activeElement`，是 `input` / `textarea` / `select` / `contenteditable`（用户在打字）就挂起，等 `focusout` 后再弹；最多等 6 秒，那一档只把窗摆出来、不 focus，绝不把光标从输入框里拽走。④ `background.js` 增加浏览器启动 / 扩展安装更新时的**补偿检查**（`onStartup` + `onInstalled`）：距上次成功 ≥ 周期 90% 才跑，跑成功才写时间戳，失败留给下个周期；用「上次成功时间 + 单轮锁」与 2 分钟后的首声闹钟去重。回归用例扩到 105 条（含「自动检查关着 → 不显示横幅、不发内部消息」）。
@@ -93,7 +93,7 @@ Chrome / Edge / Firefox 浏览器扩展（Manifest V3，当前版本 **v1.16.10*
 在「关于 → 云端名单更新」点击一次 **从云端更新名单**，才会发生一次联网拉取；**扩展不会自动定时同步**，建议每天手动更新一次。
 
 - **数据来源**：作者维护的 `whitelist.json` / `blacklist.json`（托管在作者的私有 GitHub 仓库，作者侧另有 Gitee 私有镜像仓库作为 GitHub 不可达时的服务端备源），经自建 Cloudflare Worker 的 `GET /list?type=white|black` 实时读取并转发。请求只带一个随扩展分发的只读 `X-API-Key`（用于 Worker 对扩展鉴权，不是你的身份标识），**不上传任何本地数据**。响应头 `X-Data-Source` 会注明这次数据取自 `GitHub` 还是 `Gitee`，设置页状态行显示为「数据源：云端接口·Gitee」。此外 Worker 每天对名单里的**正常网址**做一次存活巡检（结果在 `GET /health`，不回传给扩展；通配条目跳过）：先用带桌面浏览器 UA 的 GET 直接访问一次，**拿到任何 HTTP 响应（含 403/404/500）就算活着**；只有「连不上且 DNS 里查不到」或「连不上且注册局明确无记录 / 已注销」才记为疑似失效，其余「打不开但域名还在」的条目单列出来、**不自动删除**。注意巡检**会真的访问被拉黑站点**，Cloudflare 的出口 IP 会暴露给对方——这是判断「浏览器能不能打开」绕不开的代价（只问 RDAP 的旧做法不碰站点，但也答不了这个问题）。单次最多探 **25 条**，名单更长时按游标顺序往后探、走到名单尾部再回到开头（同一轮不会重复探刚探过的条目），分几天覆盖一轮；同时按**实际子请求数**（30 次）兜底截断，并在每批启动前预留「单条最坏耗时」（约 18 秒），确保整轮不超过 30 秒墙钟——免费版每个请求上限 50 次子请求，按条数估算会在「一堆死站、每条都要走 https+http+DoH+RDAP」时整轮失败，所以宁可少探几条、剩下的留到下一轮。巡检跑完会把结果**发一封邮件**到 `feedback@silverfoxblocker.dpdns.org`，再由 Cloudflare Email Routing 转发给作者：**私人邮箱地址不在代码和仓库里**，换邮箱只改面板里的路由规则；没配 `BREVO_API_KEY` 时自动跳过发信，巡检本身照常完成。
-- **备用通道**：Worker 域名被污染或线路不通时，改用公开仓库里的**加密快照**（`Cloud/*.json.enc`）——按「GitHub raw → Gitee raw（最后一跳）」的顺序取回密文（第三方公共反代 2026-11-29 起停用），前一跳成功即停，在扩展本机解密后再走同一套清洗/落盘流程。密文用 AES-256-GCM 保护，口令内置在扩展里，因此它挡住的是「随手点开链接看名单」和「改一个域名试试」，挡不住解包阅读源码的人；真正的保密仍然靠 Worker（GitHub 令牌只在服务端）。解密失败（口令不符 / 文件被改）会直接报错中止，绝不会把名单当空写入。
+- **备用通道**：Worker 域名被污染或线路不通时，改用公开仓库里的**加密快照**（`Cloud/*.json.enc`）——按「GitHub raw → 六个公共反代 → Gitee raw（最后一跳）」的顺序取回密文，前一跳成功即停，在扩展本机解密后再走同一套清洗/落盘流程。密文用 AES-256-GCM 保护，口令内置在扩展里，因此它挡住的是「随手点开链接看名单」和「改一个域名试试」，挡不住解包阅读源码的人；真正的保密仍然靠 Worker（GitHub 令牌只在服务端）。解密失败（口令不符 / 文件被改）会直接报错中止，绝不会把名单当空写入。
 - **落盘方式**：两份名单并行拉取、清洗校验后**整体覆盖**写入 `chrome.storage.local`（`sfCloudWhite` / `sfCloudBlack` / `sfCloudListMeta`）；后台收到 `storage.onChanged` 立即重新注入，并（2026-11-22 起）通知内容脚本挂一条蓝色的「**云端名单已更新，建议重新评估当前页面**」横幅。**通知只发给「焦点窗口里的活跃标签页」**（`tabs.query({ active: true, lastFocusedWindow: true })`），不再全量广播——否则标签页一多，几十个页面会同时挂横幅、同时倒计时重判，浏览器要排队跑几十次 analyze。其余「打开了但没在看」的标签页不发消息、不挂横幅、不产生任何重判负载；它们由内容脚本在**被切到前台时**（`visibilitychange` / `focus` / `pageshow`）自行比对「本页注入的名单版本」与「云端最新版本」，只有确实过期才提示一次（节流 3 秒，已是最新则完全不打扰）。横幅在页面被切到后台期间**倒计时自动冻结**，回到前台继续，剩余秒数保留。点「确认（重判）」会作废本页缓存的旧名单、按新名单整页重判（与 SPA 换路由共用同一套重置流程）；点「忽略」只收起横幅、不改动当前结论（名单已生效，刷新或下次访问时自然按新名单判）。横幅同时带 **30 秒倒计时**（显示在「确认」右侧），到点未操作则自动确认并重判；若到点时用户正在输入（焦点在文本类 `input` / `textarea` / `select` / 可编辑区域）或页面处于全屏，则**顺延一轮 30 秒**（最长共等 60 秒，第二轮到点无条件执行），顺延时横幅内会显示顺延原因。是「镜像覆盖」不是「合并追加」，所以云端删掉的误报条目会真正失效；任一份拉取失败则**两份都不写入**，不会出现半新半旧。空响应或全部条目非法时同样中止，不会把本地名单清空。
 - **生效规则**：黑、白名单**都支持** `*` / `?` 同级别通配（`*` 不跨标签、`*.foo.com` 归一为后缀、TLD 位禁通配）；两份名单都支持路径条目。**2026-11-12 起前导 `*.` 可与其它通配混用**：`*.ab?.foo.com` 表示「`ab?` 的任意子域」（命中 `ab1.foo.com` 与 `x.ab1.foo.com`，但不再像过去那样整条作废）；危险写法（`*.*`、`*.com`、`foo.*`、没有品牌锚点的 `*a*.*`）仍会被丢弃并给出原因码。**通配与路径条目都不限条数**（2026-11-12 取消上限；通配按尾部标签分桶查找，条数只影响内存，不影响单页耗时）。状态行的「含 N 条通配」按**原始写法**统计：一条里只要出现 `*` 或 `?` 就计入 —— `*.foo.com` 虽然会被归一成整站后缀 `foo.com`，仍与 `*.*-deepseek*.*` 这类写法**走同一个计数器**（2026-11-22 统一口径，不再单列「整站后缀」）。被丢弃的条目及原因会在「关于 → 未生效条目」里列出，不会静默失效。
 - **与内置名单的关系**：云端名单、`rules/iocs.js` 内置名单、你手写的名单始终是三份独立数据，互不覆盖；判定时由评分引擎做集合查找（内置 ∪ 云端）。
@@ -166,7 +166,7 @@ Chrome / Edge / Firefox 浏览器扩展（Manifest V3，当前版本 **v1.16.10*
 
 版本号右侧还有 **「检查更新」** 按钮：点击后向 `github.com/…/releases/latest` 查询最新 tag（GitHub 会 301 到 `/releases/tag/vX.Y.Z`，扩展直接读最终地址），与 `manifest.json` 里的版本号逐字节比对——不同且线上更高显示「检测到新版本：vX.Y.Z」，相同（或线上反而更低，例如本地测试版）显示「无可用更新」。
 
-查询按三级接力，前一级成功即停：**① 直连 `github.com` → ② 直连 `api.github.com` 公开 JSON → ③ Gitee 镜像**（第三方反代自 2026-11-29 起停用）（Gitee OpenAPI，失败再读 `…/releases/latest` 的 302 跳转地址）。每级开跑前会看总预算（12s）还剩多少，不够就直接跳到下一级，因此最坏情况也不会让按钮转上半分钟；提示行会随阶段显示「正在查询（GitHub 直连 / api.github.com / Gitee 镜像）」。三级都不通时明确提示「查询失败」，不会谎称无更新。全过程只读版本号，不下载安装包、不上传任何数据。
+查询按四级接力，前一级成功即停：**① 直连 `github.com` → ② 直连 `api.github.com` 公开 JSON → ③ `gh-proxy.com` 反代同一 API → ④ Gitee 镜像**（Gitee OpenAPI，失败再读 `…/releases/latest` 的 302 跳转地址）。每级开跑前会看总预算（12s）还剩多少，不够就直接跳到下一级，因此最坏情况也不会让按钮转上半分钟；提示行会随阶段显示「正在查询（GitHub 直连 / 公共代理 / Gitee 镜像）」。四级都不通时明确提示「查询失败」，不会谎称无更新。全过程只读版本号，不下载安装包、不上传任何数据。
 
 银狐急救页还包含 hosts 修复、关闭内存完整性、查杀顺序等分步引导，以及 SoftcnKiller → AdwCleaner 的清理顺序建议。SilverFoxCleaner 是作者在原作者工具基础上自行维护的分支，**目前处于试验阶段、误报可能偏高**，页面上已明确标注「建议作为主流工具的补充，而不是唯一的急救手段」。
 
@@ -300,15 +300,13 @@ SilverFoxBlocker/
 ├── tools/test-auto-update.js # 关于页两枚自动开关的自测（版本比较 / 云端结构识别 / 默认值与后台接线）
 ├── tools/test-update-modal.js # 版本更新弹窗自测（手动/自动共用出口、稍后去重、「立即更新」只切页不新开标签）
 ├── tools/test-update-badge.js # 工具栏「新」徽标 + 系统通知自测（缓存还原、默认关、同版本只提醒一次、点通知落点）
-├── tools/test-firefox-boot.js # Firefox 后台启动自检（无 importScripts 冷启动、manifest 双后台、gecko 字段、data_collection_permissions）
-├── tools/test-perm-gate.js   # host 权限引导自测（提示条默认隐藏、request 只在点击里、缓存戳）
 ├── tools/test-health.js       # Worker 存活巡检的离线测试（fetch / RDAP / DoH 全部打桩）
 ├── tools/test-mail-failure.js # 邮件反馈失败诊断自测（网络层 / HTTP 层分流、错误码文案、可达性探测、扩展 ID）
 ├── tools/test-version-sync.js # 版本号一致性自测：以 manifest.json 为准，核对 README / PRIVACY 的版本声明与 zip 名
 ├── tools/pack-snapshot.html   # 同上，但零安装：双击用浏览器打包（加密逻辑内联，不依赖外部 js）
 ├── Cloud/*.json.enc           # 云端名单的加密快照（备用通道取它；内容不可直接阅读）
 ├── icons/                     # 扩展图标 16 / 48 / 128
-├── fonts/                     # 界面字体（SmileySans，笑脸模式）+ OFL.txt（SIL OFL 1.1 全文，随包分发必需）
+├── fonts/                     # 界面字体（SmileySans，笑脸模式）
 ├── _locales/zh_CN/            # 扩展名称与描述
 └── sponsors.json              # 赞助者名单
 ```
@@ -342,16 +340,14 @@ SilverFoxBlocker/
 
 ## 📦 发布到 Edge 加载项商店
 
-1. **打包**：只压缩**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`（Node 打包脚本、网页加密工具）、`Cloud/`（密文快照与打包记录）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端，跑在服务端、与扩展无关）、`.bak_*` 与 `.bak/` 备份目录、`.bg_*.js`（`background.js` 的旧副本）、`.workbuddy/`（编辑器的工作区数据）。
+1. **打包**：一条命令，不要手工压。
    ```bash
-   # macOS / Linux / Git Bash
-   zip -r SilverFoxBlocker-1.16.10.zip \
-     manifest.json background.js crypto-helper.js sponsors.json \
-     content rules ui icons fonts _locales \
-     LICENSE README.md PRIVACY.md
+   python tools/build_release.py
    ```
-   打包后核对：压缩包根目录第一层应只有上面这些条目；这些文件合计约 **2.3 MB**（字体占一半以上），压成 zip 约 1.5 MB。
-   > Windows 若没有 `zip` 命令，可用资源管理器全选上述条目 → 右键「压缩为 ZIP 文件」，或在 PowerShell 里用 `Compress-Archive -Path <这些条目> -DestinationPath SilverFoxBlocker-1.16.10.zip`。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v1.16.10.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+
+   只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
+   打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
 2. **商店表单**：
    - 隐私政策 URL：`https://github.com/bbjj12345/SilverFoxBlocker/blob/main/PRIVACY.md`（Gitee 镜像：`https://gitee.com/bbjj12345/SilverFoxBlocker/blob/main/PRIVACY.md`）。
    - 「权限理由」逐项粘贴 [PRIVACY.md § 8.5](./PRIVACY.md) 的表格内容。
@@ -383,7 +379,7 @@ SilverFoxBlocker/
 | # | 目标 | 触发条件 | 发送内容 |
 |---|---|---|---|
 | 1 | `rdap.org` 及各注册局 RDAP | 页面未命中名单、进入评分流程时（用于域名年龄加分） | 注册域名（如 `example.com`，不含路径/参数） |
-| 2 | `uapis.cn`（ICP 备案查询；`cn.apihz.cn` 自 2026-11-29 起停用） | 未命中名单，且：页面出现备案号需验真伪 / `.cn` 域名未找到备案号 / 已检出域名仿冒 | 域名；Chromium 默认开、可在设置 → 检测维度关闭；**Firefox 默认关** |
+| 2 | `uapis.cn` / `cn.apihz.cn`（ICP 备案查询） | 未命中名单，且：页面出现备案号需验真伪 / `.cn` 域名未找到备案号 / 已检出域名仿冒 | 域名；可在设置 → 检测维度关闭 |
 | 3 | 当前页面已引用的资源 | 下载发现层解析脚本跳转、`.txt` 藏链、meta refresh、iframe 时 | 无（只在页面上下文内按需读取，不发往作者服务器、不带跨域凭据） |
 | 3b | 该**已判危**页面自己的同源跳转端点（以及它 302 到的新域名） | 页面判危、下载入口被禁用后自动触发；每页 ≤2 个、5 秒超时、1 分钟去重 | 无新增第三方：等价于你自己点一下那个链接；不附带参数、标识或本地数据，只观察最终落点；可在「拦截行为 → 运行时取链探测」关闭 |
 
@@ -396,15 +392,15 @@ SilverFoxBlocker/
 | 6 | `netapi.com` | 开启 NetAPI | 域名 |
 | 7 | `safebrowsing.googleapis.com` | 开启 GSB | 完整页面 URL |
 | 7b | `api.silverfoxguard.dpdns.org` | 开启 FoxAPI | 域名（`/v1/domain/lookup`）；`Authorization: Bearer <你的 Key>`；扩展侧每秒最多 1 次、单域名缓存 10 分钟；只取回 `official / matched / source`，不渲染横幅 |
-| 8 | `cdn.jsdelivr.net` / `fastly` / `gcore` / `testingcf` / `raw.githubusercontent.com`（第三方反代 2026-11-29 起停用） | 开启社区名单并每日自动 / 手动更新时（多镜像回退）。五份名单依次为 OpenPhish、PhishDestroy、HaGeZi TIF、uBlock Badware risks（`uBlockOrigin/uAssets`）、Dandelion Sprout Anti-Malware（`DandelionSprout/adfilt`） | 无（GET 公开名单文件；后两份是 AdBlock 语法，扩展只解析 `\|\|域名^` 规则，不入库、不执行任何规则） |
+| 8 | `cdn.jsdelivr.net` / `fastly` / `gcore` / `testingcf` / `raw.githubusercontent.com` / `gh-proxy.com` | 开启社区名单并每日自动 / 手动更新时（多镜像回退）。五份名单依次为 OpenPhish、PhishDestroy、HaGeZi TIF、uBlock Badware risks（`uBlockOrigin/uAssets`）、Dandelion Sprout Anti-Malware（`DandelionSprout/adfilt`） | 无（GET 公开名单文件；后两份是 AdBlock 语法，扩展只解析 `\|\|域名^` 规则，不入库、不执行任何规则） |
 
 ### 用户主动触发
 
 | # | 目标 | 触发条件 | 发送内容 |
 |---|---|---|---|
 | 9 | `api.silverfoxblocker.dpdns.org/list` | 点「从云端更新名单」（无自动定时） | GET，仅 `type=white\|black`、`nocache=1`、时间戳与只读 `X-API-Key`；**不上传本地数据**（服务端对该接口有 5 分钟缓存，手动请求带 `nocache=1` 并要求最多旧 60 秒） |
-| 9b | `raw.githubusercontent.com`（**唯一的备用通道**；公共反代 `gh-proxy.com` / `ghfast.top` / `ghproxy.net` / `ghproxy.cc` / `geekertao` 系已于 2026-11-29 全部停用） | **仅当第 9 项直连失败（超时 / DNS 不通）时**自动重试，成功一次即停 | 只 GET 公开仓库 `Cloud/whitelist.json.enc` / `blacklist.json.enc`（**密文**）；这些是第三方代理，因此**不带 `X-API-Key`、不带任何本地数据**。反代只能转发、无法解密 |
-| 9c | `gitee.com`（`…/raw/main/Cloud/*.json.enc`） | **仅当第 9 项与第 9b 项全部失败时**的最后一次重试（GitHub 域名与 raw 直链都不通） | 只 GET Gitee 公开仓库里同一份**加密快照**（密文）；**不带 `X-API-Key`、不带任何本地数据**，也不解密服务端任何东西——解密只在本机完成。Gitee 侧可能记录请求 IP |
+| 9b | `raw.githubusercontent.com` 及公共反代 `gh-proxy.com` / `ghfast.top` / `ghproxy.net` / `ghfile.geekertao.top` / `gh.geekertao.top` / `ghproxy.cc` | **仅当第 9 项直连失败（超时 / DNS 不通）时**自动重试，成功一次即停 | 只 GET 公开仓库 `Cloud/whitelist.json.enc` / `blacklist.json.enc`（**密文**）；这些是第三方代理，因此**不带 `X-API-Key`、不带任何本地数据**。反代只能转发、无法解密 |
+| 9c | `gitee.com`（`…/raw/main/Cloud/*.json.enc`） | **仅当第 9 项与第 9b 项全部失败时**的最后一次重试（GitHub 域名、raw 与六个公共反代都不通） | 只 GET Gitee 公开仓库里同一份**加密快照**（密文）；**不带 `X-API-Key`、不带任何本地数据**，也不解密服务端任何东西——解密只在本机完成。Gitee 侧可能记录请求 IP |
 | 10 | `api.silverfoxblocker.dpdns.org` | 点「发送反馈到作者邮箱」或「发送白/黑名单到作者邮箱」 | POST：反馈正文（≤2000 字）+ 选填联系方式，或仅域名清单；见 [PRIVACY.md](./PRIVACY.md) |
 | 10b | `api.silverfoxblocker.dpdns.org/challenge`（**同域，不是新目标**） | 仅当第 10 项被服务端回 `403 TURNSTILE_REQUIRED`（即作者开了人机验证）时，才在反馈卡片里嵌这张验证页 | GET，无请求体、不带任何本地数据；页面只吐出「site key + 一段加载 Cloudflare 组件的 HTML」 |
 | 10c | `challenges.cloudflare.com`（Turnstile） | 第 10b 项的验证页加载时，以及 Worker 侧调 `siteverify` 核对凭据时（**服务端发起，扩展不直连**） | 扩展侧只是让 iframe 加载其官方组件；Cloudflare 会看到你的 IP 与常规请求头，**看不到反馈正文**。凭据单次有效、5 分钟过期 |
@@ -412,9 +408,9 @@ SilverFoxBlocker/
 | 12 | `devbuilds.s.kaspersky-labs.com` / `adwcleaner.malwarebytes.com` | 点击下载 KVRT / AdwCleaner | 无 |
 | 13 | 外链跳转：`wwavz.lanzout.com`（版本更新，提取码 2hxh）、`gitee.com`（版本更新 Gitee 镜像）、`free.lanzoux.com`（SoftcnKiller）、123 云盘、光牙盘、GitHub / GitHub Issues、爱发电 | 用户点击链接，普通新标签页打开 | 扩展不注入参数、不读取页面内容；后续行为受目标站点自身政策约束 |
 | 13b | GitHub 全站镜像 `kkgithub.com` / `bgithub.xyz` | 点「前往 GitHub 查看更新」（落点 `…/releases/latest`）且直连 `github.com` 超时（先探测直连，1.5s 不通才改道） | 无。镜像只用来打开同一个更新页（内容与官网一致），不传键值、不传页面数据 |
-| 13c | ~~第三方反代 `api.github.com`~~（`gh-proxy.com` 等已于 2026-11-29 全部停用，该行不再生效） | —（已停用：现在只剩直连、`api.github.com` 与 Gitee） | 无。GET `releases/latest` 公开信息（版本号 / 日期），4s 超时；不下载安装包、不携带任何本地数据 |
-| 13d | `github.com/…/releases/latest`（先 HEAD 后 GET） | 点版本行右侧「检查更新」 | 无。只读 301 后的 `/releases/tag/vX.Y.Z` 版本号；失败依次改道 `api.github.com` → `gitee.com`（同 13e），全程不下载安装包、不上传数据 |
-| 13e | `gitee.com`（OpenAPI `/api/v5/repos/…/releases/latest`，失败再读 `…/releases/latest` 的 302 落点） | 「检查更新」在 GitHub 直连与 api.github.com **都**不通时的最后一级；或用户点「前往 Gitee 查看更新」 | 无。只 GET 公开的发行版元数据（版本号 / 发布日期），5s 超时；不下载安装包、不携带任何本地数据、不带任何键值。Gitee 侧可能记录请求 IP |
+| 13c | `gh-proxy.com` 反代 `api.github.com` | 直连与镜像**都**不通时，退一步只查「有没有新版」 | 无。GET `releases/latest` 公开信息（版本号 / 日期），4s 超时；不下载安装包、不携带任何本地数据 |
+| 13d | `github.com/…/releases/latest`（先 HEAD 后 GET） | 点版本行右侧「检查更新」 | 无。只读 301 后的 `/releases/tag/vX.Y.Z` 版本号；失败依次改道 `api.github.com` → `gh-proxy.com`（同 13c）→ `gitee.com`（同 13e），全程不下载安装包、不上传数据 |
+| 13e | `gitee.com`（OpenAPI `/api/v5/repos/…/releases/latest`，失败再读 `…/releases/latest` 的 302 落点） | 「检查更新」在 GitHub 直连、公共反代**都**不通时的最后一级；或用户点「前往 Gitee 查看更新」 | 无。只 GET 公开的发行版元数据（版本号 / 发布日期），5s 超时；不下载安装包、不携带任何本地数据、不带任何键值。Gitee 侧可能记录请求 IP |
 
 ### 部署反馈 Worker（v1.14.9 起必须配 `SECRET_DATA`，并建议同时开 Turnstile）
 
@@ -646,64 +642,6 @@ curl -s -H "X-API-Key: $LIST_API_KEY" https://api.silverfoxblocker.dpdns.org/hea
 ## 💖 支持作者（爱发电）
 
 如果这个扩展帮到了你，欢迎到 [爱发电](https://ifadian.net/a/SilverFoxBlocker) 支持作者。赞助者将列入公开感谢名单。
-
-## 🦊 Firefox（AMO）适配
-
-同一份源码同时伺候 Chromium 与 Firefox，差异全部收在 manifest 与三处运行时判断里（`SF_IS_FIREFOX`），Chrome/Edge 的行为**一个字没变**。
-
-| 差异点 | Chromium | Firefox | 代码里的处理 |
-|---|---|---|---|
-| 后台模型 | `background.service_worker` | MV3 是 **event page**，只认 `background.scripts`，且**没有 `importScripts`** | manifest 两个键同时写；`background.js` 用 `typeof importScripts === 'function'` 判环境，Firefox 下依赖由 manifest 按 `iocs → analyzer → liststore → crypto-helper → background` 顺序加载 |
-| 扩展 ID | 不需要 | MV3 签名必须固定 ID | `browser_specific_settings.gecko.id = silverfoxblocker@silverfoxblocker.dpdns.org` |
-| 数据声明 | 无此字段 | 2025-11-03 起新扩展必须声明，缺失直接拦提交 | `data_collection_permissions.required = ["none"]`、`optional = ["browsingActivity"]`（默认不外发任何浏览数据；只有你手动打开情报源 / 备案核验才会把域名发给对应服务） |
-| 主机权限 | 安装即授予 | 安装时也会授予（Firefox 127+），但**用户可随时撤销** | 设置页与弹窗各有一条 `.perm-gate` 提示条：`permissions.contains({origins:['<all_urls>']})` 为假时出现，点按钮才 `permissions.request`（必须在点击手势里） |
-| ICP 备案核验 | 默认**开** | 默认**关** | 该项会把当前页域名发给 `uapis.cn`，属 browsingActivity，Firefox 侧改成 opt-in；两处默认值必须同步（`background.js` 的 `DEFAULTS` 与 `ui/options.js` 的 `DEFAULTS`） |
-| 系统通知 | 支持 `buttons` + `onButtonClicked` | **只支持** `type / title / message / iconUrl`，`buttons` 被静默忽略 | 通知参数按环境展开：Firefox 不传 `buttons`，文案改成「点这条通知打开……」 |
-| 第三方镜像 | jsDelivr 任选 | 审核视「非官方源」为风险 | 第三方反代（`gh-proxy.com` / `ghfast.top` / `ghproxy.net` / `ghproxy.cc` / `geekertao` 系）已于 2026-11-29 全部停用，只留 jsDelivr 与 `raw.githubusercontent.com` |
-
-上架前自检（按顺序做完再交）：
-
-```bash
-# 1) 有 npm 环境时最省事：先让 AMO 官方校验器把 error 清零（warning 可接受）
-npx web-ext lint --source-dir .
-
-# 2) 没有 npx 也能查的三件事
-node --check background.js && node --check rules/analyzer.js && node --check crypto-helper.js
-python -c "import json;json.load(open('manifest.json',encoding='utf-8'))"   # manifest 必须是合法 JSON
-node tools/test-firefox-boot.js      # 按 background.scripts 顺序、在没有 importScripts 的环境里真跑一遍
-```
-
-3) **真机冒烟（最不能省）**：`about:debugging#/runtime/this-firefox` → 「临时载入附加组件」→ 选 `manifest.json`，然后确认：
-   ① 打开任一 http 页面，页面顶部能出现检测横幅（说明内容脚本注入了）；② 设置页能打开、开关能保存；③ `about:addons` 里能看到扩展且无报错；
-   ④ 把 `about:addons` → 权限里的「访问所有网站的数据」关掉，设置页应出现「网站访问权限未授予」提示条，点按钮能申请回来。
-
-4) **打包**：只压运行时文件（与 Edge 完全同一份，见上面「📦 发布到 Edge 加载项商店」的清单），**不要**带 `tools/`、`Cloud/`、`worker/`、`.bak*`、`.bg_*.js`。
-   AMO 接受 `.zip`；包里不要有 `node_modules`，也不要把 `.git` 打进去。
-
-5) **AMO 表单**（提交页逐项）：
-   - 「Notes for Reviewers」要交代四件事：第三方数据源清单（见下表）、`<all_urls>` / `webRequest` / `downloads` 各自用途、**云端名单只含域名字符串数据、不含可执行内容**、`webRequest` 仅非阻塞观察；
-   - 隐私政策 URL 用公网可访问的网页（仓库里的 `PRIVACY.md` 的 GitHub / Gitee 页面即可），不要只贴仓库首页；
-   - 「是否使用远程代码」选**否**（判定依据见下）；
-   - 数据声明选**「不收集任何数据」**——manifest 已声明 `required: ["none"]`，与之保持一致；ICP 核验与情报源在 Firefox 侧默认关，用户主动开启后才会把域名发给对应服务；
-   - 上传后先在 AMO 生成**未列出（unlisted）**版本自签一次、装上跑一遍，再提交公开审核。
-
-6) **第三方数据源**（全部**运行时拉取、不打包**，默认关闭）：HaGeZi TIF / uBlock Origin Badware / Dandelion Sprout Anti-Malware / OpenPhish / PhishDestroy，分发经 `cdn.jsdelivr.net` 与 `raw.githubusercontent.com`。
-
-> 为什么「云端更新名单」不算远程代码：AMO 政策的分界线是「**数据**还是**可执行代码**」。云端返回的是 JSON 数组（域名 / 品牌词→官网映射 / 例外），落 `chrome.storage.local` 后**只做字符串比对**；全仓库没有 `eval` / `new Function` / 动态 `<script src>` / 远程 HTML-CSS 注入，CSP 仍是 `script-src 'self'`，也没有 `declarativeNetRequest` 动态规则下载。审核若追问加密载荷（`Cloud/*.json.enc`），答复口径：AES-GCM 只包裹同一份域名清单，键随包分发、仅用于防篡改与缓存版本校验，解密后仍是纯数据。
-
----
-
-## 🧩 第三方素材与许可
-
-| 素材 | 位置 | 许可 | 说明 |
-|---|---|---|---|
-| 得意黑 Smiley Sans | `fonts/SmileySans-Oblique.woff2` | **SIL OFL 1.1** | 浮层标题字。OFL 要求随包附许可证全文与版权行 → 见 [`fonts/OFL.txt`](./fonts/OFL.txt)，未做字形修改，保留字体名 |
-| 内置域名特征库 | `rules/iocs.js` | MIT（本项目） | 数据来源为 CNCERT / 安天的公开通报，写法参考 [Lolitide/VirusDetector](https://github.com/Lolitide/VirusDetector)；事实性域名清单不构成他人作品的复制 |
-| 云端名单 | `storage.local` 的 `sfCloud*` | 本项目自有 | 运行时从 `api.silverfoxblocker.dpdns.org` 拉取，**不打包进 zip**，只含域名 / 品牌词映射 / 例外 |
-| 社区名单（HaGeZi TIF、uBlock Badware、Dandelion Sprout、OpenPhish、PhishDestroy） | 不打包 | 各自上游许可 | **一律运行时拉取**（默认关闭），因此不构成再分发、无需随包附 LICENSE；上架时在审核备注里列出源地址即可 |
-| 品牌图标 SVG | `ui/options.html` 顶部 `<symbol>` | Simple Icons（CC0）/ 各厂商商标 | 仅用于「哪个 AI 提供商」的视觉区分，不代表背书 |
-
----
 
 ## 📜 许可证
 
