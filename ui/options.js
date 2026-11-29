@@ -527,6 +527,74 @@ function sfbTsReasonText(reason) {
 //   所以这里多一个兜底分支：验证框加载不出 / 超时，就带 turnstileFallback:true 再发一次，
 //   Worker 收到这个标记会以低配额（默认 3 次/天）放行。strict 模式下第二次仍会 403，
 //   按普通错误抛给调用方，由文案层区分。
+/* ===== 构建标识（2026-11-29）：让作者能分辨反馈来自哪条产品线 =====
+ * 背景：Chromium 线（Chrome / Edge）与 Firefox 线共用同一个 Cloudflare Worker、同一个收件邮箱，
+ *   邮件里只有「内容 / 联系方式 / IP」。两条线的 manifest、后台形态、默认值都不同，收到反馈时
+ *   无法判断该去哪条线复现，所以每条线自报身份。
+ * 做法：发送前在正文末尾追加一段构建标识（渠道 / 扩展版本 / 判据），随邮件一起发出。
+ *   用户看不到：不进表单、不进提示文案、不改 textarea 内容；没有开关、不读 storage、
+ *   也不受任何设置影响 —— 只有改这份源码才会变（硬隔离后每条线各有一份）。
+ * 判据：① SFB_BUILD.line —— 本仓库编译期常量（Chromium 专用线，硬隔离后每条线各写各的）
+ *       ② 运行时探针 —— runtime.getURL 前缀 + manifest.background 形态
+ *   ②与①不一致时多出一行「构建与运行时不一致」，包串线（把 A 线的包发到 B 线）能当场发现。
+ * 只上报「渠道 / 扩展版本 / 判据」三项构建信息，不含浏览器版本、系统、语言、UA 等设备信息。
+ */
+var SFB_BUILD = {
+  line: 'Chromium 专用线',      // 本仓库自报；另一条线是「Firefox 线」
+  clientId: 'chromium'    // 与 Worker 侧约定的短标识，同时作为结构化字段 client 上送
+};
+
+// 运行时形态探针：不依赖 UA（UA 可被改、也含设备信息），只看扩展自身的地址前缀与后台键。
+function sfbRuntimeProbe() {
+  var out = { channelId: 'unknown', basis: 'unknown' };
+  try {
+    var base = String(chrome.runtime.getURL(''));
+    if (base.indexOf('moz-extension') === 0) { out.channelId = 'firefox'; out.basis = 'moz-extension'; }
+    else if (base.indexOf('chrome-extension') === 0) { out.channelId = 'chromium'; out.basis = 'chrome-extension'; }
+  } catch (e) {}
+  if (out.basis === 'unknown') {
+    try {
+      var bg = ((chrome.runtime.getManifest() || {}).background) || {};
+      if (bg.service_worker) { out.channelId = 'chromium'; out.basis = 'background.service_worker'; }
+      else if (bg.scripts && bg.scripts.length) { out.channelId = 'firefox'; out.basis = 'background.scripts'; }
+    } catch (e) {}
+  }
+  return out;
+}
+
+function sfbBuildVersion() {
+  try { return String((chrome.runtime.getManifest() || {}).version || ''); } catch (e) { return ''; }
+}
+
+// 与 Worker 端 `feedbackText.length > 2000` 的校验保持一致：加了标识也不能把正文顶出上限。
+var SFB_FEEDBACK_MAX = 2000;
+
+function sfbBuildTag() {
+  var probe = sfbRuntimeProbe();
+  var lines = [
+    '—— 构建标识（扩展自动附加，不可关闭）——',
+    '渠道：' + SFB_BUILD.line,
+    '扩展版本：' + (sfbBuildVersion() || '未知'),
+    '判据：' + probe.basis
+  ];
+  if (probe.channelId !== 'unknown' && probe.channelId !== SFB_BUILD.clientId) {
+    lines.push('⚠ 构建与运行时不一致：本包自报 ' + SFB_BUILD.clientId
+      + '，运行时判定为 ' + probe.channelId + '（Firefox 线）'
+      + '，请按运行时那一侧排查');
+  }
+  return lines.join('\n');
+}
+
+// 追加标识；只在「会超长」时截断用户正文，标识本身永远完整发出。
+function sfbStampBuildInfo(text) {
+  var body = String(text == null ? '' : text);
+  var tag = sfbBuildTag();
+  var room = SFB_FEEDBACK_MAX - tag.length - 3;   // 3 = 空行 2 个 + 截断时补的省略号 1 个
+  if (room <= 0) return body.slice(0, SFB_FEEDBACK_MAX);
+  if (body.length > room) body = body.slice(0, room) + '…';
+  return body + '\n\n' + tag;
+}
+
 function sfbSendFeedback(endpoint, payload, ui) {
   var opts = ui || {};
   function post(token, fallback) {
@@ -534,8 +602,16 @@ function sfbSendFeedback(endpoint, payload, ui) {
     for (var k in payload) {
       if (Object.prototype.hasOwnProperty.call(payload, k)) p[k] = payload[k];
     }
+    // 旧（2026-11-29 前）：payload 原样转发。邮件里只有内容 / 联系方式 / IP，
+    //   而两条产品线共用同一个 Worker 与邮箱，作者收到时无法判断该去哪条线复现。
+    // 新：正文末尾自动附加构建标识（用户不可见、无开关、与设置无关）。
+    if (typeof p.message === 'string') p.message = sfbStampBuildInfo(p.message);
     if (token) p.turnstileToken = token;
     if (fallback) p.turnstileFallback = true;
+    // 结构化副本：现有 Worker 只读 message / contact，会忽略这两个字段；
+    //   将来想按渠道分拣或给邮件主题加前缀，服务端直接读即可，客户端不必再改。
+    p.client = SFB_BUILD.clientId;
+    p.clientVersion = sfbBuildVersion();
     return sfbPostFeedback(endpoint, p);
   }
   return post('', false).catch(function (err) {

@@ -240,7 +240,14 @@ async function testExtension() {
     'sfbPostFeedback', 'sfbTsError', 'sfbChallengeUrl', 'sfbTurnstileWait', 'sfbTsReasonText', 'sfbSendFeedback'];
   // 常量也要从源码里取（它是模块级 var，不在任何函数体内）
   const constLine = (oSrc.match(/var SFB_TS_TIMEOUT_MS = [^;]+;/) || [''])[0];
-  const code = constLine + '\n' + names.map((n) => sliceFn(oSrc, n)).join('\n');
+  // ★ 2026-11-29：sfbSendFeedback 里新增了 sfbStampBuildInfo（反馈正文追加构建标识），
+  //   它依赖 SFB_BUILD / sfbBuildTag / sfbBuildVersion / sfbStampBuildInfo 与 SFB_FEEDBACK_MAX。
+  //   这几个都是模块级声明，直接整段带进来，避免测试里另写一份实现。
+  const iBuild = oSrc.indexOf('var SFB_BUILD');
+  const iSend = oSrc.indexOf('function sfbSendFeedback');
+  const buildSeg = (iBuild >= 0 && iSend > iBuild) ? oSrc.slice(iBuild, iSend) : '';
+  if (!buildSeg) throw new Error('找不到构建标识代码段（SFB_BUILD … sfbSendFeedback）');
+  const code = constLine + '\n' + buildSeg + '\n' + names.map((n) => sliceFn(oSrc, n)).join('\n');
 
   const EP = 'https://api.example.org';
   const SECRET2 = 'unit-test-secret-0123456789';
@@ -331,7 +338,12 @@ async function testExtension() {
   t('拿到 token 后自动重发', seen.length === 2, String(seen.length));
   const body2 = JSON.parse(seen[1].opts.body);
   t('重发时请求体带上 turnstileToken', body2.turnstileToken === 'TOKEN-XYZ', seen[1].opts.body);
-  t('正文没有被改动', body2.message === '你好' && body2.contact === '');
+  // 旧（2026-11-29 前）：正文原样发出，可直接相等比较。
+  // 新：sfbSendFeedback 会在正文末尾自动追加构建标识 → 改为「正文仍以用户原文开头 +
+  //   结尾是标识」，并单独锁住 contact 不被改动。
+  t('正文仍以用户原文开头（标识只追加在末尾）',
+    String(body2.message).indexOf('你好') === 0 && body2.contact === '');
+  t('正文末尾附带构建标识', /构建标识（扩展自动附加，不可关闭）/.test(String(body2.message)));
   const expectSig = nodeCrypto.createHmac('sha256', SECRET2)
     .update('/' + '\n' + seen[1].opts.headers['X-SF-Ts'] + '\n' + seen[1].opts.body).digest('hex');
   t('签名覆盖了含 token 的最终请求体（不能被掉包）', seen[1].opts.headers['X-SF-Sig'] === expectSig);
