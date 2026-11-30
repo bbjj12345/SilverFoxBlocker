@@ -15,7 +15,7 @@
  *   · 若需更强保护，正确做法是改用后端代理（Worker / 云函数）持有 Key，由代理转发查询；
  *     本扩展当前为「小白友好」设计，保留本地存储策略，仅把明文 Key 改为密文存储。
  *   · 解密只在后台 service worker 内发生（content 脚本永远拿不到明文 Key）。
- *哈哈哈
+ *
  * 密文格式： "v1." + base64(salt16) + "." + base64(iv12) + "." + base64(ciphertext)
  */
 'use strict';
