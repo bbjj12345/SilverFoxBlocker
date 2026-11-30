@@ -372,7 +372,8 @@ html:not(.theme-pixel).theme-light body::before { opacity: .5; filter: blur(2px)
 .site-host { font-size: calc(13px * var(--sf-scale)); font-weight: 800; letter-spacing: .3px; word-break: break-all; line-height: 1.3; }
 .site-label { font-size: calc(10.5px * var(--sf-scale)); opacity: .55; margin-top: 3px; letter-spacing: .5px; }
 .site-badge {
-  flex: 0 0 auto; min-width: 66px; padding: 6px 12px; border-radius: 14px;
+  /* ★ 2026-11-30：加一道宽度上限 —— 徽章里任何意外的长文本都不该再把左侧挤成竖排 */
+  flex: 0 0 auto; min-width: 66px; max-width: 55%; padding: 6px 12px; border-radius: 14px;
   display: flex; flex-direction: column; align-items: center;
   background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1);
 }
@@ -380,7 +381,7 @@ html:not(.theme-pixel).theme-light body::before { opacity: .5; filter: blur(2px)
   font-size: calc(26px * var(--sf-scale)); font-weight: 800; line-height: 1.05;
   background: linear-gradient(135deg,#9db8ff,#c8a6ff); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
 }
-.site-level { font-size: calc(11px * var(--sf-scale)); font-weight: 700; margin-top: 3px; }
+.site-level { font-size: calc(11px * var(--sf-scale)); font-weight: 700; margin-top: 3px; max-width: 100%; overflow-wrap: anywhere; text-align: center; }
 /* 跳过检测：分数位显示「跳过」（无分数，不冒用 0 分），字号收小以适配 66px 徽章 */
 .site-score.skip {
   font-size: calc(15px * var(--sf-scale)); letter-spacing: .5px;

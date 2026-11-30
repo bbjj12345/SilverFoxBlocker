@@ -25,7 +25,10 @@
 .sf-icon { width: 58px !important; height: 58px !important; margin: 0 auto 14px !important; display: block !important; animation: sf-pulse 2.4s ease-in-out infinite !important; }
 .sf-title { margin: 0 0 6px !important; font-size: calc(22px * var(--sf-scale)) !important; font-weight: 800 !important; text-align: center !important; letter-spacing: .5px !important;
   background: linear-gradient(90deg, #ff8a8a, #ffd36e) !important; -webkit-background-clip: text !important; background-clip: text !important; -webkit-text-fill-color: transparent !important; }
-.sf-sub { margin: 0 0 16px !important; font-size: calc(13px * var(--sf-scale)) !important; line-height: 1.6 !important; text-align: center !important; opacity: .82 !important; word-break: break-all !important; }
+.sf-sub { margin: 0 0 16px !important; font-size: calc(13px * var(--sf-scale)) !important; line-height: 1.6 !important; text-align: center !important; opacity: .82 !important;
+  /* ★ 2026-11-30（无头审计）：break-all 会把英文单词拦腰截断（"in thi/s machine"）。
+     改成只在必要时断（overflow-wrap:anywhere）——超长域名照样能折行，正常英文词不拆。 */
+  word-break: normal !important; overflow-wrap: anywhere !important; }
 .sf-sub b { color: #ffd36e !important; font-weight: 700 !important; }
 .sf-reasons { list-style: none !important; margin: 0 0 20px !important; padding: 14px !important; border-radius: 14px !important;
   background: rgba(255,255,255,.06) !important; border: 1px solid rgba(255,255,255,.10) !important; display: flex !important; flex-direction: column !important; gap: 10px !important; }
@@ -413,7 +416,7 @@
   font-size: calc(12px * var(--sf-scale, 1)) !important;
   color: #ffe6c2 !important;
   -webkit-text-fill-color: #ffe6c2 !important;
-  word-break: break-all !important;
+  word-break: normal !important; overflow-wrap: anywhere !important;
 }
 .sf-exe-bar .sf-xb-row {
   display: flex !important;
@@ -460,7 +463,8 @@
   line-height: 1.5 !important;
   color: #e8c79a !important;
   -webkit-text-fill-color: #e8c79a !important;
-  word-break: break-all !important;
+  /* ★ 2026-11-30：同正文 —— 英文单词不再被 break-all 拦腰截断 */
+  word-break: normal !important; overflow-wrap: anywhere !important;
 }
 
 /* ===== 「放行轻提示」条（2026-11-23）=====
@@ -509,7 +513,7 @@
   font-size: calc(12px * var(--sf-scale, 1)) !important;
   color: #bfe8df !important;
   -webkit-text-fill-color: #bfe8df !important;
-  word-break: break-all !important;
+  word-break: normal !important; overflow-wrap: anywhere !important;
 }
 .sf-allow-note .sf-an-row {
   display: flex !important;

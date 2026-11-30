@@ -137,7 +137,12 @@
 
     const titleEl = $('title');
     if (titleEl) titleEl.textContent = title;
-    try { document.title = title + ' · SilverFoxBlocker'; } catch (e) {}
+    // ★ 2026-11-30：标题也要跟着语言走。这里不能靠 i18n.js 的 MutationObserver ——
+    //   它只观察 body，改 document.title 不会触发；直接过一遍词典。
+    try {
+      var t = (window.SFI18N && typeof window.SFI18N.t === 'function') ? window.SFI18N.t(title) : title;
+      document.title = t + ' · SilverFoxBlocker';
+    } catch (e) {}
 
     const leadEl = $('lead');
     if (leadEl) {

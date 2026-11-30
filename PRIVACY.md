@@ -1,8 +1,10 @@
 # 隐私政策 / Privacy Policy
 
+> 🌐 **English:** a complete English version of this policy is provided at the end of this document — [English Version (full policy)](#english-version-full-policy). That is the text referenced by the Chrome Web Store listing and it is self-contained; the Chinese text below is the primary record and adds the release-by-release change notes.
+
 **SilverFoxBlocker**（以下简称「本扩展」）
 
-生效日期：2026-11-29　|　适用版本：v1.16.12（本版**无隐私面变化**：只调整本地静态嗅探的取值条件（同源跳转端点也参与解码）与学习提示的显示时机，全部在页面内完成、不发任何请求，不新增权限、请求目标、第三方、上送字段与存储键。下面这段仍是 2026-11-29 的说明：下面这段是 2026-11-28 的完整说明：关于页新增两枚**默认开启**的自动开关——「自动检查更新」（每 6 小时读一次公开版本号）、「自动更新」（每天同步一次云端名单），它们是本扩展**唯一不等你点击**的周期请求，关掉即不再发起，详见 §4.4；（2026-11-29 晚补充：这两项在**浏览器启动时**会按「上次成功时间」补跑一次，**每次打开设置页**也会向后台问一句「到点了没」—— 都是同一道闸门的又一次触发机会，不增加请求次数、不新增权限、不新增第三方、不上送任何字段，只多两个本地时间戳 `sfAutoLastRunVer` / `sfAutoLastRunCloud`；「稍后」改为仅本次页面内记忆，**不再写任何存储**）；v1.14.10 只修了**内置官网表里的一条数据**（希沃白板条目字段错位，已与同品牌另一条合并）和**一句本地控制台日志**（不再对空字段打内容为空的告警）——权限、第三方、网络请求、上送字段、本地存储键**全部没有变化**，判定与拦截结果也不变；下面这段仍是 v1.14.9 起的完整说明。**权限仍是 7 项 API + 1 项主机权限，没有新增存储项，也没有新增任何上送字段；但相对上一份公开版本（v1.13.9），新增了一个第三方 Cloudflare Turnstile（人机验证），反馈接口的鉴权方式也整体换掉了**。这一版把此前文档里 `v1.13.10`–`v1.13.15` 六个**从未合法发布**的版本号所对应的改动全部并入，逐项说明如下。① **反馈接口改为共享密钥 + HMAC-SHA256 签名**：扩展端用内置密钥对「路径 + 毫秒时间戳 + 请求体」算一次签名，放在 `X-SF-Sig` / `X-SF-Ts` 两个请求头里，Worker 用只有服务端知道的 `SECRET_DATA` 复算并比对，时间戳须在 ±5 分钟内。这把密钥随扩展包分发、解包可见（与内置的云端名单 API Key 同一性质），不含任何用户信息，作用只是让没有密钥的脚本与网页无法调用该接口。② **人机验证（Cloudflare Turnstile，服务端开启时）**：点击发送后，扩展会嵌一张由作者 Worker 提供的验证页（`GET /challenge`，同域 `api.silverfoxblocker.dpdns.org`），该页再去加载 Cloudflare 的验证组件；**Cloudflare 因此会看到你的 IP 与常规请求头，但看不到你填的正文与联系方式**（正文要等验证通过后才由扩展单独发出）。通过后得到的凭据单次有效、5 分钟过期，不落盘、不进邮件正文、不写日志。验证过不了（组件加载失败、超时、服务端没配好）时**不再等于发不出去**：请求会带一个布尔标记 `turnstileFallback: true` 走降级通道，每 IP 每天 3 次（作者可配，最高 60），服务端只记一条「降级放行」用于统计。③ **失败提示与诊断**：发送失败时的提示改为固定版式，并按失败阶段分层显示；在**主请求失败、且同址 `HEAD` 探测也不通**时，会额外发**最多一次**公共 DNS-over-HTTPS 查询（`dns.alidns.com`，不通退 `cloudflare-dns.com`，各 2.5 秒），查询对象**只有反馈接口自己的域名**，不带 Cookie、不带标识、不落盘。失败提示里会显示**本机扩展 ID**，该值只渲染在设置页上，不随任何请求外发。④ **服务端 CORS 白名单支持 `*` 通配**（`chrome-extension://*`，默认放行任意扩展来源），被拒的 403 也回显 `Access-Control-Allow-Origin`（只回显 Origin 与 `Vary`，不返回任何名单数据）。这是服务端行为，不影响你的设备。⑤ **`GET /list` 增加 5 分钟缓存**：同一份名单在 5 分钟内被多次请求时，Worker 直接返回缓存副本，不再向 GitHub / Gitee 重复拉取；KV 里存的就是那份**公开名单文件本身**（与云端仓库内容相同），不含 IP、不含扩展 ID、不含任何与你有关的信息，最长留存 24 小时后自动过期，只用于「上游故障时还能把旧副本发给你」。⑥ **人机验证的等待窗口由 12 秒放宽到 30 秒**，第一次超时只显示「点击重试」，最多重试 1 次（合计 60 秒），两次都超时才降级为 3 次/天。**这只是等待时间变长**：请求目标、请求次数与上送内容都没有变化，重试仍然只加载 Cloudflare 的验证组件。⑦ **版本号只认 `manifest.json`**：本文件的「适用版本」与 README 的「当前版本」都跟随它，不再凭记忆或按文档推算。上一版（v1.13.9）：上一版（v1.13.9）：**权限没有增减**，仍为 7 项 API 权限 + 1 项主机权限，没有新增第三方、没有新增网络请求、没有新增数据外发。改动集中在**下载闸门的判定方式**：① 你在「继续下载」时记下的放行条目，从「完整 URL、整个会话、全局有效」改为「`host + path`、10 分钟后失效、只对当时那个标签页生效」，键值只存在**本会话内存**里，不落盘、不上传；② `blob:` / `data:` 形式的下载补上 MIME 与文件名兜底（`application/zip`、`application/x-msdownload` 等），只用于判断「这条下载是否属于高危文件类型」，不读取文件内容、不发起请求；③ 取消下载后复查条目状态，被第三方下载器接走时不再显示「已拦截」。**新增一个本地存储键 `sfDlUnattributed`**：把「走完全部判定却未被任何规则接住」的高危下载记下来（URL、载荷主机、来源、判定等级、发起者扩展 id），**上限 20 条、仅存本机、不上传、不参与任何判定**，只为事后定位「为什么没拦住」；随「清空统计」一并清除。上一版（v1.13.8）：**权限没有增减**，仍为 7 项 API 权限 + 1 项主机权限，也没有新增任何第三方、没有新增任何网络请求、没有新增任何数据外发、没有新增任何存储键。变化只在**本地下载状态的操作方式**：命中分析闸门或「每站首次确认」时，不再 `cancel` + `erase` 之后重新发起一次下载，而是用 `chrome.downloads.pause()` 暂停**同一条**下载、你点「继续下载」时用 `resume()` 续传。全程只操作浏览器下载列表里的状态位，不读取文件内容、不写入新文件、不产生新请求；待确认队列（`storage.session`，关闭浏览器即清空）里多记一个本条下载的数字 id，仍是原有键、不新增存储项。新增的两条页面内提示（「已被下载器接管」「安全检查通过，已继续」）与系统通知上的两个按钮均为本机生成、不外发。上一版（v1.13.7）：**权限没有增减**，仍为 7 项 API 权限 + 1 项主机权限，也没有新增任何第三方、没有新增任何网络请求、没有新增任何数据外发。变化只有一处**本地交互与写入时机**：设置页「社区维护的本地黑名单」里的五个「立即更新」按钮，现在会先把你在这个区块勾选的开关状态（社区名单总开关 + 五份名单的子开关 + HaGeZi 名单版本，共 6 个键）写入 `chrome.storage.sync`，再发起抓取——等价于点一次「保存设置」，但只写这 6 个键，不触碰白名单、自定义名单、评分权重、外观等任何其它设置，也不是新增的存储项（这 6 个键本来就在设置里）；不点这个按钮就不会有任何写入。数据仍然只存在浏览器本地，不上传、不外发。上一版（v1.13.6）的变化在**本地域名仿冒的评分规则**：把仿冒检测拆成「精确匹配」与「重排 / 插字 / 分片拼接变体」两条独立判定线（取最高分并短路，变体分支没有独立开关、随「域名仿冒」维度），新增「数字形近」判定（把域名里的数字当作字母的多种读法，只有与品牌词等长且非数字位逐字相同才命中），并修掉四个既有判定缺陷（形近折叠吃掉数字、剥词缀的严格比较、typo 结构护栏造成的漏检、窗口拼接对「品牌词 + 站点性质词」的误伤）；缓存淘汰由「整表清空」改为 LRU 单条淘汰；仿冒判定对「通用行业缩写 + 裸域」（如 erp.com）不再计分；并适配 ICP 备案查询接口的改版（「无备案」由 200 文案改为 HTTP 404）与应答延迟差异（有备案约 200ms、无备案要 8~10 秒），查询改为两个原有接口对冲并发、权威结论可能晚于首屏判定到达；仍然只查原来那两个公共接口，没有新增请求目标、没有新增任何存储。以上全部只读内容脚本**已经在读取**的域名与页面内容，不新增外部请求、不新增存储项。另修正三处**本地评分误报**（下载文件名里的 `.msi` 扩展名被当作品牌词、路径段 `android` 被当作品牌词、`office` 作为通用名词参与拼接判定），只调整判定规则，不涉及任何新的数据采集、请求或存储。「发送反馈到作者邮箱 / 名单上报」在**失败后**会额外向同一接口发一次 `HEAD` 探测（用于区分「网络不通」与「跨域被拒」），只在失败时发生、无请求体、不新增目标地址；失败提示里会显示**本机扩展 ID**，该值只渲染在设置页上，不会随任何请求外发。上一版（v1.12.6）新增的 8 个「诱导下载 / 灰产推广」维度与 v1.11.6 引入的三层「例外」放行层语义均不变，见 §3.3）
+生效日期：2026-11-30　|　适用版本：v1.17.12（**v1.17.12 无隐私面变化**：本版只补齐界面文案的英文翻译（后台系统通知与工具栏徽章、页面内横幅 / 浮层 / 确认条 / toast、检测理由、设置页与弹窗、以及名单更新的失败原因），全部是本地字符串与词典的改动；**不新增权限、不新增第三方、不新增网络请求、不新增存储键、不上送任何字段**，检测与拦截结果、请求目标与请求次数均与 v1.16.12 完全一致。以下为上一版说明：v1.16.12（本版**无隐私面变化**：只调整本地静态嗅探的取值条件（同源跳转端点也参与解码）与学习提示的显示时机，全部在页面内完成、不发任何请求，不新增权限、请求目标、第三方、上送字段与存储键。下面这段仍是 2026-11-29 的说明：下面这段是 2026-11-28 的完整说明：关于页新增两枚**默认开启**的自动开关——「自动检查更新」（每 6 小时读一次公开版本号）、「自动更新」（每天同步一次云端名单），它们是本扩展**唯一不等你点击**的周期请求，关掉即不再发起，详见 §4.4；（2026-11-29 晚补充：这两项在**浏览器启动时**会按「上次成功时间」补跑一次，**每次打开设置页**也会向后台问一句「到点了没」—— 都是同一道闸门的又一次触发机会，不增加请求次数、不新增权限、不新增第三方、不上送任何字段，只多两个本地时间戳 `sfAutoLastRunVer` / `sfAutoLastRunCloud`；「稍后」改为仅本次页面内记忆，**不再写任何存储**）；v1.14.10 只修了**内置官网表里的一条数据**（希沃白板条目字段错位，已与同品牌另一条合并）和**一句本地控制台日志**（不再对空字段打内容为空的告警）——权限、第三方、网络请求、上送字段、本地存储键**全部没有变化**，判定与拦截结果也不变；下面这段仍是 v1.14.9 起的完整说明。**权限仍是 7 项 API + 1 项主机权限，没有新增存储项，也没有新增任何上送字段；但相对上一份公开版本（v1.13.9），新增了一个第三方 Cloudflare Turnstile（人机验证），反馈接口的鉴权方式也整体换掉了**。这一版把此前文档里 `v1.13.10`–`v1.13.15` 六个**从未合法发布**的版本号所对应的改动全部并入，逐项说明如下。① **反馈接口改为共享密钥 + HMAC-SHA256 签名**：扩展端用内置密钥对「路径 + 毫秒时间戳 + 请求体」算一次签名，放在 `X-SF-Sig` / `X-SF-Ts` 两个请求头里，Worker 用只有服务端知道的 `SECRET_DATA` 复算并比对，时间戳须在 ±5 分钟内。这把密钥随扩展包分发、解包可见（与内置的云端名单 API Key 同一性质），不含任何用户信息，作用只是让没有密钥的脚本与网页无法调用该接口。② **人机验证（Cloudflare Turnstile，服务端开启时）**：点击发送后，扩展会嵌一张由作者 Worker 提供的验证页（`GET /challenge`，同域 `api.silverfoxblocker.dpdns.org`），该页再去加载 Cloudflare 的验证组件；**Cloudflare 因此会看到你的 IP 与常规请求头，但看不到你填的正文与联系方式**（正文要等验证通过后才由扩展单独发出）。通过后得到的凭据单次有效、5 分钟过期，不落盘、不进邮件正文、不写日志。验证过不了（组件加载失败、超时、服务端没配好）时**不再等于发不出去**：请求会带一个布尔标记 `turnstileFallback: true` 走降级通道，每 IP 每天 3 次（作者可配，最高 60），服务端只记一条「降级放行」用于统计。③ **失败提示与诊断**：发送失败时的提示改为固定版式，并按失败阶段分层显示；在**主请求失败、且同址 `HEAD` 探测也不通**时，会额外发**最多一次**公共 DNS-over-HTTPS 查询（`dns.alidns.com`，不通退 `cloudflare-dns.com`，各 2.5 秒），查询对象**只有反馈接口自己的域名**，不带 Cookie、不带标识、不落盘。失败提示里会显示**本机扩展 ID**，该值只渲染在设置页上，不随任何请求外发。④ **服务端 CORS 白名单支持 `*` 通配**（`chrome-extension://*`，默认放行任意扩展来源），被拒的 403 也回显 `Access-Control-Allow-Origin`（只回显 Origin 与 `Vary`，不返回任何名单数据）。这是服务端行为，不影响你的设备。⑤ **`GET /list` 增加 5 分钟缓存**：同一份名单在 5 分钟内被多次请求时，Worker 直接返回缓存副本，不再向 GitHub / Gitee 重复拉取；KV 里存的就是那份**公开名单文件本身**（与云端仓库内容相同），不含 IP、不含扩展 ID、不含任何与你有关的信息，最长留存 24 小时后自动过期，只用于「上游故障时还能把旧副本发给你」。⑥ **人机验证的等待窗口由 12 秒放宽到 30 秒**，第一次超时只显示「点击重试」，最多重试 1 次（合计 60 秒），两次都超时才降级为 3 次/天。**这只是等待时间变长**：请求目标、请求次数与上送内容都没有变化，重试仍然只加载 Cloudflare 的验证组件。⑦ **版本号只认 `manifest.json`**：本文件的「适用版本」与 README 的「当前版本」都跟随它，不再凭记忆或按文档推算。上一版（v1.13.9）：上一版（v1.13.9）：**权限没有增减**，仍为 7 项 API 权限 + 1 项主机权限，没有新增第三方、没有新增网络请求、没有新增数据外发。改动集中在**下载闸门的判定方式**：① 你在「继续下载」时记下的放行条目，从「完整 URL、整个会话、全局有效」改为「`host + path`、10 分钟后失效、只对当时那个标签页生效」，键值只存在**本会话内存**里，不落盘、不上传；② `blob:` / `data:` 形式的下载补上 MIME 与文件名兜底（`application/zip`、`application/x-msdownload` 等），只用于判断「这条下载是否属于高危文件类型」，不读取文件内容、不发起请求；③ 取消下载后复查条目状态，被第三方下载器接走时不再显示「已拦截」。**新增一个本地存储键 `sfDlUnattributed`**：把「走完全部判定却未被任何规则接住」的高危下载记下来（URL、载荷主机、来源、判定等级、发起者扩展 id），**上限 20 条、仅存本机、不上传、不参与任何判定**，只为事后定位「为什么没拦住」；随「清空统计」一并清除。上一版（v1.13.8）：**权限没有增减**，仍为 7 项 API 权限 + 1 项主机权限，也没有新增任何第三方、没有新增任何网络请求、没有新增任何数据外发、没有新增任何存储键。变化只在**本地下载状态的操作方式**：命中分析闸门或「每站首次确认」时，不再 `cancel` + `erase` 之后重新发起一次下载，而是用 `chrome.downloads.pause()` 暂停**同一条**下载、你点「继续下载」时用 `resume()` 续传。全程只操作浏览器下载列表里的状态位，不读取文件内容、不写入新文件、不产生新请求；待确认队列（`storage.session`，关闭浏览器即清空）里多记一个本条下载的数字 id，仍是原有键、不新增存储项。新增的两条页面内提示（「已被下载器接管」「安全检查通过，已继续」）与系统通知上的两个按钮均为本机生成、不外发。上一版（v1.13.7）：**权限没有增减**，仍为 7 项 API 权限 + 1 项主机权限，也没有新增任何第三方、没有新增任何网络请求、没有新增任何数据外发。变化只有一处**本地交互与写入时机**：设置页「社区维护的本地黑名单」里的五个「立即更新」按钮，现在会先把你在这个区块勾选的开关状态（社区名单总开关 + 五份名单的子开关 + HaGeZi 名单版本，共 6 个键）写入 `chrome.storage.sync`，再发起抓取——等价于点一次「保存设置」，但只写这 6 个键，不触碰白名单、自定义名单、评分权重、外观等任何其它设置，也不是新增的存储项（这 6 个键本来就在设置里）；不点这个按钮就不会有任何写入。数据仍然只存在浏览器本地，不上传、不外发。上一版（v1.13.6）的变化在**本地域名仿冒的评分规则**：把仿冒检测拆成「精确匹配」与「重排 / 插字 / 分片拼接变体」两条独立判定线（取最高分并短路，变体分支没有独立开关、随「域名仿冒」维度），新增「数字形近」判定（把域名里的数字当作字母的多种读法，只有与品牌词等长且非数字位逐字相同才命中），并修掉四个既有判定缺陷（形近折叠吃掉数字、剥词缀的严格比较、typo 结构护栏造成的漏检、窗口拼接对「品牌词 + 站点性质词」的误伤）；缓存淘汰由「整表清空」改为 LRU 单条淘汰；仿冒判定对「通用行业缩写 + 裸域」（如 erp.com）不再计分；并适配 ICP 备案查询接口的改版（「无备案」由 200 文案改为 HTTP 404）与应答延迟差异（有备案约 200ms、无备案要 8~10 秒），查询改为两个原有接口对冲并发、权威结论可能晚于首屏判定到达；仍然只查原来那两个公共接口，没有新增请求目标、没有新增任何存储。以上全部只读内容脚本**已经在读取**的域名与页面内容，不新增外部请求、不新增存储项。另修正三处**本地评分误报**（下载文件名里的 `.msi` 扩展名被当作品牌词、路径段 `android` 被当作品牌词、`office` 作为通用名词参与拼接判定），只调整判定规则，不涉及任何新的数据采集、请求或存储。「发送反馈到作者邮箱 / 名单上报」在**失败后**会额外向同一接口发一次 `HEAD` 探测（用于区分「网络不通」与「跨域被拒」），只在失败时发生、无请求体、不新增目标地址；失败提示里会显示**本机扩展 ID**，该值只渲染在设置页上，不会随任何请求外发。上一版（v1.12.6）新增的 8 个「诱导下载 / 灰产推广」维度与 v1.11.6 引入的三层「例外」放行层语义均不变，见 §3.3）
 
 **2026-11-29 补充**：关于页新增第三枚开关「**检查到更新时发送系统通知**」（**默认关闭**，`storage.sync.notifyOnUpdate`）。它只控制本机的一条系统提醒（`chrome.notifications`，用的是原本就有的 `notifications` 权限），**不发起任何请求、不上送任何字段、不新增权限、不新增第三方**；同一版本只提醒一次（`storage.local.sfNotifiedVersion`），点通知只打开本机「关于」页。同日还修了一处**纯本地**的显示问题：扩展重载 / 浏览器重启后，工具栏的「新」字红点会按 `sfAutoUpdate` 里缓存的版本号自动还原（只读本地，不联网）。详见 §4.4 与 §5。
 
@@ -324,7 +326,7 @@ https://api.silverfoxblocker.dpdns.org/list?type=black&_=<时间戳>
 
 ## English Summary
 
-**SilverFoxBlocker v1.16.12** runs all detection, scoring, list matching and blocking **on your device**. There are no accounts, no analytics, no telemetry, and no upload of browsing history, cookies, credentials or page content.
+**SilverFoxBlocker v1.17.12** runs all detection, scoring, list matching and blocking **on your device**. There are no accounts, no analytics, no telemetry, and no upload of browsing history, cookies, credentials or page content.
 
 **Built-in list data fix (v1.14.10):** one entry in the built-in "correct official site" table (Seewo / EasiNote) had its columns misaligned (a domain written into the brand-word column, the site column left empty), so it was dropped at load and the console showed an empty warning on every page. It is now merged with the existing Seewo entry (three sites) and empty values are skipped silently instead of being logged. Local list data and one console message only: **no permission, third-party, request, uploaded field or storage key is added or changed**, and detection results are unchanged.
 **Version alignment (v1.14.9):** that release only aligned the version number with `manifest.json` (`1.13.15` → `1.14.9`). Permissions, third parties, network requests, uploaded fields and stored keys are unchanged.
@@ -362,3 +364,218 @@ https://api.silverfoxblocker.dpdns.org/list?type=black&_=<时间戳>
 **Data categories.** Nothing is transmitted off the device except the documented lookups. Because the content script does read the current page URL, its navigation timing and its DOM in order to score it, the store form discloses **Web history** and **Website content** as processed locally (never stored as a history list, never uploaded, discarded right after scoring). The extension does **not** collect personal identity, health, financial, authentication, communications, location, user activity or device identifiers; it does not sell, rent or share data, and does not use it for advertising, credit or insurance. The only user-supplied content is text you explicitly submit via the feedback / list-report buttons, which is emailed to the author and not stored in a database. No ads, analytics, crash reporting or telemetry.
 
 For questions, use the in-extension feedback form or open an issue on GitHub or Gitee.
+
+---
+
+# English Version (full policy)
+
+**SilverFoxBlocker v1.17.12** — Privacy Policy
+Effective date: 2026-11-29 · This version has **no privacy-relevant change**: only the local static-sniffing conditions and the timing of a local notice were adjusted. No new permission, request target, third party, uploaded field or storage key.
+Published by the SilverFoxBlocker project (bbjj12345). Contact: the in-extension feedback form, or an issue on GitHub / Gitee.
+
+This document is the self-contained English policy referenced by the Chrome Web Store listing. It describes every piece of data the extension touches, where it goes, and what you can switch off.
+
+## 1. Summary
+
+- Detection, scoring, list matching and blocking are performed **on your device**. The extension works with no online service at all.
+- There is **no account, no analytics, no telemetry, no crash reporting and no advertising**. The extension never sells, rents or shares user data.
+- Browsing history, cookies, credentials, form input and page content are never uploaded and never written to disk.
+- A small number of network features exist. Each is either **off by default**, **requires a click**, or is one of two **maintenance jobs with its own switch**.
+- The only data that reaches the developer is what you actively submit through the feedback or list-report buttons — and those messages carry the sending IP, as any e-mail does.
+
+## 2. What is processed locally (no network)
+
+- Page structure, download entry points and social-engineering wording are collected and weighted in `rules/analyzer.js`. The result is a score and a verdict (safe / suspicious / dangerous).
+- Built-in indicator libraries (`rules/iocs.js`): official domains, malicious domains, suspicious TLDs, wording lists.
+- Matching against six lists (cloud / built-in / custom, each with an allow and a block version), including suffix walk-up, wildcards and `domain/path` entries.
+- Download decisions: blacklist hits, payload signatures, the analysis gate, per-page grants and the per-site first-executable confirmation.
+- Interface state, statistics and the recent-event log.
+
+None of this leaves the device. Downloaded list files are pure data; no file content is ever read, unpacked or executed.
+
+## 3. Requests the extension makes on its own
+
+### 3.1 On by default, can be switched off
+
+1. **Domain age (RDAP).** Only the registrable domain (e.g. `example.com`) is sent to `rdap.org` and the relevant registry. No path, no query, no page content, no identifier.
+2. **ICP filing check.** When a page shows a filing number that needs verification, the domain is sent to the public endpoints `uapis.cn` and `cn.apihz.cn`. Switchable in Settings → Detection.
+3. **Resources the page already references.** To detect script redirects, inline direct links, addresses hidden in `.txt` files and meta refresh, the extension reads resources **inside the context of the page you are viewing** — same-origin, or addresses the page would have requested anyway. These reads are used only for the local verdict. They never go to the developer, carry no cross-site cookies, and are not collected or uploaded.
+4. **Resolver follow ("runtime link probing"), only on pages already judged dangerous.** A Silver Fox page often points its download button at a same-origin endpoint (`/go/…`, `download.php?id=…`) and hides the real payload domain behind its 302. On a page that has **already been judged dangerous and whose download entries are disabled**, the extension re-opens that endpoint in a single **inactive background tab** (at most two per page, 5 s timeout, one probe per address per minute) and observes where it lands. Consequences:
+   - **No new third party.** The request targets the page's own address — the same request your own click would have made. If it redirects, the destination sees one ordinary page/file request with no extra parameters, identifiers or local data.
+   - **Nothing is uploaded.** The result is written to local storage only.
+   - **Switchable.** Turning off "Runtime link probing" in Settings → Behavior stops it completely — no background tab is created.
+   - If any list already matches, the verdict short-circuits and none of the requests above happen.
+
+### 3.2 Off by default (you must enable them)
+
+| Source | Data sent | Notes |
+|---|---|---|
+| VirusTotal | base64url of the domain or URL (used as the lookup id) | your own API key; no page content, no files |
+| Google Safe Browsing | the **full page URL** (v4 Lookup API) | your own API key; a hit is treated as "suspicious", never an automatic block |
+| URLhaus (abuse.ch) | domain, current page URL | public endpoint, no key |
+| NetAPI | domain | public endpoint, no key |
+| FoxAPI (Silver Fox trust list) | domain (`/v1/domain/lookup`) | your own API key; trust list maintained by the project's collaborator Yinbo; no banner, scoring only — `official:false` adds 45 points, `official:true` changes nothing; at most one request per second, cached 10 minutes per domain, only `official / matched / source` is returned |
+
+These services are operated by their own vendors and are governed by their own privacy policies. If you consider leaking a URL to be unacceptable, do not enable Google Safe Browsing, and note that URLhaus receives the current page URL.
+
+**Community blocklists (off by default, behind a master switch).** When enabled, the extension downloads public list files (OpenPhish, PhishDestroy, HaGeZi's TIF, uBlock Origin – Badware risks, Dandelion Sprout) from jsDelivr, fastly, gcore, testingcf, `raw.githubusercontent.com` or `gh-proxy.com`, once a day or when you press "update now". These are one-way GETs of public files: nothing is uploaded and no browsing record is included.
+
+### 3.3 Cloud allow/block list — manual by default
+
+The author-maintained list is updated at the author's discretion, but the extension does **not** poll it silently by default. Pressing "Sync list from cloud" on the About page issues two GETs to `api.silverfoxblocker.dpdns.org/list?type=white|black`.
+
+- **Sent:** the `type` parameter, a cache-busting timestamp and a shared read-only `X-API-Key` that ships with the package (an interface key, **not an identifier of you**). No history, no local lists, no settings, no device identifier.
+- **Received:** a domain list (pure data, no code), optionally a brand-word → official-site map used only by the "go to the correct site" button, and optionally cloud exceptions that can override cloud blocklist entries. The Worker reads the author's private repository and forwards the file; if GitHub is unreachable it reads the same file from the author's private Gitee mirror — entirely server-side, your browser does not contact Gitee for this.
+- **Logging:** the Worker runs with Cloudflare request logging, so request time, source IP and path may be recorded. Message bodies are never logged.
+- **Fallback route:** if the API is unreachable, the extension fetches an **encrypted snapshot** (`Cloud/*.json.enc`) from the public repository (GitHub raw, then public mirrors, then Gitee). The file is ciphertext and is decrypted locally with a key built into the extension; the request carries no API key and no local data, but the mirror operator can see the requesting IP and the file name. If decryption fails, the sync aborts and the existing list is kept.
+- An optional switch syncs the same two files once every 24 hours. Turning it off leaves only the manual button.
+
+## 4. Requests you trigger yourself
+
+### 4.1 Feedback
+
+1. **GitHub / Gitee issue.** Opens the new-issue page with the issue type and body prefilled in the URL. That text therefore appears in the address bar, in browser history and in a public issue. The extension writes the same text to the local clipboard at the moment of the click, so a platform that strips long query strings does not lose it; the extension never reads the clipboard back. Nothing is submitted by the extension itself.
+2. **E-mail feedback.** POSTs `{ message, contact, client, clientVersion }` to the author's Cloudflare Worker at `api.silverfoxblocker.dpdns.org`:
+   - `message` — issue type plus your text, at most 2000 characters. A four-line build tag (product line / extension version / how it was determined) is appended automatically. It contains **only the extension's own build information** — no browser version, OS, language, user agent or page content — and there is no switch to remove it; the only way not to include it is not to press Send.
+   - `contact` — optional. Empty means the Worker records "not provided".
+   - The Worker relays the message through Brevo (`api.brevo.com`) to `feedback@silverfoxblocker.dpdns.org`, adding the **source IP** (`CF-Connecting-IP`). The message is retained by the mail provider and in the author's mailbox.
+   - Rate limiting uses a Cloudflare KV counter keyed `rate_limit_{IP}_{date}`, 60 per IP per day, expiring after 24 hours. **Feedback bodies are not stored in a database.**
+   - **Human check (when enabled server-side).** Before sending, the extension embeds a challenge page served by the Worker, which loads Cloudflare Turnstile. Cloudflare sees your IP and ordinary request headers but **never the text or contact you typed** — those are sent separately, only after the check passes. The token is single-use, expires after 5 minutes, is verified by the Worker via `siteverify`, and is not stored or put into the mail body.
+
+### 4.2 List reports
+
+The allowlist and blocklist pages each have a "send list to the author" button. It reads **only the domains in that text box** (trimmed, de-duplicated, protocol stripped, lower-cased), prepends one line naming the list, and POSTs to the same Worker with the same contract. Browsing records, page URLs, other settings, statistics and keys are **not** sent. Domains you typed may indirectly reveal sites you care about — do not press these buttons if that matters to you.
+
+### 4.3 Tool downloads and external links
+
+Rescue-tool downloads happen only on click: 360 System Rescue (`weishi.360.cn` / `baoku.360.cn`, then `dl.360safe.com`), Huorong (`down*.huorong.cn`), Kaspersky KVRT (`devbuilds.s.kaspersky-labs.com`), AdwCleaner (`adwcleaner.malwarebytes.com`). The extension **never executes, unpacks or reads** the downloaded files. Other links (GitHub, Gitee, Lanzou, 123pan, Afdian) are opened with `tabs.create` or a plain `rel="noreferrer"` anchor; no parameters are injected and no target page is read.
+
+**Update check.** One request when you press the button: GitHub `releases/latest` (HEAD, then GET, reading the version from the 301 target), then `api.github.com`, then a public mirror, then Gitee. Only the public version number is read; nothing local is sent; the result is compared locally and not stored. An optional switch repeats this every 6 hours and, when a newer version exists, adds a "new" badge on the toolbar icon and an optional system notification (off by default, one reminder per version). Both jobs are scheduled with `alarms`, start 2 and 5 minutes after install/browser start, and stop when the browser closes.
+
+## 5. What is stored locally
+
+| Where | What | Notes |
+|---|---|---|
+| `storage.sync` | switches, weights, sensitivity, custom keywords, interface preferences, intelligence-source configuration | cross-device sync, if any, is performed by your browser account — **never through the developer's server** |
+| `storage.sync` | VirusTotal / Google Safe Browsing / FoxAPI keys, **AES-GCM encrypted** with a random salt and IV | decrypted only briefly inside the service worker; the options page shows a dot mask and never echoes plaintext or ciphertext; keys are used only to authenticate to the respective service and are never sent to the developer |
+| `storage.local` | protection counters, recent events, community list data, learned download blocklist (including payload domains sniffed on dangerous pages; shared object storage is recorded at bucket level only), custom exception list | local only |
+| `storage.local` | `sfDlUnattributed` — up to 20 diagnostic records of high-risk downloads that no rule caught (URL, payload host, source, verdict level, initiator extension id) | local only, never uploaded, never used for a decision; cleared with "clear statistics" |
+| `storage.local` | `sfSiteFirstSeen` — registrable domain plus last confirmation time for the first-executable-per-site rule | local only; no links, file names or visit records; expires after 180 days; at most 2000 entries |
+| `storage.local` | `sfCloudWhite` / `sfCloudBlack` / `sfCloudCorrect` / `sfCloudException`, `sfCloudListMeta`, custom theme and background | produced by your manual or scheduled sync; the cloud data contains nothing about you |
+| `storage.local` | `sfAutoLastRunVer` / `sfAutoLastRunCloud` (last successful run timestamps), `sfNotifiedVersion` (last notified version), `sf_dl_learn_log` (last 40 local auto-learning decisions) | local timestamps and strings only |
+| `storage.session` | per-tab danger marks, per-page download grants, real-click timestamps, the pending-download queue (including that download's numeric id) | cleared when the browser closes; never persisted, never synced |
+| IndexedDB | three Bloom-filter bitmaps for the optional community lists (about 4.8 MB, 7 KB and 24 KB) | no plaintext domains; the lists cannot be reconstructed offline |
+| Clipboard | the Lanzou extraction code, or the feedback title/body at the moment you click the issue button | written only, never read back |
+| Memory | list sets, bitmaps, score and lookup caches | gone when the browser closes or the worker is reclaimed |
+
+**What we collect: nothing**, except what you actively submit in section 4. The single unavoidable exception is the **IP address**, which reaches the mail provider and the author when you press Send, and appears in Cloudflare logs for the Worker and the sync endpoints.
+
+## 6. Remote code and server-side chain
+
+The extension **loads no remote scripts and executes no remote code**. All logic, rules and scoring ship inside the package; network requests only retrieve **data** (domain lists, lookup results, RDAP/ICP responses). List data is sanitised before use: wildcards are allowed but `*` never spans a label and is rejected at the TLD position; discarded entries and the reasons are visible in the options page.
+
+The CSP is `script-src 'self'; object-src 'self'; connect-src 'self' https:; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'`. To be accurate: `connect-src` allows any HTTPS host and does **not** maintain a domain allowlist. The actual set of targets is a fixed list in the source, and anything off by default makes no request until you enable it.
+
+Server-side, the author's Worker talks to `api.github.com` (private list repository), `gitee.com/api/v5` (fallback mirror), `api.brevo.com` (mail relay), Cloudflare KV (rate-limit counters) and Cloudflare request logs. It does not store feedback bodies; list files may be cached in KV for up to 24 hours, and that cache holds the public list file itself.
+
+## 7. Third parties
+
+| Third party | Purpose | Default |
+|---|---|---|
+| RDAP registries / `rdap.org` | domain age | on |
+| `uapis.cn`, `cn.apihz.cn` | ICP filing check | on, switchable |
+| VirusTotal | domain / URL reputation | off |
+| URLhaus (abuse.ch) | malicious URL intelligence | off |
+| NetAPI | compromise intelligence | off |
+| Google Safe Browsing | safe-browsing verdict | off |
+| FoxAPI trust list | trust signal for scoring, no banner | off |
+| jsDelivr / GitHub raw / gh-proxy and other mirrors | community list distribution | off |
+| Cloudflare (Worker) | list relay, feedback mail, rate limiting, logs | click, or the daily switch |
+| Cloudflare Turnstile | human check before feedback, no user text involved | when enabled server-side |
+| GitHub / Gitee | list source, public issues, version check | click |
+| Brevo | feedback mail relay | click |
+| Kaspersky / Malwarebytes / 360 / Huorong | official tool downloads | click |
+| Lanzou / 123pan / Guangya | update mirror, tool share pages | click (external link) |
+| Afdian | optional donation page | click (external link) |
+
+**No** advertising, analytics, crash-reporting, hot-update, profiling or telemetry service is integrated.
+
+## 8. Permissions and their purpose
+
+The extension requests **7 API permissions plus host access to all sites**. The principle: each permission maps to a feature you can see; remove one and the feature disappears.
+
+### 8.1 API permissions
+
+| Permission | Used for | Why it is required | If not granted |
+|---|---|---|---|
+| `storage` | settings, weights, custom keywords, three encrypted API keys; local lists, counters, cloud snapshot, community lists, download blocklist; session danger marks and pending downloads | an MV3 service worker is reclaimed when idle, so state must be persisted | everything resets, lists and counters are lost |
+| `unlimitedStorage` | cloud list mirror, community lists (approx. 140k domains plus a ~4.8 MB bitmap), custom background | above the default quota `storage.local.set` fails **silently** | enabling community lists can fail to persist |
+| `downloads` | cancel dangerous downloads; pause and resume the same entry during the gate or a confirmation; fetch rescue tools on click | an in-page warning cannot stop a download that already started | warning only, no blocking |
+| `webNavigation` | top-level `onCommitted` timing, so a page is marked "analysing" on load and redirect chains can be linked | Silver Fox landing pages redirect once more before downloading; DOM-ready is too late | instant auto-downloads are missed |
+| `notifications` | native warning for a dangerous page or a blocked download | the tab may be closed or in the background | in-page banner only |
+| `alarms` | four daily refresh groups covering five optional community lists, plus one-off jobs | MV3 forbids persistent timers | community lists cannot refresh automatically |
+| `webRequest` | read-only, non-blocking observation of the extension's own probe tab; never blocks, rewrites or injects headers, which is why `webRequestBlocking` is not requested | `webNavigation` cannot see the resolver's own XHR / fetch | the runtime-link dimension stops working |
+
+### 8.2 Host access, web-accessible resources, CSP
+
+- `<all_urls>` — content script at `document_start` on every http(s) page; background access to RDAP / ICP / intelligence / list endpoints; reading public list mirrors that do not send CORS headers. Delivery domains rotate daily and cannot be enumerated, so a fixed host list would provide no protection. **The permission itself produces no request**; every target is a fixed list in the source.
+- `web_accessible_resources` — the bundled overlay font and the static credits JSON. Packaged assets only, no user data.
+- `content_security_policy` — `script-src 'self'` and `object-src 'self'` make "no remote code" a browser-enforced constraint rather than a promise.
+
+### 8.3 Sensitive permissions deliberately not requested
+
+`tabs`, `cookies`, `history`, `bookmarks`, `scripting`, `declarativeNetRequest`, `webRequestBlocking`, `nativeMessaging`, `identity`, `management`, `clipboardRead`, `clipboardWrite`, `geolocation`, `downloads.open`, `proxy`.
+
+### 8.4 Data categories, as asked by the store form
+
+| Category | Collected? | Explanation |
+|---|---|---|
+| Personally identifiable information (name, e-mail, address, phone) | **No** | no accounts; a contact is optional and voluntary, sent by mail only, never stored in a database |
+| Health, financial or payment information | **No** | not applicable |
+| Authentication information (passwords, credentials, cookies) | **No** | never read, stored or transmitted; `cookies` is not requested |
+| Personal communications | **No** | private messages and mail bodies inside pages are not read |
+| Location | **No** | no geolocation permission; no IP-to-location lookup |
+| Web history | **Accessed locally, never collected or transmitted** | the current page URL and navigation timing are required to score a page; no history file, no visit list, nothing uploaded. RDAP / ICP receive the registrable domain only; the optional intelligence sources receive the domain or URL and are off by default |
+| User activity (clicks, scroll, mouse path) | **No** | no interaction analytics; click timestamps are kept in session memory only, to distinguish real clicks from synthetic ones |
+| Website content (text, links, inline scripts) | **Accessed locally, discarded after scoring** | the DOM is read to score the page; results stay in memory, page content never enters a request body and is never written to disk; form input is never read |
+| Device identifiers | **No** | no fingerprinting, no generated identifiers |
+
+In Chrome's terms, "collection" means data transmitted off the device or stored beyond the session. Under that definition the answers are **No** for every category, which is what the extension declares. The two "accessed locally" rows above exist so the access scope is disclosed rather than hidden.
+
+**Further commitments:** no sale, rental or sharing of user data; no use for advertising, credit, insurance or creditworthiness; no third-party analytics or crash-reporting SDK. Data is used only to provide the single purpose described in the store listing (blocking malicious download sites). This is a Limited Use declaration: data is not transferred to third parties except as needed for the documented features, is not used for purposes unrelated to that feature, and is not used to determine creditworthiness.
+
+### 8.5 Paste-ready permission justifications
+
+| Permission | Justification |
+|---|---|
+| `storage` | Persists settings, custom lists, counters, the cloud-list snapshot and the per-site first-download confirmation list (registrable domain plus timestamp only); per-page grants and pending downloads live in session storage and are cleared when the browser closes. MV3 service workers are terminated when idle, so state cannot live in memory. |
+| `unlimitedStorage` | Community blocklist data (about 140,000 domains plus a ~4.8 MB bitmap) exceeds the default quota; without it writes fail silently. |
+| `downloads` | Cancels high-risk downloads after a local verdict, pauses and resumes the same entry while a verdict is pending, and downloads cleanup tools from official vendor domains only on click. No file content is read. |
+| `webNavigation` | Reads top-level navigation timing to analyse a page as soon as it starts loading and to follow redirect chains; used only for local decisions. |
+| `notifications` | Shows a native warning when a risky page or download is blocked, in case the tab is closed or in the background. |
+| `alarms` | Schedules the daily refresh of five optional community blocklists; MV3 cannot keep timers. |
+| `webRequest` | Read-only, **non-blocking** observation (no `webRequestBlocking`) of the single hidden probe tab opened on an already-blocked page, to see which domain a same-origin download endpoint lands on. It never blocks, rewrites or injects headers, adds no third-party request, and can be disabled in Settings. |
+| `host_permissions: <all_urls>` | The content script must analyse any http(s) page because delivery domains rotate daily and cannot be enumerated; the permission also allows reading public list endpoints without CORS headers. The permission alone makes no request. |
+| `web_accessible_resources` | Exposes a bundled font (in-page warning overlay) and a static credits file; no user data. |
+| `content_security_policy` | Enforces `script-src 'self'` and `object-src 'self'` (no remote code) and allows the documented HTTPS endpoints. |
+
+## 9. Your controls
+
+- Turn the whole protection off from the toolbar popup; disable individual networked detectors (for example ICP) under Detection.
+- Threat-intelligence sources and community lists are off by default; the community lists also have a master switch that unloads them and frees memory.
+- The cloud list is manual by default; the optional daily sync has its own switch.
+- Feedback and list reports are manual buttons. A contact field is optional, and you can use a public issue instead.
+- Clear statistics, delete the lists, or uninstall the extension to remove local data. Any `storage.sync` copy is managed by your browser account.
+- Tool downloads and external links require an explicit click.
+
+## 10. Children
+
+The extension is not directed at children and does not collect information from them.
+
+## 11. Changes
+
+This document and the request table in `README.md` are updated whenever functionality — especially networked functionality — changes. Material changes carry an effective date and the applicable version, both here and on the extension's About page.
+
+## 12. Contact
+
+Use the in-extension feedback form (GitHub issue, Gitee issue or e-mail) or open an issue at https://github.com/bbjj12345/SilverFoxBlocker/issues.

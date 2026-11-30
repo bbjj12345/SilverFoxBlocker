@@ -22,6 +22,22 @@
       ? self.SF_IOCS
       : (typeof require !== 'undefined' ? require('./iocs') : {});
 
+  // ============ 评分依据的双语（2026-11-30）============
+  // reasons[].detail 是「域名 / 计数 / 品牌词」现拼出来的整句，整串在词典里查不到
+  //   （`域名段「X」精确匹配品牌词「X」`），页面浮层与弹窗都只能显示中文。
+  //   这类文案只能在生成时就按语言取，故统一走 SFDT(zh, en)：
+  //     · 内容脚本：__sfLang()（由 content/i18n-content-engine.js 暴露，读 storage.sync.uiLang）
+  //     · 后台 service worker：没有 window，退回 SFBG.lang（background-i18n.js）
+  //     · node 测试 / 词典构建：两者都没有 → 中文，行为不变
+  function SFDT(zh, en) {
+    try {
+      var l = '';
+      if (typeof window !== 'undefined' && typeof window.__sfLang === 'function') l = window.__sfLang();
+      else if (typeof self !== 'undefined' && self.SFBG && self.SFBG.lang) l = self.SFBG.lang;
+      return l === 'en' ? en : zh;
+    } catch (e) { return zh; }
+  }
+
   // ============ 六类名单的统一文案（唯一事实来源）============
   // 名单命中后要告诉用户「依据是哪一张名单」，此前文案散落在 analyzer / content / popup 三处，
   //   改一处漏一处（例如云端白名单一度被写成「扩展内置的官方可信域名表」）。
@@ -2229,8 +2245,10 @@
       return {
         brand: _selfV.sld,
         matchType: 'branddomain',
-        detail: `域名主干「${_selfV.sld}」等于品牌词，但「${_selfV.sld}.${_selfV.suffix}」既不在官方域名表中、也查不到 ICP 备案 —— ` +
-          `${_selfV.suffix} 与品牌方官网分属不同注册局，任何人都可注册该同名域名（仿冒站典型形态）`
+        detail: SFDT(`域名主干「${_selfV.sld}」等于品牌词，但「${_selfV.sld}.${_selfV.suffix}」既不在官方域名表中、也查不到 ICP 备案 —— ` +
+          `${_selfV.suffix} 与品牌方官网分属不同注册局，任何人都可注册该同名域名（仿冒站典型形态）`,
+            `The registrable label "${_selfV.sld}" is the brand name itself, but "${_selfV.sld}.${_selfV.suffix}" is neither in the official-domain table nor ICP-registered — the "${_selfV.suffix}" registry is different from the brand's own, so anyone could register this exact name (a classic impersonation pattern).`
+          )
       };
     }
     // 形近字符规范化后再做品牌词匹配（捕获 0→o / rn→m / 1→l 等 homoglyph 仿冒）
@@ -2275,7 +2293,8 @@
       return {
         brand: _gparts[_gparts.length - 2],
         matchType: 'embed',
-        detail: `域名内嵌官方域「${gd}」且其后仍挂独立域名段（疑似仿冒）`
+        detail: SFDT(`域名内嵌官方域「${gd}」且其后仍挂独立域名段（疑似仿冒）`,
+          `The domain embeds the official domain "${gd}" and carries another domain segment after it (possible impersonation)`)
       };
     }
 
@@ -2320,16 +2339,19 @@
       //   命中后只是**跳过本条品牌词**，其余品牌词与 B/C/D/E 各分支照常跑，不是整条规则弃权。
       if (cnt > 0) {
         const _bareAbbr = labels.length === 1 && labels[0] === kw && _GENERIC_ABBR.has(kw);
-        if (!_bareAbbr) return { brand: kw, matchType: 'seg', detail: `域名段「${kw}」精确匹配品牌词「${kw}」` };
+        if (!_bareAbbr) return { brand: kw, matchType: 'seg',
+          detail: SFDT(`域名段「${kw}」精确匹配品牌词「${kw}」`, `A domain segment is exactly the brand keyword "${kw}"`) };
       }
       // B. 子串包含（kw≥4）—— 加「词边界」护栏，避免品牌词埋在更长语义标签里被误判
       if (kw.length >= 4 && labelsJoined.includes(kw)) {
         for (const label of labels)
           if (label.includes(kw) && _substrSpoofOK(label, kw))
-            return { brand: kw, matchType: 'substr', detail: `域名标签「${label}」包含品牌词「${kw}」` };
+            return { brand: kw, matchType: 'substr', detail: SFDT(`域名标签「${label}」包含品牌词「${kw}」`,
+            `The domain label "${label}" contains the brand keyword "${kw}"`) };
       }
       // C. 关键词堆叠（cnt 已由查表得出；cnt>0 已在 A 处返回，此处仅保留原判定语义）
-      if (cnt >= 3) return { brand: kw, matchType: 'stack', detail: `品牌词「${kw}」在域名中重复出现 ${cnt} 次` };
+      if (cnt >= 3) return { brand: kw, matchType: 'stack', detail: SFDT(`品牌词「${kw}」在域名中重复出现 ${cnt} 次`,
+            `The brand keyword "${kw}" repeats ${cnt} times in the domain`) };
     }
 
     // D. 约束编辑距离（kw≥5, dist 1-2, 长度差≤2）+ LCP/LCS 护栏
@@ -2359,7 +2381,8 @@
         //      词表由 tools/test-brand-variant.js 用 10000 个常用英文词离线扫描生成，
         //      只收**实测撞上**的词；品牌词表变动后重跑该测试即可发现新增碰撞。
         if (_TYPO_EN_STOPWORDS.has(label)) continue;
-        return { brand: kw, matchType: 'typo', detail: `域名「${label}」与品牌词「${kw}」编辑距离 ${d}（疑似 typo 仿冒）` };
+        return { brand: kw, matchType: 'typo', detail: SFDT(`域名「${label}」与品牌词「${kw}」编辑距离 ${d}（疑似 typo 仿冒）`,
+            `Domain "${label}" is edit-distance ${d} from the brand keyword "${kw}" (likely a typosquat)`) };
       }
     }
 
@@ -2386,7 +2409,8 @@
           if (_TYPO_EN_STOPWORDS.has(label)) continue;   // 与 typo/variant 共用同一份英文词排除表
           return {
             brand: kw, matchType: 'digit',
-            detail: `域名「${label}」把品牌词「${kw}」中的 ${hits} 个字母写成数字（形近读法），疑似仿冒`
+            detail: SFDT(`域名「${label}」把品牌词「${kw}」中的 ${hits} 个字母写成数字（形近读法），疑似仿冒`,
+            `Domain "${label}" writes ${hits} letter(s) of the brand keyword "${kw}" as look-alike digits (likely impersonation)`)
           };
         }
       }
@@ -2402,7 +2426,8 @@
         if (!dhJoined.includes(kw)) continue;   // 快速否定，语义等价
         for (const label of dhLabels)
           if (label.includes(kw) && _substrSpoofOK(label, kw))
-            return { brand: kw, matchType: 'dehyphen', detail: `去连字符后「${label}」含品牌词「${kw}」` };
+            return { brand: kw, matchType: 'dehyphen', detail: SFDT(`去连字符后「${label}」含品牌词「${kw}」`,
+            `After removing hyphens, "${label}" contains the brand keyword "${kw}"`) };
       }
     }
     return null;
@@ -2616,13 +2641,16 @@
           if (onlyFiller) {
             return {
               brand: kw, matchType: 'variant-token-weak', weight: 30,
-              detail: `域名分片拼接后与品牌词「${kw}」一致，但品牌词之外只剩站点性质词（${outside.join('/')}），` +
-                `更像粉丝站/工具站而非仿冒，仅作弱信号`
+              detail: SFDT(`域名分片拼接后与品牌词「${kw}」一致，但品牌词之外只剩站点性质词（${outside.join('/')}），` +
+                `更像粉丝站/工具站而非仿冒，仅作弱信号`,
+            `After joining the fragments the domain equals the brand keyword "${kw}", but only site-type words remain outside it (${outside.join('/')}); this looks more like a fan or tool site than impersonation, so it counts as a weak signal only`
+          )
             };
           }
           return {
             brand: kw, matchType: 'variant-token', weight: 45,
-            detail: `域名分片拼接后与品牌词「${kw}」完全一致（品牌词被连字符/数字拆开书写，分片式仿冒）`
+            detail: SFDT(`域名分片拼接后与品牌词「${kw}」完全一致（品牌词被连字符/数字拆开书写，分片式仿冒）`,
+            `Joined fragments equal the brand keyword "${kw}" exactly (the keyword was split with hyphens or digits — fragment-style impersonation)`)
           };
         }
         const diff = Math.abs(cand.length - kw.length);
@@ -2633,7 +2661,8 @@
         if (diff === 0 && _sortedChars(cand) === _sortedChars(kw)) {
           return {
             brand: kw, matchType: 'variant-anagram',
-            detail: `域名「${cand}」与品牌词「${kw}」由完全相同的字母重排而成（仅顺序不同），疑似重排式仿冒`
+            detail: SFDT(`域名「${cand}」与品牌词「${kw}」由完全相同的字母重排而成（仅顺序不同），疑似重排式仿冒`,
+            `Domain "${cand}" is an anagram of the brand keyword "${kw}" (same letters, different order) — likely anagram-style impersonation`)
           };
         }
         // ---- B②：品牌词 + 2~3 个额外字母（额外部分不是常见英文词缀）----
@@ -2649,12 +2678,14 @@
             if (_VARIANT_WEAK_CTX.has(extra)) {
               return {
                 brand: kw, matchType: 'variant-insert-weak', weight: 30,
-                detail: `域名「${cand}」= 品牌词「${kw}」+「${extra}」（站点性质词），更像粉丝站/工具站，仅作弱信号`
+                detail: SFDT(`域名「${cand}」= 品牌词「${kw}」+「${extra}」（站点性质词），更像粉丝站/工具站，仅作弱信号`,
+                `Domain "${cand}" = brand keyword "${kw}" + "${extra}" (a site-type word); this looks more like a fan or tool site, so it counts as a weak signal only`)
               };
             }
             return {
               brand: kw, matchType: 'variant-insert',
-              detail: `域名「${cand}」= 品牌词「${kw}」插入「${extra}」且不属于英文构词词缀，疑似字母插入式仿冒`
+              detail: SFDT(`域名「${cand}」= 品牌词「${kw}」插入「${extra}」且不属于英文构词词缀，疑似字母插入式仿冒`,
+              `Domain "${cand}" = brand keyword "${kw}" with "${extra}" inserted, which is not an English affix — likely letter-insertion impersonation`)
             };
           }
         }
@@ -2664,7 +2695,8 @@
           if (d >= 1 && d <= 2) {
             return {
               brand: kw, matchType: 'variant-typo',
-              detail: `域名「${cand}」与品牌词「${kw}」编辑距离 ${d}（首尾分别保留 ${lcp}/${lcs} 个字符，中间被替换或调换），疑似拼写变体仿冒`
+              detail: SFDT(`域名「${cand}」与品牌词「${kw}」编辑距离 ${d}（首尾分别保留 ${lcp}/${lcs} 个字符，中间被替换或调换），疑似拼写变体仿冒`,
+              `Domain "${cand}" is edit-distance ${d} from the brand keyword "${kw}" (first ${lcp} and last ${lcs} characters kept, middle replaced or transposed) — likely a spelling variant`)
             };
           }
         }
@@ -2688,7 +2720,8 @@
         const pre = d ? d.pre : c.pre, suf = d ? d.suf : c.suf;
         return {
           brand: kw, matchType: 'variant-embed', weight: 30,
-          detail: `域名「${item.display}」中嵌有品牌词「${kw}」（前缀「${pre || '无'}」/ 后缀「${suf || '无'}」均为填充片段），疑似拼接式仿冒`
+          detail: SFDT(`域名「${item.display}」中嵌有品牌词「${kw}」（前缀「${pre || '无'}」/ 后缀「${suf || '无'}」均为填充片段），疑似拼接式仿冒`,
+          `Domain "${item.display}" embeds the brand keyword "${kw}" (prefix "${pre || SFDT('无', 'none')}" / suffix "${suf || SFDT('无', 'none')}" are filler fragments) — likely concatenation-style impersonation`)
         };
       }
     }
@@ -2862,7 +2895,8 @@
     // 备案信息由 JS 异步渲染在页脚（实测 www.52pojie.cn 即属此类）、放在「关于」子页、
     // 或以图片形式展示，都会导致文本扫描取不到。它只是「缺少一项可信加成」，
     // 而非「存在恶意证据」，因此下调为真正的弱信号量级。
-    return mk(true, 18, '缺备案号(ICP)', '该站点疑似面向国内用户，但页面未找到 ICP 备案号（仿冒站典型特征）');
+    return mk(true, 18, '缺备案号(ICP)', SFDT('该站点疑似面向国内用户，但页面未找到 ICP 备案号（仿冒站典型特征）',
+      'This site appears aimed at mainland users, but no ICP filing number was found on the page (typical of impersonation sites)'));
   }
 
   // ============ 盗用他人 ICP 备案号（强特征，重罚）============
@@ -2879,9 +2913,11 @@
     if (auth.hasIcp) return mk(false, 0, '盗用他人备案号', '');     // 确有备案 → 不判
     // 页面既没写备案号、也没挂官方备案查询入口 → 不属「盗用」，归「缺备案号」管
     if (!icp.hasIcpNumber && !icp.hasBeianLink) return mk(false, 0, '盗用他人备案号', '');
-    const shown = icp.icpNumber || '（页脚挂官方备案查询入口，声明已备案）';
+    const shown = icp.icpNumber || SFDT('（页脚挂官方备案查询入口，声明已备案）',
+      '(the footer links to the official ICP lookup, claiming registration)');
     return mk(true, 55, '盗用他人备案号',
-      `页面展示备案号「${shown}」，但权威备案库查询显示本域名并无任何备案记录 —— 该备案号不属于本站，属盗用他人备案伪装合规（钓鱼站典型手法）`);
+      SFDT(`页面展示备案号「${shown}」，但权威备案库查询显示本域名并无任何备案记录 —— 该备案号不属于本站，属盗用他人备案伪装合规（钓鱼站典型手法）`,
+        `The page shows the ICP number "${shown}", but the authoritative registry has no record for this domain — that number belongs to someone else, borrowed to fake compliance (a typical phishing trick)`));
   }
 
   function detLowQuality(data) {
@@ -2899,15 +2935,15 @@
     const framework = m.framework;
     // ⚠️ 2026-08-31 收紧：ext < 12 门槛过高——把静态资源全部自托管（不用公共 CDN）
     // 的正规站一律算成「无外部资源」。改为「资源引用总数 < 4」，并要求 DOM 确实稀疏。
-    if (elem < 150 && ext < 4) { w += 18; bits.push('页面元素极少(' + elem + ')且几乎无任何资源引用'); }
+    if (elem < 150 && ext < 4) { w += 18; bits.push(SFDT('页面元素极少(' + elem + ')且几乎无任何资源引用', 'very few elements (' + elem + ') and almost no resource references')); }
     // ⚠️ 收紧：原 elem<300 且无框架即 +12。原生 JS / 服务端渲染（SSR）站点大量存在，
     // 「不用前端框架」本身完全不是恶意信号。改为仅在 DOM 也极稀疏时作为辅助信号。
-    if (!framework && elem < 120) { w += 8; bits.push('结构简单且未使用主流前端框架'); }
-    if (m.emojiDensity > 6 && (m.textLength || 0) < 900) { w += 15; bits.push('emoji 密度异常(' + m.emojiDensity + '‰)且正文短'); }
-    if ((m.textLength || 0) < 220 && (data.links || []).some(l => classifyLinkCached(l) !== 'other')) { w += 15; bits.push('极简页面却包含下载/跳转链接'); }
-    if (ext < 3 && (data.links || []).some(l => { const c = classifyLinkCached(l); return c === 'exec' || c === 'download'; })) { w += 20; bits.push('页面几乎无任何资源引用却直推可执行下载'); }
+    if (!framework && elem < 120) { w += 8; bits.push(SFDT('结构简单且未使用主流前端框架', 'simple structure with no mainstream front-end framework')); }
+    if (m.emojiDensity > 6 && (m.textLength || 0) < 900) { w += 15; bits.push(SFDT('emoji 密度异常(' + m.emojiDensity + '‰)且正文短', 'abnormal emoji density (' + m.emojiDensity + '‰) with short body text')); }
+    if ((m.textLength || 0) < 220 && (data.links || []).some(l => classifyLinkCached(l) !== 'other')) { w += 15; bits.push(SFDT('极简页面却包含下载/跳转链接', 'a minimal page that still contains download / redirect links')); }
+    if (ext < 3 && (data.links || []).some(l => { const c = classifyLinkCached(l); return c === 'exec' || c === 'download'; })) { w += 20; bits.push(SFDT('页面几乎无任何资源引用却直推可执行下载', 'almost no resource references, yet an executable download is pushed directly')); }
     if (w > 18) w = 18; // 弱信号封顶 25→18：页面简陋 ≠ 木马，不应逼近 warn 线
-    return w > 0 ? mk(true, w, '低质量/AI生成痕迹', bits.join('；')) : mk(false, 0, '低质量/AI生成痕迹', '');
+    return w > 0 ? mk(true, w, '低质量/AI生成痕迹', bits.join(SFDT('；', '; '))) : mk(false, 0, '低质量/AI生成痕迹', '');
   }
 
   function detCodeEngineering(data) {
@@ -2931,18 +2967,18 @@
 
     // 1) DOM 复杂度低 + 无主流框架 = 手搓/AI 生成站特征（视频 60 分代码工程化维度）
     //    ⚠️ 收紧 elem<200 → <120：200 个元素已是一个正常的中小型页面，门槛过宽。
-    if (elem < 120 && !m.framework) { w += 18; bits.push(`DOM 极简(${elem})且无主流框架`); }
-    if (elem < 100 && scriptCnt < 5) { w += 14; bits.push('页面结构极简且几乎无脚本'); }
+    if (elem < 120 && !m.framework) { w += 18; bits.push(SFDT(`DOM 极简(${elem})且无主流框架`, `minimal DOM (${elem}) with no mainstream framework`)); }
+    if (elem < 100 && scriptCnt < 5) { w += 14; bits.push(SFDT('页面结构极简且几乎无脚本', 'extremely simple page structure with almost no scripts')); }
 
     // 2) 外部资源过少或过度单一：银狐模板常只引用 1~2 个外部脚本/统计
     //    ⚠️ 2026-08-31 收紧：原条件 (ext<=2 && scriptCnt>0) 命中面极广——把全部静态资源
     //    自托管在本域名下（不引用任何第三方 CDN）的正规站一律算「外部资源极少」。
     //    实测 lanzou.com（ext=0，资源全自托管）因此白扣 12 分。
     //    改为必须【同时】DOM 也稀疏，才视为「银狐单页模板」特征。
-    if (ext <= 2 && scriptCnt > 0 && elem < 200) { w += 12; bits.push(`资源引用极少(${ext}个)且页面结构简单`); }
+    if (ext <= 2 && scriptCnt > 0 && elem < 200) { w += 12; bits.push(SFDT(`资源引用极少(${ext}个)且页面结构简单`, `very few resource references (${ext}) with a simple page structure`)); }
 
     // 3) 脚本工程化：外部脚本 vs 内联脚本比例异常（银狐常内联混淆/打包）
-    if (inlineCnt > 0 && externalCnt === 0 && scriptCnt >= 2) { w += 10; bits.push('全为内联脚本（无外部脚本分离）'); }
+    if (inlineCnt > 0 && externalCnt === 0 && scriptCnt >= 2) { w += 10; bits.push(SFDT('全为内联脚本（无外部脚本分离）', 'all scripts are inline, nothing separated into external files')); }
 
     // 4) 符号密度异常：单个大脚本内变量名/字符串极度稠密
     // ⚠️ 2026-08-31 收紧：原阈值 maxScriptLen>2000 且 avgDensity>1200 命中面过广——
@@ -2952,23 +2988,23 @@
     let totalScriptLen = 0, maxScriptLen = 0;
     for (const s of scripts) { totalScriptLen += s.length; maxScriptLen = Math.max(maxScriptLen, s.length); }
     if (scripts.length > 0 && maxScriptLen > 20000 && externalCnt === 0 && scripts.length <= 3) {
-      w += 10; bits.push('全部逻辑塞入单个超大内联脚本且无外部脚本分离（打包/混淆迹象）');
+      w += 10; bits.push(SFDT('全部逻辑塞入单个超大内联脚本且无外部脚本分离（打包/混淆迹象）', 'all logic crammed into one oversized inline script with no external files (packed / obfuscated)'));
     }
 
     // 5) 与现有混淆/VM检测组合：若已命中混淆则加工程化分，避免重复满分
-    if (data._obfuscationHit) { w += 12; bits.push('JS 已命中混淆特征'); }
+    if (data._obfuscationHit) { w += 12; bits.push(SFDT('JS 已命中混淆特征', 'the JS already matches obfuscation patterns')); }
     // ⚠️ 2026-10-27：原「命中沙箱探测再 +10」删除。
     //   vmDetection 本身已是 STRONG（命中即 danger），同一份证据在这里再计 10 分属重复计分，
     //   会把「一次误命中」放大成 45 分并稳定越过 warn/danger 线（Sangfor 即 35+10）。
     //   证据已经足够决定结论，无需二次加权。
 
     // 6) 存在跨域 iframe 框架但 DOM 极简单
-    if (iframeCnt > 0 && elem < 300) { w += 8; bits.push(`含 ${iframeCnt} 个 iframe 但 DOM 简单`); }
+    if (iframeCnt > 0 && elem < 300) { w += 8; bits.push(SFDT(`含 ${iframeCnt} 个 iframe 但 DOM 简单`, `contains ${iframeCnt} iframe(s) but the DOM is simple`)); }
 
     // 封顶 40→28：代码工程化低属中风险（页面简陋 ≠ 木马）。
     // 40 分几乎等于「一条维度就把页面推到 warn(42) 门口」，与「中风险」定位不符。
     if (w > 28) w = 28;
-    return w > 0 ? mk(true, w, '代码工程化低', bits.join('；')) : mk(false, 0, '代码工程化低', '');
+    return w > 0 ? mk(true, w, '代码工程化低', bits.join(SFDT('；', '; '))) : mk(false, 0, '代码工程化低', '');
   }
 
   // ============ 链接分析（按页面规模归一化）============
@@ -3030,16 +3066,16 @@
     const brandSelf = _isBrandSelfSiteData(data);
     if (brandSelf && dlRatio < 0.5) return mk(false, 0, '链接分析异常', '');
     // ① 下载入口占比：交付页 10 条链接里 6 条下载（60%）；企业站 180 条里 8 条（4%）
-    if (dlCnt >= 2 && dlRatio >= 0.3) { w += 16; bits.push(`下载/可执行入口 ${dlCnt} 个，占本站链接 ${pct}%`); }
+    if (dlCnt >= 2 && dlRatio >= 0.3) { w += 16; bits.push(SFDT(`下载/可执行入口 ${dlCnt} 个，占本站链接 ${pct}%`, `${dlCnt} download / executable entries, ${pct}% of this site's links`)); }
     // ② 跨域分发不在此计分 —— 由 detCrossDomainDownload 单独判定。
     //    原实现两处各算一次（+10 与 +20），同一份证据被计了两遍，
     //    也是「大站天然逼近 danger 线」的原因之一。
     // ③ 外链过度分散：仅对交付页有意义（内容站友链/合作方天然多域）
-    if (domains.size >= 6 && dlRatio >= 0.25) { w += 8; bits.push(`外链分散到 ${domains.size} 个外部域名（交付页特征）`); }
+    if (domains.size >= 6 && dlRatio >= 0.25) { w += 8; bits.push(SFDT(`外链分散到 ${domains.size} 个外部域名（交付页特征）`, `outbound links spread across ${domains.size} external domains (typical of delivery pages)`)); }
     if (w > 24) w = 24;
     // 品牌方自家站点再封顶 8：即使整页都是下载入口，「品牌官网陈列自家安装包」也不构成交付页证据。
     if (brandSelf && w > 8) w = 8;
-    return w > 0 ? mk(true, w, '链接分析异常', bits.join('；')) : mk(false, 0, '链接分析异常', '');
+    return w > 0 ? mk(true, w, '链接分析异常', bits.join(SFDT('；', '; '))) : mk(false, 0, '链接分析异常', '');
   }
 
   function detCrossDomainDownload(data) {
@@ -3071,7 +3107,7 @@
       crossHosts.add(getRegistrableDomain(host) || host);
     }
     const cross = crossHosts.size;
-    if (cross > 0) return mk(true, Math.min(cross * 10, 20), '下载链接跨域', `发现 ${cross} 个第三方域名承载下载/可执行入口`);
+    if (cross > 0) return mk(true, Math.min(cross * 10, 20), '下载链接跨域', SFDT(`发现 ${cross} 个第三方域名承载下载/可执行入口`, `${cross} third-party domain(s) serve download / executable entries`));
     return mk(false, 0, '下载链接跨域', '');
   }
 
@@ -3101,16 +3137,17 @@
       }
     }
     if (!hit.size) return mk(false, 0, '指向已拦截的投递域名', '');
-    const names = Array.from(hit).slice(0, 3).join('、');
+    const names = Array.from(hit).slice(0, 3).join(SFDT('、', ', '));
     return mk(true, 45, '指向已拦截的投递域名',
-      `本页下载链接指向 ${names}${hit.size > 3 ? ' 等' : ''} —— 该域名此前已因投递可疑文件被本扩展拦截过，属跨站复用的载荷分发域名`);
+      SFDT(`本页下载链接指向 ${names}${hit.size > 3 ? ' 等' : ''} —— 该域名此前已因投递可疑文件被本扩展拦截过，属跨站复用的载荷分发域名`,
+        `Download links on this page point to ${names}${hit.size > 3 ? ' and others' : ''} — this domain was already blocked by this extension for delivering suspicious files, a payload host reused across sites`));
   }
 
   function detDomainAge(data) {
     if (typeof data.domainAgeDays !== 'number') return mk(false, 0, '域名年龄', '');
     const days = data.domainAgeDays;
-    if (days < 30) return mk(true, 60, '新注册域名', `域名注册时间不足 30 天（${days} 天），新注册域名是银狐/钓鱼网站的高频特征`);
-    if (days > 180) return mk(true, -20, '老域名减分', `域名已注册 ${days} 天，风险下调`);
+    if (days < 30) return mk(true, 60, '新注册域名', SFDT(`域名注册时间不足 30 天（${days} 天），新注册域名是银狐/钓鱼网站的高频特征`, `Registered less than 30 days ago (${days} days); newly registered domains are a common trait of Silver Fox / phishing sites`));
+    if (days > 180) return mk(true, -20, '老域名减分', SFDT(`域名已注册 ${days} 天，风险下调`, `Registered ${days} days ago — risk lowered`));
     return mk(false, 0, '域名年龄', '');
   }
 
@@ -3206,7 +3243,8 @@
     //   此处不重复计分，只是不让豁免把这条链接洗白。
     if (payloadish.length) {
       return mk(true, 12, '直链可执行文件',
-        `发现 ${payloadish.length} 个具备投递特征的可执行文件直链（已跳过全部豁免）`);
+        SFDT(`发现 ${payloadish.length} 个具备投递特征的可执行文件直链（已跳过全部豁免）`,
+        `${payloadish.length} executable direct link(s) with delivery traits (all exemptions skipped)`));
     }
 
     // ③ 内容型大站（正文充实 + 链接繁多）夹带少量安装包 → 正常业态，不计分。
@@ -3225,17 +3263,19 @@
         // 「全站只有一个 exe」恰恰是投递页的典型形态，此时照常计分。
         if (_isShellPage(data)) {
           return mk(true, 12, '直链可执行文件',
-            '页面内容近乎为空，却只提供一个 .exe 直链（空壳投递页典型形态）');
+            SFDT('页面内容近乎为空，却只提供一个 .exe 直链（空壳投递页典型形态）',
+              'The page is almost empty yet offers a single .exe direct link (a typical shell delivery page)'));
         }
         return mk(false, 0, '直链可执行文件', '');
       }
-      const d = `发现 ${execCount} 个 .exe 直链` + (execNearKw > 0 ? '（含下载话术）' : '')
-        + (trustedSkipped > 0 ? `，另有 ${trustedSkipped} 个指向可信分发平台已豁免` : '');
+      const d = SFDT(`发现 ${execCount} 个 .exe 直链`, `${execCount} .exe direct link(s)`)
+        + (execNearKw > 0 ? SFDT('（含下载话术）', ' (with download wording)') : '')
+        + (trustedSkipped > 0 ? SFDT(`，另有 ${trustedSkipped} 个指向可信分发平台已豁免`, `; another ${trustedSkipped} point to trusted distribution platforms and are exempted`) : '');
       return mk(true, 12, '直链可执行文件', d);
     }
     // 压缩包：须多个且带就近话术，权重下调 18→8
     if (archCount >= 2) {
-      return mk(true, 8, '直链压缩包', `发现 ${archCount} 个压缩包直链`);
+      return mk(true, 8, '直链压缩包', SFDT(`发现 ${archCount} 个压缩包直链`, `${archCount} direct archive link(s)`));
     }
     return mk(false, 0, '直链可执行文件', '');
   }
@@ -3286,8 +3326,8 @@
     //   ① 页面存在指向网盘域名的真实链接（n>0，且 classifyLink 已按 hostname 标签边界判定）；
     //   ② JS 在脚本里把下载地址重定向到网盘（避免漏掉「脚本跳转式」分发）。
     // 纯文字提及不再计分。
-    if (n > 0) return mk(true, 30, '网盘/云盘分发', `检测到 ${n} 个网盘跳转链接`);
-    if (_cloudUrlInScripts(data)) return mk(true, 30, '网盘/云盘分发', '页面脚本将下载地址重定向到网盘域名');
+    if (n > 0) return mk(true, 30, '网盘/云盘分发', SFDT(`检测到 ${n} 个网盘跳转链接`, `${n} cloud-drive redirect link(s) detected`));
+    if (_cloudUrlInScripts(data)) return mk(true, 30, '网盘/云盘分发', SFDT('页面脚本将下载地址重定向到网盘域名', 'Page scripts redirect the download address to a cloud-drive domain'));
     return mk(false, 0, '网盘/云盘分发', '');
   }
 
@@ -3296,7 +3336,7 @@
     let hit = false, detail = '';
     for (const s of scripts) {
       for (const p of (IOCS.OBFUSCATION_PATTERNS || [])) {
-        if (p.test(s)) { hit = true; detail = '内联脚本含 JS 混淆/打包特征'; break; }
+        if (p.test(s)) { hit = true; detail = SFDT('内联脚本含 JS 混淆/打包特征', 'Inline script contains JS obfuscation / packing traits'); break; }
       }
       if (hit) break;
     }
@@ -3317,10 +3357,10 @@
     const lower = data._joinedScriptsLower || '';
 
     for (const p of (IOCS.KNOWN_BAD_SNIPPETS || [])) {
-      if (p.test(lower)) return mk(true, 35, '沙箱探测/恶意代码', '内联脚本含已知恶意/落地载荷特征');
+      if (p.test(lower)) return mk(true, 35, '沙箱探测/恶意代码', SFDT('内联脚本含已知恶意/落地载荷特征', 'Inline script contains known malicious / payload traits'));
     }
     for (const p of (IOCS.VM_CODE_PATTERNS || IOCS.VM_DETECTION_PATTERNS || [])) {
-      if (p.test(lower)) return mk(true, 35, '沙箱探测/恶意代码', '内联脚本含虚拟机/沙箱探测代码（银狐 loader 强特征）');
+      if (p.test(lower)) return mk(true, 35, '沙箱探测/恶意代码', SFDT('内联脚本含虚拟机/沙箱探测代码（银狐 loader 强特征）', 'Inline script contains VM / sandbox detection code (a strong Silver Fox loader trait)'));
     }
 
     const termRe = IOCS.VM_PROBE_TERMS;
@@ -3334,7 +3374,8 @@
       }
       if (hitTerm) {
         return mk(true, 35, '沙箱探测/恶意代码',
-          `内联脚本在读取运行环境指纹的同时判断「${hitTerm}」（虚拟机/沙箱探测，银狐 loader 强特征）`);
+          SFDT(`内联脚本在读取运行环境指纹的同时判断「${hitTerm}」（虚拟机/沙箱探测，银狐 loader 强特征）`,
+        `Inline script reads runtime fingerprints while probing for "${hitTerm}" (VM / sandbox detection, a strong Silver Fox loader trait)`));
       }
     }
     return mk(false, 0, '沙箱探测/恶意代码', '');
@@ -3354,7 +3395,8 @@
     const dlRatio = (typeof data._dlRatio === 'number') ? data._dlRatio : 0;
     const weakScore = (dlRatio >= 0.25) ? weak * 2 : 0;
     const w = strong * 8 + weakScore;
-    if (w > 0) return mk(true, Math.min(w, 24), '钓鱼诱导话术', `命中强诱导话术 ${strong} 处、一般可疑词 ${weak} 处` + (weakScore ? '' : '（非交付页，弱词不计分）'));
+    if (w > 0) return mk(true, Math.min(w, 24), '钓鱼诱导话术', SFDT(`命中强诱导话术 ${strong} 处、一般可疑词 ${weak} 处`, `${strong} strong lure phrase(s) and ${weak} mildly suspicious term(s) matched`)
+      + (weakScore ? '' : SFDT('（非交付页，弱词不计分）', ' (not a delivery page, so weak terms are not scored)')));
     return mk(false, 0, '钓鱼诱导话术', '');
   }
 
@@ -3367,7 +3409,7 @@
     const text = data._titleHtmlLower;
     let n = 0;
     for (const kw of FAKE_OFFICIAL_LOWER) if (text.includes(kw)) n++;
-    if (n > 0) return mk(true, Math.min(n * 4, 16), '假冒官方话术', `非官方域名却使用「${n}」处官方话术`);
+    if (n > 0) return mk(true, Math.min(n * 4, 16), '假冒官方话术', SFDT(`非官方域名却使用「${n}」处官方话术`, `A non-official domain uses official-sounding wording ${n} time(s)`));
     return mk(false, 0, '假冒官方话术', '');
   }
 
@@ -3390,7 +3432,7 @@
     // meta refresh 自动跳转（仅当跳向真实外部异品牌域名）
     const metaM = html.match(/<meta[^>]+http\-equiv\s*=\s*['"]?refresh[^>]*?(?:url\s*=\s*['"]?([^'">\s]+)|content\s*=\s*['"][^'"]*?url\s*=\s*['"]?([^'">\s]+))/i);
     if (metaM && _isExternalRedirectTarget(metaM[1] || metaM[2], data.hostname)) {
-      hit = true; detail = '页面 meta refresh 自动跳转到外部域名（疑似重定向注入）';
+      hit = true; detail = SFDT('页面 meta refresh 自动跳转到外部域名（疑似重定向注入）', 'Meta refresh auto-redirects to an external domain (possible redirect injection)');
     }
     // 脚本内 location.href= / window.open( / setTimeout(…location 跳转（排除站内与同品牌）
     if (!hit) {
@@ -3398,7 +3440,7 @@
         || html.match(/setTimeout\s*\(\s*function[\s\S]{0,60}?https?:\/\/([^'"\s)\]]+)/i);
       if (navM) {
         const url = navM[1] || navM[2] || navM[3] || '';
-        if (_isExternalRedirectTarget(url, data.hostname)) { hit = true; detail = '脚本将页面跳转到外部域名（疑似重定向注入）'; }
+        if (_isExternalRedirectTarget(url, data.hostname)) { hit = true; detail = SFDT('脚本将页面跳转到外部域名（疑似重定向注入）', 'A script redirects the page to an external domain (possible redirect injection)'); }
       }
     }
     // 跨域 iframe 嵌套（排除同品牌 / 同注册域子域与已白名单平台）
@@ -3412,7 +3454,7 @@
         if (getRegistrableDomain(h) === getRegistrableDomain(ph)) return false;
         return true;
       } catch (e) { return false; }
-    })) { hit = true; detail = '检测到跨域 iframe 嵌套'; }
+    })) { hit = true; detail = SFDT('检测到跨域 iframe 嵌套', 'Cross-origin iframe embedding detected'); }
     // ★ 2026-11-11 权重下调 25 → 12：本条把「外跳注入」和「跨域 iframe 嵌套」混在同一个出口，
     //   而后者在正规大站极其常见（同意管理 / 视频 / 客服 / 评论组件），Evernote 正常下载页就是被它
     //   加了 25 分并凑成「3 项中风险」。仍保留为一个独立评分项，但只按辅助信号计分；
@@ -3439,7 +3481,8 @@
     for (const p of markers) if (p.test(joined)) hit++;
     if (hit >= 3 && /download_link/i.test(joined)) {
       return mk(true, 50, 'NOAH 投递组件',
-        '内联脚本含 NOAH 下载投递组件特征（运行时从多中继后端动态拉取 download_link 再触发下载，刻意规避静态 URL 检测）');
+        SFDT('内联脚本含 NOAH 下载投递组件特征（运行时从多中继后端动态拉取 download_link 再触发下载，刻意规避静态 URL 检测）',
+        'Inline script contains the NOAH download-delivery component (it pulls download_link from multiple relay backends at runtime and then triggers the download, deliberately evading static URL checks)'));
     }
     return mk(false, 0, 'NOAH 投递组件', '');
   }
@@ -3468,7 +3511,8 @@
                        /(下载|立即下载|免费下载)/i.test(joined);
     if (!hasDlEntry) return mk(false, 0, '运行时取链投递', '');
     return mk(true, 50, '运行时取链投递',
-      '内联脚本在运行时从外部中继/配置动态取得下载链接，并创建隐藏锚点触发下载（规避静态 URL 特征检测），属银狐一类「运行时取链」投递手法');
+      SFDT('内联脚本在运行时从外部中继/配置动态取得下载链接，并创建隐藏锚点触发下载（规避静态 URL 特征检测），属银狐一类「运行时取链」投递手法',
+        'Inline script obtains the download link from an external relay or config at runtime, then creates a hidden anchor to trigger the download (evading static URL checks) — a Silver Fox style runtime link-fetching delivery'));
   }
 
   // ============ 极简自跳转下载中转页检测 ============
@@ -3498,7 +3542,8 @@
     const dlParam = /[?&](?:la_)?download|dl=|file=|exe=|soft=|pc=|mac=|win=/i.test(scriptText + html);
     if (tinyBody && (hasAnalytics || dlParam)) {
       return mk(true, 45, '极简自跳转下载页',
-        '页面近乎空白却用 JS/meta 自跳转到下载参数地址（服务端直接吐二进制附件），属银狐「瞬间下载」中转页手法');
+        SFDT('页面近乎空白却用 JS/meta 自跳转到下载参数地址（服务端直接吐二进制附件），属银狐「瞬间下载」中转页手法',
+        'The page is nearly blank but self-redirects via JS/meta to a download-parameter URL (the server returns a binary attachment directly) — a Silver Fox "instant download" relay page'));
     }
     return mk(false, 0, '极简自跳转下载页', '');
   }
@@ -3545,7 +3590,8 @@
       if (blobHasBrand(blob)) {
         const b = _matchedBrand(blob);
         return mk(true, 40, '品牌仿冒安装包',
-          `下载链接「${l.text || l.href}」含品牌词「${b || '知名软件'}」且为${c === 'exec' ? '可执行' : '压缩包'}文件（银狐常用木马化正版软件投递）`);
+          SFDT(`下载链接「${l.text || l.href}」含品牌词「${b || '知名软件'}」且为${c === 'exec' ? '可执行' : '压缩包'}文件（银狐常用木马化正版软件投递）`,
+        `Download link "${l.text || l.href}" contains the brand keyword "${b || SFDT('知名软件', 'a well-known app')}" and is ${c === 'exec' ? 'an executable' : 'an archive'} (Silver Fox commonly trojanises legitimate software)`));
       }
     }
     return mk(false, 0, '品牌仿冒安装包', '');
@@ -3581,7 +3627,7 @@
       // ⚠️ 2026-10-27 自品牌豁免：命中品牌词恰好是页面自身主品牌（如 kaspersky 官网下载页标题含
       //   kaspersky）→ 这是品牌方自己的下载页，不是「以品牌名义投递」的软件目录站，不计分。
       if (b && b === pageBrand) return mk(false, 0, '品牌软件下载站', '');
-      return mk(true, 10, '品牌软件下载站', `站点以「${b || '知名软件'}」软件名义提供下载（软件目录站常态，仅作辅助信号）`);
+      return mk(true, 10, '品牌软件下载站', SFDT(`站点以「${b || '知名软件'}」软件名义提供下载（软件目录站常态，仅作辅助信号）`, `The site offers downloads under the name of "${b || SFDT('知名软件', 'a well-known app')}" (normal for software directories; auxiliary signal only)`));
     }
     return mk(false, 0, '品牌软件下载站', '');
   }
@@ -3606,12 +3652,12 @@
       if (!name) continue;
       for (const f of (IOCS.KNOWN_BAD_FILENAMES || [])) {
         if (name === f) {
-          return mk(true, 45, '已知木马化投递物', `下载链接指向已知银狐木马化安装包「${name}」（样本静态分析确认的投递物文件名）`);
+          return mk(true, 45, '已知木马化投递物', SFDT(`下载链接指向已知银狐木马化安装包「${name}」（样本静态分析确认的投递物文件名）`, `A download link points to a known Silver Fox trojanised installer "${name}" (filename confirmed by static sample analysis)`));
         }
       }
       for (const p of (IOCS.SUSPICIOUS_DOWNLOAD_NAME_PATTERNS || [])) {
         if (p.test(name)) {
-          return mk(true, 25, '可疑安装包文件名', `下载链接文件名「${name}」符合银狐木马化安装包命名规律（如 仿冒VPN/加速器安装包） 等`);
+          return mk(true, 25, '可疑安装包文件名', SFDT(`下载链接文件名「${name}」符合银狐木马化安装包命名规律（如 仿冒VPN/加速器安装包） 等`, `Download filename "${name}" follows the naming pattern of Silver Fox trojanised installers (e.g. fake VPN / accelerator installers)`));
         }
       }
     }
@@ -3639,18 +3685,18 @@
       if (!name) continue;
       const decoded = decodeURIComponentSafe(name);
       let k = '';
-      if (_SYS_PROC_RE.test(name)) k = '与 Windows 系统进程同名';
-      else if (_DOUBLE_EXT_RE.test(name)) k = '双扩展名伪装';
-      else if (_RANDOM_NAME_RE.test('/' + name)) k = '纯随机串命名';
-      else if (_CN_LURE_NAME_RE.test(decoded)) k = '中文诱饵命名';
+      if (_SYS_PROC_RE.test(name)) k = SFDT('与 Windows 系统进程同名', 'same name as a Windows system process');
+      else if (_DOUBLE_EXT_RE.test(name)) k = SFDT('双扩展名伪装', 'double-extension disguise');
+      else if (_RANDOM_NAME_RE.test('/' + name)) k = SFDT('纯随机串命名', 'random-string name');
+      else if (_CN_LURE_NAME_RE.test(decoded)) k = SFDT('中文诱饵命名', 'Chinese lure name');
       if (!k) continue;
       if (!kind) kind = k;
       if (hits.indexOf(decoded) === -1) hits.push(decoded);
     }
     if (!hits.length) return mk(false, 0, '可疑载荷文件名', '');
     return mk(true, 40, '可疑载荷文件名',
-      `下载链接文件名具备木马投递特征（${kind}）：${hits.slice(0, 3).join('、')}` +
-      (hits.length > 3 ? ` 等 ${hits.length} 个` : ''));
+      SFDT(`下载链接文件名具备木马投递特征（${kind}）：${hits.slice(0, 3).join(SFDT('、', ', '))}`, `Download filenames show trojan delivery traits (${kind}): ${hits.slice(0, 3).join(', ')}`) +
+      (hits.length > 3 ? SFDT(` 等 ${hits.length} 个`, ` and ${hits.length} in total`) : ''));
   }
 
   // ============ 带密码压缩包分发检测 ============
@@ -3664,7 +3710,8 @@
     });
     if (!hasArchive) return mk(false, 0, '密码压缩包', '');
     if (/解压密码|提取密码|压缩包密码|解压码|解压口令|密码[:：]?\s*[一-龥a-z0-9]{4,}|password\s*[:：]/i.test(lowerHtml)) {
-      return mk(true, 26, '带密码的压缩包分发', '压缩包/网盘分发并附「解压密码」，银狐常用加密压缩包规避杀软查杀');
+      return mk(true, 26, '带密码的压缩包分发', SFDT('压缩包/网盘分发并附「解压密码」，银狐常用加密压缩包规避杀软查杀',
+        'Archive / cloud-drive distribution with an "unzip password"; Silver Fox often uses encrypted archives to evade antivirus'));
     }
     return mk(false, 0, '密码压缩包', '');
   }
@@ -3679,7 +3726,7 @@
     for (const kw of LURE_THEMES_LOWER) {
       if (text.indexOf(kw) !== -1) n++;
     }
-    if (n > 0) return mk(true, 28, '银狐诱饵主题', `命中 ${n} 处银狐高频投递主题（税务/稽查/补贴等），且页面含下载入口`);
+    if (n > 0) return mk(true, 28, '银狐诱饵主题', SFDT(`命中 ${n} 处银狐高频投递主题（税务/稽查/补贴等），且页面含下载入口`, `${n} high-frequency Silver Fox lure theme(s) matched (tax / audit / subsidy, etc.) and the page has download entries`));
     return mk(false, 0, '银狐诱饵主题', '');
   }
 
@@ -3702,7 +3749,7 @@
     }
     if (!hit) return mk(false, 0, '伪造更新提示', '');
     if (!_hasRedirectOrIframe(data) && !hasDownloadLink(data)) return mk(false, 0, '伪造更新提示', '');
-    return mk(true, 22, '伪造更新提示', `页面含「${kw}」提示，疑似伪造更新诱导下载（银狐常用手法）`);
+    return mk(true, 22, '伪造更新提示', SFDT(`页面含「${kw}」提示，疑似伪造更新诱导下载（银狐常用手法）`, `The page shows a "${kw}" prompt, likely a fake update lure to trigger a download (a common Silver Fox trick)`));
   }
 
   // ============ 友情链接区块「指向无关大牌」检测 ============
@@ -3792,7 +3839,8 @@
       if (!otherRisk) return mk(false, 0, '友情链接异常', '');
       const w = Math.min(unrelated.size, 5) * 6; // 3→18, 4→24, 5+→30（弱特征）
       return mk(true, w, '友情链接异常',
-        `页脚「友情链接」区块含 ${unrelated.size} 个与本站品牌无关的大牌外链（${[...unrelated].slice(0, 5).join('/')}），疑似批量模板站/钓鱼伪装`);
+        SFDT(`页脚「友情链接」区块含 ${unrelated.size} 个与本站品牌无关的大牌外链（${[...unrelated].slice(0, 5).join('/')}），疑似批量模板站/钓鱼伪装`,
+        `The footer "friendly links" block holds ${unrelated.size} big-brand outbound links unrelated to this site (${[...unrelated].slice(0, 5).join('/')}) — likely a mass-produced template site or phishing disguise`));
     }
     return mk(false, 0, '友情链接异常', '');
   }
@@ -3809,7 +3857,7 @@
       const url = (l.href || '').split('?')[0].split('#')[0];
       const base = url.substring(url.lastIndexOf('/') + 1);
       if (DOUBLE_EXT_RE.test(base) || REV_DOUBLE_EXT_RE.test(base)) {
-        return mk(true, 30, '双扩展名伪装', `下载链接「${base}」使用双扩展名伪装（银狐常用文档/压缩包外衣藏可执行）`);
+        return mk(true, 30, '双扩展名伪装', SFDT(`下载链接「${base}」使用双扩展名伪装（银狐常用文档/压缩包外衣藏可执行）`, `Download link "${base}" uses a double extension (Silver Fox hides executables behind document / archive names)`));
       }
     }
     return mk(false, 0, '双扩展名伪装', '');
@@ -3845,7 +3893,8 @@
       return mk(false, 0, '占位下载按钮', '');
     }
     return mk(true, 18, '占位下载按钮',
-      `${voidBtn} 个「下载」按钮使用 javascript:void(0)/# 占位，真实下载地址由脚本在运行时写入（点击前无法看到投递目标）`);
+      SFDT(`${voidBtn} 个「下载」按钮使用 javascript:void(0)/# 占位，真实下载地址由脚本在运行时写入（点击前无法看到投递目标）`,
+        `${voidBtn} "download" button(s) use a javascript:void(0)/# placeholder; the real address is written at runtime (the delivery target is invisible before clicking)`));
   }
 
   // 脚本集中下载地址：脚本里定义全局下载变量，全站按钮共用同一个「带参数、不带文件名」的端点。
@@ -3875,7 +3924,8 @@
     //   新值 34：单条仍是最重的机制类证据，但留给其它维度的余量更大（同样的叠加为 68，停在 warn）。
     // return mk(true, 40, '脚本集中下载地址',
     return mk(true, 34, '脚本集中下载地址',
-      `脚本内集中定义了下载地址「${url.slice(0, 120)}」，页面各按钮共用这一个不带文件名的端点（真实载荷由服务端按参数投递，静态扫描看不到）`);
+      SFDT(`脚本内集中定义了下载地址「${url.slice(0, 120)}」，页面各按钮共用这一个不带文件名的端点（真实载荷由服务端按参数投递，静态扫描看不到）`,
+        `The script centrally defines the download address "${url.slice(0, 120)}", and every button shares this one filename-less endpoint (the server picks the payload by parameter, so static scanning sees nothing)`));
   }
 
   // 多平台共用同一安装包：同一个 .zip/.exe 被「Windows 版 / Mac 版 / Android 版」等多个
@@ -3910,7 +3960,8 @@
     });
     if (!best) return mk(false, 0, '多平台共用同一安装包', '');
     return mk(true, 26, '多平台共用同一安装包',
-      `${best.plats} 个不同平台的 ${best.count} 个下载按钮指向同一个安装包「${best.href.slice(0, 100)}」（正规分发不会用一个包冒充多平台）`);
+      SFDT(`${best.plats} 个不同平台的 ${best.count} 个下载按钮指向同一个安装包「${best.href.slice(0, 100)}」（正规分发不会用一个包冒充多平台）`,
+        `${best.count} download buttons across ${best.plats} platforms all point to the same installer "${best.href.slice(0, 100)}" (legitimate distribution does not pass one package off as several platforms)`));
   }
 
   // 下载链接运行时改写：由内容脚本统计（data.hrefRewrites）——
@@ -3919,7 +3970,8 @@
     const n = Number(data.hrefRewrites || 0);
     if (!n || n < 2) return mk(false, 0, '下载链接运行时改写', '');
     return mk(true, 20, '下载链接运行时改写',
-      `${n} 个「下载」链接的 href 在页面加载后被脚本从占位值改写为真实地址（点击前才确定投递目标）`);
+      SFDT(`${n} 个「下载」链接的 href 在页面加载后被脚本从占位值改写为真实地址（点击前才确定投递目标）`,
+        `The href of ${n} "download" link(s) is rewritten from a placeholder to the real address after page load (the delivery target is only decided at click time)`));
   }
 
   // 品牌冒充 + 声明官方身份：单看「官方」字样在软件站太常见，故必须与域名仿冒同时成立。
@@ -3930,7 +3982,7 @@
     if (!/官方网站|官网|官方下载|官方正版|官方客户端|唯一官方|授权下载|官方指定/.test(t)) {
       return mk(false, 0, '品牌冒充并声明官方身份', '');
     }
-    return mk(true, 20, '品牌冒充并声明官方身份', `${s.detail}；页面同时以「官方」身份自居`);
+    return mk(true, 20, '品牌冒充并声明官方身份', `${s.detail}` + SFDT('；页面同时以「官方」身份自居', '; the page also presents itself as "official"'));
   }
 
   // 备案号格式可疑：页面展示了形如 ICP 备案号，但格式不符合法定规则。
@@ -3945,21 +3997,22 @@
     const auth = data.icpAuth || {};
     if (auth.queried && auth.hasIcp) return mk(false, 0, '备案号格式可疑', '');
     const bits = [];
-    if (!ICP_PROV_RE.test(num)) bits.push('省份/行业缩写不在已知范围内');
+    if (!ICP_PROV_RE.test(num)) bits.push(SFDT('省份/行业缩写不在已知范围内', 'the province / industry prefix is not a known one'));
     const sm = num.match(/备(\d{1,12})号/);
     const serial = sm ? sm[1] : '';
-    if (serial && serial.length < 6) bits.push('备案流水号仅 ' + serial.length + ' 位（法定为 8~10 位）');
+    if (serial && serial.length < 6) bits.push(SFDT('备案流水号仅 ' + serial.length + ' 位（法定为 8~10 位）', 'the filing serial has only ' + serial.length + ' digits (8–10 required)'));
     const digits = (num.match(/\d+/g) || []).join('');
     if (digits.length >= 6) {
-      if (/^(\d)\1+$/.test(digits)) bits.push('数字全部相同');
-      else if ('01234567890123456789'.indexOf(digits) !== -1 || '98765432109876543210'.indexOf(digits) !== -1) bits.push('数字为连号顺子');
+      if (/^(\d)\1+$/.test(digits)) bits.push(SFDT('数字全部相同', 'all digits are identical'));
+      else if ('01234567890123456789'.indexOf(digits) !== -1 || '98765432109876543210'.indexOf(digits) !== -1) bits.push(SFDT('数字为连号顺子', 'the digits are a consecutive run'));
     }
     if (!bits.length) return mk(false, 0, '备案号格式可疑', '');
     // 权重校准（2026-11-24）：16 → 12。本条只看页脚字符串，与站点善恶无直接因果
     //   （「ICP备12345678号」漏写省份缩写这类排版疏忽并不罕见），作为纯粹的临近阈值时的加分项。
     // return mk(true, 16, '备案号格式可疑',
     return mk(true, 12, '备案号格式可疑',
-      `页面展示的备案号「${num}」不符合法定格式（${bits.join('；')}），疑似伪造/占位`);
+      SFDT(`页面展示的备案号「${num}」不符合法定格式（${bits.join(SFDT('；', '; '))}），疑似伪造/占位`,
+        `The ICP number shown, "${num}", is not in the legal format (${bits.join(SFDT('；', '; '))}) — likely forged or a placeholder`));
   }
 
   // 黑产基础设施指纹：命中即说明站点与已知灰产/黑产服务有直接引用关系。
@@ -3992,11 +4045,11 @@
   function detBlackhatFingerprint(data) {
     const hay = (data.html || '') + '\n' + (data._joinedScripts || '');
     const hits = [];
-    if (ADSEO_RE.test(hay)) hits.push('adseo.com.cn（黑产 SEO 站群服务）');
+    if (ADSEO_RE.test(hay)) hits.push(SFDT('adseo.com.cn（黑产 SEO 站群服务）', 'adseo.com.cn (black-hat SEO network service)'));
     NOAH_API_RE.lastIndex = 0;
     let nm;
     while ((nm = NOAH_API_RE.exec(hay))) {
-      if (isNoahInfraHost(nm[1], data.hostname)) { hits.push('noah 域名的 /api.php（银狐系取链后端）'); break; }
+      if (isNoahInfraHost(nm[1], data.hostname)) { hits.push(SFDT('noah 域名的 /api.php（银狐系取链后端）', '/api.php on a noah domain (a Silver Fox link-fetching backend)')); break; }
       if (NOAH_API_RE.lastIndex === nm.index) NOAH_API_RE.lastIndex++;
     }
     if (!hits.length) return mk(false, 0, '黑产基础设施指纹', '');
@@ -4006,7 +4059,7 @@
     //   本条是「页面与已确认黑产后端存在直接引用关系」，与 blacklistedPayload(45)、
     //   badPayloadName(45) 同属硬 IOC 量级，故对齐 45；实测 M4/M7 升到 79 判危，M3 升到 warn。
     // return mk(true, 35, '黑产基础设施指纹',
-    return mk(true, 45, '黑产基础设施指纹', '页面引用已知黑产基础设施：' + hits.join('、'));
+    return mk(true, 45, '黑产基础设施指纹', SFDT('页面引用已知黑产基础设施：', 'The page references known black-hat infrastructure: ') + hits.join(SFDT('、', ', ')));
   }
 
   // 反开发者/反审查：页面主动阻止用户查看源代码、开控制台。
@@ -4029,16 +4082,16 @@
     const sig = [];
     if (/(?:setInterval|setTimeout)\s*\([\s\S]{0,160}?debugger/i.test(s) ||
         /while\s*\(\s*(?:true|1)\s*\)\s*\{[\s\S]{0,160}?debugger/i.test(s)) {
-      sig.push('debugger 死循环');
+      sig.push(SFDT('debugger 死循环', 'infinite debugger loop'));
     }
-    if (/contextmenu[\s\S]{0,160}(?:preventDefault\s*\(|return\s+false)/i.test(s)) sig.push('禁用右键菜单');
-    if (/(?:keyCode|which|key|code)\s*={2,3}\s*(?:['"]?123['"]?|['"]?F12['"]?)/i.test(s)) sig.push('拦截 F12');
+    if (/contextmenu[\s\S]{0,160}(?:preventDefault\s*\(|return\s+false)/i.test(s)) sig.push(SFDT('禁用右键菜单', 'right-click menu disabled'));
+    if (/(?:keyCode|which|key|code)\s*={2,3}\s*(?:['"]?123['"]?|['"]?F12['"]?)/i.test(s)) sig.push(SFDT('拦截 F12', 'F12 blocked'));
     if (!sig.length) return mk(false, 0, '反开发者/反审查', '');
     // 权重校准（2026-11-24，第二轮）：18 → 20。门控补认「脚本集中下载地址」后，本条在典型诱导页上
     //   与「占位按钮 18 + 集中地址 34」合计只有 70 分，差 2 分不判危（实测：去掉「官方」话术即停在 warn）。
     //   提到 20 后同页 = 72 达线；良性侧（防复制 + 直链 exe）由 30 升到 32，仍远低于可疑线。
     // return mk(true, 18, '反开发者/反审查',
-    return mk(true, 20, '反开发者/反审查', '页面脚本针对审计操作设置障碍：' + sig.join('、'));
+    return mk(true, 20, '反开发者/反审查', SFDT('页面脚本针对审计操作设置障碍：', 'Page scripts obstruct inspection: ') + sig.join(SFDT('、', ', ')));
   }
 
   function detSuspiciousTld(data) {
@@ -4062,7 +4115,9 @@
       return d >= 4 && a >= 4;
     });
     if (inList || randomish) {
-      const d = inList ? `域名使用廉价/免费 TLD(.${tld})` : '域名含无语义随机字符串段';
+      const d = inList
+        ? SFDT(`域名使用廉价/免费 TLD(.${tld})`, `Domain uses a cheap / free TLD (.${tld})`)
+        : SFDT('域名含无语义随机字符串段', 'Domain contains a meaningless random string segment');
       // ⚠️ 2026-08-30 降权：20 → 8。
       // 依据（项目方确认）：银狐投递站现已普遍改用「二类域名」（正常注册的普通域名），
       // 基本不再使用 top/xyz 这类廉价或免费后缀；而廉价后缀的主要使用者是
@@ -4162,7 +4217,9 @@
     });
     adjusted.reasons = (next.reasons || []).concat([{
       label: '等级保持稳定',
-      detail: `补强后分值由 ${prev.score} 变为 ${next.score}（${delta >= 0 ? '+' : ''}${delta}），属同类证据的量变而非新证据，沿用首次判定「${prev.level}」`,
+      detail: SFDT(`补强后分值由 ${prev.score} 变为 ${next.score}（${delta >= 0 ? '+' : ''}${delta}），属同类证据的量变而非新证据，沿用首次判定「${prev.level}」`,
+            `After enrichment the score moved from ${prev.score} to ${next.score} (${delta >= 0 ? '+' : ''}${delta}); this is more of the same evidence rather than new evidence, so the first verdict "${prev.level}" stands`
+          ),
       weight: 0
     }]);
     return adjusted;
@@ -4243,7 +4300,7 @@
     if (_proto && _proto !== 'http:' && _proto !== 'https:') {
       return {
         score: 0, level: 'safe', detected: false, official: false, spoof: null, skip: 'protocol',
-        reasons: [{ label: '本地/内部页面', detail: '非 http(s) 协议（' + _proto + '），跳过银狐检测', weight: 0 }],
+        reasons: [{ label: '本地/内部页面', detail: SFDT('非 http(s) 协议（' + _proto + '），跳过银狐检测', 'non-http(s) protocol (' + _proto + '); Silver Fox checks skipped'), weight: 0 }],
         features: {}, threshold: danger
       };
     }
@@ -4254,7 +4311,7 @@
     if (_host === 'localhost' || _host === '127.0.0.1' || _host === '[::1]' || _host.endsWith('.localhost')) {
       return {
         score: 0, level: 'safe', detected: false, official: true, spoof: null, skip: 'localhost',
-        reasons: [{ label: '本地开发地址', detail: 'localhost / 127.0.0.1 本地回环地址，跳过银狐检测', weight: 0 }],
+        reasons: [{ label: '本地开发地址', detail: SFDT('localhost / 127.0.0.1 本地回环地址，跳过银狐检测', 'localhost / 127.0.0.1 loopback address; Silver Fox checks skipped'), weight: 0 }],
         features: {}, threshold: danger
       };
     }
@@ -4351,7 +4408,8 @@
       } else {
         reasons.push({
           label: '老域名减分已作废', weight: 0,
-          detail: `域名注册年限较长，但本页已命中 ${_strongN} 项高置信恶意特征与 ${_mediumN} 项中风险特征 —— 老域名不作为信任依据（长期投递站 / 被接管老站 / 过期抢注域名均属常见）`
+          detail: SFDT(`域名注册年限较长，但本页已命中 ${_strongN} 项高置信恶意特征与 ${_mediumN} 项中风险特征 —— 老域名不作为信任依据（长期投递站 / 被接管老站 / 过期抢注域名均属常见）`,
+        `The domain is old, but this page matches ${_strongN} high-confidence malicious feature(s) and ${_mediumN} medium-risk feature(s) — domain age is not a reason to trust it (long-running delivery sites, hijacked old sites and expired-then-snapped domains are all common)`)
         });
       }
     }
@@ -4387,15 +4445,15 @@
     if (level !== 'danger') {
       let escalated = false, detail = '';
       if (strongHits.length >= cfg.strongToDanger) {
-        escalated = true; detail = '命中银狐强特征（' + strongHits.join('/') + '），判定为具有较高风险';
+        escalated = true; detail = SFDT('命中银狐强特征（' + strongHits.join('/') + '），判定为具有较高风险', 'matched Silver Fox strong features (' + strongHits.join('/') + '); rated high risk');
       } else if (strongHits.length >= 1 && otherCount >= cfg.strongPlusOther) {
-        escalated = true; detail = '强特征（' + strongHits.join('/') + '）叠加其他可疑信号，判定为具有较高风险';
+        escalated = true; detail = SFDT('强特征（' + strongHits.join('/') + '）叠加其他可疑信号，判定为具有较高风险', 'strong features (' + strongHits.join('/') + ') combined with other suspicious signals; rated high risk');
       } else if (mediumHits.length >= cfg.mediumToDanger) {
-        escalated = true; detail = '多项中风险特征叠加（' + mediumHits.join('/') + '），判定为具有较高风险';
+        escalated = true; detail = SFDT('多项中风险特征叠加（' + mediumHits.join('/') + '），判定为具有较高风险', 'several medium-risk features combined (' + mediumHits.join('/') + '); rated high risk');
       } else if (weakHits.length >= cfg.weakToDanger) {
-        escalated = true; detail = '多项弱可疑特征叠加（' + weakHits.join('/') + '），判定为具有较高风险';
+        escalated = true; detail = SFDT('多项弱可疑特征叠加（' + weakHits.join('/') + '），判定为具有较高风险', 'several weak suspicious features combined (' + weakHits.join('/') + '); rated high risk');
       } else if (features.icpMissing && weakHits.length >= cfg.icpPlusWeak) {
-        escalated = true; detail = '国内无备案且多项弱可疑特征叠加，判定为具有较高风险';
+        escalated = true; detail = SFDT('国内无备案且多项弱可疑特征叠加，判定为具有较高风险', 'no ICP filing plus several weak suspicious features; rated high risk');
       } else if (cfg.useDownloadSocial &&
                  (features.execDownload || features.cloudDiskDist || features.brandedExe || features.passwordArchive) &&
                  // ⚠️ 2026-08-30：原先这里用 features.socialEngineering（只要命中任意社工词），
@@ -4403,10 +4461,10 @@
                  // 改为只认「强诱导话术」（qq群/客服微信/安全账户/破解/激活工具等）。
                  (data._socialStrong || features.fakeOfficial || features.lureTheme || features.fakeUpdate)) {
         // 「下载分发 + 社工/假冒/诱饵话术」：手搓银狐（做得像正版）的典型组合，分数卡 warn 却漏拦 → 升级。
-        escalated = true; detail = '存在下载分发入口且页面含社工/假冒/诱饵话术，判定为具有较高风险';
+        escalated = true; detail = SFDT('存在下载分发入口且页面含社工/假冒/诱饵话术，判定为具有较高风险', 'download delivery entries plus social-engineering / fake-official / bait wording; rated high risk');
       } else if (cfg.useFakeSocial && features.fakeOfficial && data._socialStrong) {
         // 「假冒官方话术 + 社工话术」：钓鱼站强组合，两条弱信号也升级。
-        escalated = true; detail = '同时使用假冒官方话术与社工话术，判定为具有较高风险';
+        escalated = true; detail = SFDT('同时使用假冒官方话术与社工话术，判定为具有较高风险', 'fake-official wording combined with social-engineering wording; rated high risk');
       }
       if (escalated) {
         level = 'danger';
@@ -4516,7 +4574,8 @@
     // STRONG 特征清单：内容脚本用它判断「等级升级是否由新的强证据引起」，
     // 从而避免同一页面因异步补强的量变而反复跳变（见 content.js 的稳定性护栏）。
     STRONG_FEATURES: FEATURE_STRONG,
-    CATEGORIES
+    CATEGORIES,
+    SFDT
   };
 
   if (typeof window !== 'undefined') window.SF_ANALYZER = API;

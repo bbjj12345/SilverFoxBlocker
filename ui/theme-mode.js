@@ -42,7 +42,10 @@
     root.setAttribute('data-color-mode', current);
     root.setAttribute('data-color-resolved', real);
     root.classList.toggle('theme-light', real === 'light');
-    var btns = document.querySelectorAll('.mode-btn');
+    /* ★ 2026-11-30 修复：这里必须限定 [data-mode]。
+       语言按钮（「中文版本 / English Version」）复用了 .mode-btn 的样式，但没有 data-mode；
+       原选择器把它们也当成颜色按钮，paint() 会把它们的 aria-pressed 全部改成 false。 */
+    var btns = document.querySelectorAll('.mode-btn[data-mode]');
     for (var i = 0; i < btns.length; i++) {
       var on = btns[i].getAttribute('data-mode') === current;
       btns[i].classList.toggle('active', on);
@@ -59,10 +62,18 @@
 
   function onClick(ev) {
     var t = ev.target;
-    var btn = (t && t.closest) ? t.closest('.mode-btn') : null;
+    /* ★ 2026-11-30 修复「切语言把颜色切回黑暗」：
+       语言按钮与颜色按钮共用 .mode-btn 这个类名（只为复用样式），但它没有 data-mode。
+       原代码 `closest('.mode-btn')` 会命中语言按钮，`btn.getAttribute('data-mode')`
+       取到 null，`save(null)` → `norm(null)` = 'dark' → 既把界面刷成黑暗，又把
+       storage.sync.colorMode 写成 'dark'（于是刷新后也回不去）。
+       现在只认带合法 data-mode 的按钮，语言按钮的点击完全交给 ui/i18n.js。 */
+    var btn = (t && t.closest) ? t.closest('.mode-btn[data-mode]') : null;
     if (!btn) return;
+    var mode = btn.getAttribute('data-mode');
+    if (MODES.indexOf(mode) < 0) return;
     ev.preventDefault();
-    save(btn.getAttribute('data-mode'));
+    save(mode);
   }
 
   function watchSystem() {

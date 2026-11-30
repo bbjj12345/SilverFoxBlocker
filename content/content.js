@@ -11,6 +11,17 @@
 
   const SF = window.SF_ANALYZER;
 
+  // ★ 2026-11-30：内容脚本里「自己拼出来的整句」按语言现拼。
+  //   下载暂停卡 / 放行轻提示的句子都带变量（域名、文件名），词典里没有整串可查，
+  //   又不能靠 later 的 __sfLocalize 补救（拼好的串永远匹配不到）。
+  //   语言取自 content/i18n-content-engine.js 暴露的 __sfLang()；读不到时按中文。
+  function SFBI(zh, en) {
+    try {
+      if (typeof window.__sfLang === 'function' && window.__sfLang() === 'en') return en;
+    } catch (e) {}
+    return zh;
+  }
+
   // 性能优化：模块级复用正则与闭包，避免每次调用 / 循环重新编译
   const ABS_URL_RE = /^(https?:)?\/\//i;
   const DLINK_URL_RE = /https?:\/\/[^\s"'<>（）()【】\[\]{}|\\^`]+/gi;
@@ -365,7 +376,9 @@
       toastEl.className = 'sf-toast';
       (document.body || document.documentElement).appendChild(toastEl);
     }
-    toastEl.textContent = msg;
+    // ★ 2026-11-30：toast 的文案是运行时拼出来的整句（"已加入黑名单：a、b"），
+    //   交给内容脚本词典的「整串 + 规则 + 片段」三层解析。
+    toastEl.textContent = (window.__sfT ? window.__sfT(msg) : msg);
     toastEl.style.setProperty('color', '#ffd9d9', 'important');
     toastEl.style.display = 'block';
     clearTimeout(toastTimer);
@@ -436,7 +449,7 @@
 
       const t = document.createElement('div');
       t.className = 'sf-xb-t';
-      t.textContent = '已暂停一个可执行文件下载';
+      t.textContent = SFBI('已暂停一个可执行文件下载', 'An executable download was paused');
 
       const d = document.createElement('div');
       d.className = 'sf-xb-d';
@@ -445,17 +458,31 @@
       //   reason==='analysis' 时补一句「还在分析中」，避免用户以为下载没反应。
       //   ★ 2026-11-23（每站首次确认）：siteFirst 场景下「是不是用户点的」无法确定（可能确实是用户点的），
       //     所以不再断言「不是你的点击」，改用中性说法并直接给出两条出路。
-      const head = '来自 ' + host + ' 的「' + fname + '」';
+      // ★ 2026-11-30：中英各拼一份。英文把「来自 X 的「Y」」倒装成 “Y” from X，
+      //   不保留中文引号与「」——原来英文界面下这整块（标题/正文/按钮/脚注）都是中文。
+      const head = SFBI('来自 ' + host + ' 的「' + fname + '」', '“' + fname + '” from ' + host);
       if (info.siteFirst) {
-        d.textContent = head + '已先暂停。这是你在本机第一次从该站点下载可执行文件，扩展先暂停并询问一次；'
-          + '若这次下载是你主动点击的，点「继续下载」即可，确认后同一站点不再重复询问。'
-          + (info.reason === 'analysis' ? '（当前页面还在安全分析中。）' : '')
-          + '注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。';
+        d.textContent = SFBI(
+          head + '已先暂停。这是你在本机第一次从该站点下载可执行文件，扩展先暂停并询问一次；'
+            + '若这次下载是你主动点击的，点「继续下载」即可，确认后同一站点不再重复询问。'
+            + (info.reason === 'analysis' ? '（当前页面还在安全分析中。）' : '')
+            + '注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。',
+          head + ' was paused. This is the first time you have downloaded an executable from this site on this machine, so the extension paused it to ask once. '
+            + 'If you started this download yourself, just choose Resume; once you confirm, this site will not be asked again. '
+            + (info.reason === 'analysis' ? '(This page is still being analysed.) ' : '')
+            + 'Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually.'
+        );
       } else {
-        d.textContent = head + '可能不是由你的点击触发的（页面自己开始下载），已先暂停。'
-          + (info.reason === 'analysis' ? '当前页面还在安全分析中。' : '')
-          + '本页的第一次下载需要你确认；确认后本页不再重复询问（刷新页面后重新生效）。'
-          + '注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。';
+        d.textContent = SFBI(
+          head + '可能不是由你的点击触发的（页面自己开始下载），已先暂停。'
+            + (info.reason === 'analysis' ? '当前页面还在安全分析中。' : '')
+            + '本页的第一次下载需要你确认；确认后本页不再重复询问（刷新页面后重新生效）。'
+            + '注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。',
+          head + ' may not have been triggered by your click (the page started it by itself), so it was paused. '
+            + (info.reason === 'analysis' ? 'The page is still being analysed. ' : '')
+            + 'The first download on this page needs your confirmation; after that this page will not ask again (this resets when the page is reloaded). '
+            + 'Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually.'
+        );
       }
 
       const row = document.createElement('div');
@@ -464,7 +491,7 @@
       const no = document.createElement('button');
       no.type = 'button';
       no.className = 'sf-xb-btn sf-xb-no';
-      no.textContent = '保持拦截';
+      no.textContent = SFBI('保持拦截', 'Keep blocked');
       no.addEventListener('click', function (e) {
         try { e.preventDefault(); e.stopPropagation(); } catch (e2) {}
         _removeExeBar();
@@ -479,7 +506,7 @@
       const ok = document.createElement('button');
       ok.type = 'button';
       ok.className = 'sf-xb-btn sf-xb-ok';
-      ok.textContent = '继续下载';
+      ok.textContent = SFBI('继续下载', 'Resume');
       ok.addEventListener('click', function (e) {
         try { e.preventDefault(); e.stopPropagation(); } catch (e2) {}
         _removeExeBar();
@@ -528,8 +555,12 @@
       let note = null;
       note = document.createElement('div');
       note.className = 'sf-xb-note';
-      note.textContent = '若已安装第三方下载器，请优先在下载器中取消该任务；若点击「继续下载」，则浏览器接管下载任务，会导致本次下载两个相同文件。'
-        + (dlMgrNoticeOn ? '（IDM / 迅雷 / NDM / FDM 等会自行抓取链接，本扩展拦不住原生下载器。）' : '');
+      note.textContent = SFBI(
+        '若已安装第三方下载器，请优先在下载器中取消该任务；若点击「继续下载」，则浏览器接管下载任务，会导致本次下载两个相同文件。'
+          + (dlMgrNoticeOn ? '（IDM / 迅雷 / NDM / FDM 等会自行抓取链接，本扩展拦不住原生下载器。）' : ''),
+        'If a third-party download manager is installed, cancel this task there first; choosing “Resume” makes the browser take over and you will end up with two copies of the same file.'
+          + (dlMgrNoticeOn ? ' (IDM / Thunder / NDM / FDM and similar fetch the link themselves; this extension cannot stop native download managers.)' : '')
+      );
       if (put) { put.call(row, no); put.call(row, ok); }
       else { row.appendChild(no); row.appendChild(ok); }
       if (put) { put.call(bar, t); put.call(bar, d); if (note) put.call(bar, note); put.call(bar, row); }
@@ -576,12 +607,18 @@
 
       const t = document.createElement('div');
       t.className = 'sf-an-t';
-      t.textContent = '已按你的点击放行下载';
+      t.textContent = SFBI('已按你的点击放行下载', 'Download allowed based on your click');
 
       const d = document.createElement('div');
       d.className = 'sf-an-d';
-      d.textContent = (host ? host + ' 的' : '') + '「' + (fname || '一个文件') + '」已开始下载，扩展没有拦截。'
-        + '若不是你要的文件，请到浏览器的下载列表里取消。';
+      // ★ 2026-11-30：同样改为生成时双语（英文倒装为 “文件” from 域名）
+      const anFile = (fname || SFBI('一个文件', 'a file'));
+      d.textContent = SFBI(
+        (host ? host + ' 的' : '') + '「' + anFile + '」已开始下载，扩展没有拦截。'
+          + '若不是你要的文件，请到浏览器的下载列表里取消。',
+        (host ? '“' + anFile + '” from ' + host : '“' + anFile + '”') + ' has started downloading; the extension did not block it. '
+          + 'If this is not the file you wanted, cancel it in the browser downloads list.'
+      );
 
       const row = document.createElement('div');
       row.className = 'sf-an-row';
@@ -589,7 +626,7 @@
       const ok = document.createElement('button');
       ok.type = 'button';
       ok.className = 'sf-an-ok';
-      ok.textContent = '知道了';
+      ok.textContent = SFBI('知道了', 'Got it');
       ok.addEventListener('click', function (e) {
         try { e.preventDefault(); e.stopPropagation(); } catch (e2) {}
         _removeAllowNote();
@@ -598,7 +635,7 @@
       const cd = document.createElement('span');
       cd.className = 'sf-an-cd';
       let left = Math.round(ALLOW_NOTE_MS / 1000);
-      cd.textContent = left + ' 秒后自动关闭';
+      cd.textContent = SFBI(left + ' 秒后自动关闭', 'Closes in ' + left + ' s');
 
       const put = NATIVE.appendChild;
       if (put) { put.call(row, ok); put.call(row, cd); put.call(el, t); put.call(el, d); put.call(el, row); }
@@ -609,7 +646,7 @@
       allowNoteTick = setInterval(function () {
         left--;
         if (left <= 0) { _removeAllowNote(); return; }
-        cd.textContent = left + ' 秒后自动关闭';
+        cd.textContent = SFBI(left + ' 秒后自动关闭', 'Closes in ' + left + ' s');
       }, 1000);
     } catch (e) {}
   }
@@ -670,6 +707,9 @@
       if (put) { put.call(bar, t1); put.call(bar, t2); }
       else { bar.appendChild(t1); bar.appendChild(t2); }
       (document.body || document.documentElement).appendChild(bar);
+      // ★ 2026-11-30：横幅两段文案是这里写死的，渲染完必须过一次语言层
+      //   （原来没调，英文界面下整条横幅一直是中文）。
+      if (typeof window.__sfLocalize === 'function') window.__sfLocalize(bar);
       analyzingHintEl = bar;
       analyzingHintAt = Date.now();
     } catch (e) {}
@@ -995,6 +1035,10 @@
       sfBindUiActions(overlay, opts.actions || {});
       // ② 渲染内容
       if (opts.html) overlay.innerHTML = opts.html;
+      // ★ 2026-11-30：英文界面下把浮层文案换成英文。只处理扩展自己的节点，
+      //   并在其上挂 MutationObserver——后续 showBlacklistConfirm / showContinueConfirm
+      //   直接替换 card.innerHTML 时也能自动跟上，不必在每个入口各加一行。
+      try { if (window.__sfLocalize) window.__sfLocalize(overlay, true); } catch (e) {}
       // ③ 保底出口（默认隐藏，渲染成功后才撤）
       fb = sfBuildFallbackExit(overlay, opts.fallbackLabel);
       // ④ 挂 DOM
@@ -2371,7 +2415,8 @@
       } catch (e) {}
       addHostsToGlobalBlacklist([pageHost].concat(picked), function (ok, added) {
         try {
-          if (ok) showToast(added.length ? ('已加入黑名单：' + added.join('、')) : '这些域名已在黑名单中');
+          // ★ 2026-11-30：英文里不该出现中文顿号「、」，分隔符随语言
+          if (ok) showToast(added.length ? ('已加入黑名单：' + added.join(SFBI('、', ', '))) : '这些域名已在黑名单中');
           else showToast('加入自定义恶意域名黑名单失败，请重试');
         } catch (e) {}
         try { sfRenderMainCard(root, card, result); } catch (e) {}
@@ -2413,12 +2458,12 @@
           let arr = Array.isArray(s && s.customBadDomains) ? s.customBadDomains.slice() : [];
           if (!isHostBlacklisted(host, arr)) arr.push(host);
           writeList({ customBadDomains: arr }, function (err) {
-            if (err) { markDone(false, '加入自定义恶意域名黑名单失败：' + (err.message || err)); return; }
+            if (err) { markDone(false, SFBI('加入自定义恶意域名黑名单失败：', 'Failed to add to the custom malicious-domain blocklist: ') + (err.message || err)); return; }
             markDone(true, '已加入自定义恶意域名黑名单：' + host);
           });
-        } catch (e) { markDone(false, '加入自定义恶意域名黑名单失败'); }
+        } catch (e) { markDone(false, SFBI('加入自定义恶意域名黑名单失败', 'Failed to add to the custom malicious-domain blocklist')); }
       });
-    } catch (e) { markDone(false, '加入自定义恶意域名黑名单失败'); }
+    } catch (e) { markDone(false, SFBI('加入自定义恶意域名黑名单失败', 'Failed to add to the custom malicious-domain blocklist')); }
     /*
     try {
       chrome.storage.sync.get({ customBadDomains: [] }, function (s) {
@@ -2427,12 +2472,12 @@
           if (!isHostBlacklisted(host, arr)) arr.push(host);
           chrome.storage.sync.set({ customBadDomains: arr }, function () {
             const err = chrome.runtime && chrome.runtime.lastError;
-            if (err) { markDone(false, '加入自定义恶意域名黑名单失败：' + err.message); return; }
+            if (err) { markDone(false, SFBI('加入自定义恶意域名黑名单失败：', 'Failed to add to the custom malicious-domain blocklist: ') + err.message); return; }
             markDone(true, '已加入自定义恶意域名黑名单：' + host);
           });
-        } catch (e) { markDone(false, '加入自定义恶意域名黑名单失败'); }
+        } catch (e) { markDone(false, SFBI('加入自定义恶意域名黑名单失败', 'Failed to add to the custom malicious-domain blocklist')); }
       });
-    } catch (e) { markDone(false, '加入自定义恶意域名黑名单失败'); }
+    } catch (e) { markDone(false, SFBI('加入自定义恶意域名黑名单失败', 'Failed to add to the custom malicious-domain blocklist')); }
     */
   }
 
@@ -2661,7 +2706,12 @@
     card.innerHTML =
       SHIELD_SVG +
       '<h2 class="sf-title">二次确认</h2>' +
-      '<p class="sf-sub">你确定要访问 <b>' + escapeHtml(location.hostname) + '</b> 吗？<br>该站点已被判定为高风险站点。关闭警告后我们仍会拦截下载，但页面本身可能包含钓鱼表单或恶意脚本。</p>' +
+      // ★ 2026-11-30（无头审计）：原来靠逐节点替换，英文句尾会变成「visit host ?」（中文的空格＋全角问号）。
+      //   整段按语言生成，标点与语序都由英文侧决定。
+      '<p class="sf-sub">' + SFBI(
+        '你确定要访问 <b>' + escapeHtml(location.hostname) + '</b> 吗？<br>该站点已被判定为高风险站点。关闭警告后我们仍会拦截下载，但页面本身可能包含钓鱼表单或恶意脚本。',
+        'Are you sure you want to visit <b>' + escapeHtml(location.hostname) + '</b>?<br>This site is rated high-risk. Downloads stay blocked after you close this warning, but the page itself may contain phishing forms or malicious scripts.'
+      ) + '</p>' +
       '<div class="sf-actions">' +
       '<button class="sf-btn sf-btn-leave" id="sf-cc-back" data-sf-act="cc-back" type="button">返回</button>' +
       '<button class="sf-btn sf-btn-continue" id="sf-cc-go" data-sf-act="cc-go" type="button">仍然继续</button>' +
@@ -2715,6 +2765,7 @@
       '<button id="sf-bclose" data-sf-act="bclose" type="button">✕</button>' +
       '</div>';
       forceWhiteText(banner, false);
+      try { if (window.__sfLocalize) window.__sfLocalize(banner, true); } catch (e) {}
   }
 
   function updateBannerCount() {
@@ -2731,6 +2782,7 @@
       '<button id="sf-release-confirm" data-sf-act="release-confirm" class="sf-btn-danger" type="button">确认放行</button>' +
       '<button id="sf-release-cancel" data-sf-act="release-cancel" type="button">再想想</button>' +
       '</div>';
+    try { if (window.__sfLocalize) window.__sfLocalize(banner, true); } catch (e) {}
   }
 
   function doRelease() {
@@ -2845,6 +2897,7 @@
         '🛡 SilverFoxBlocker 提示：当前站点 <b>' + escapeHtml(location.hostname) + '</b> 存在可疑特征（风险分 ' + (result && result.score || 0) + '），请谨慎点击任何下载链接。' +
         '<button id="sf-hclose" data-sf-act="hclose" type="button">知道了</button>';
       forceWhiteText(hint, false);
+      try { if (window.__sfLocalize) window.__sfLocalize(hint, true); } catch (e) {}
     } catch (e) {
       try { if (hint) NATIVE.rm(hint); } catch (e2) {}
     }
@@ -2891,7 +2944,13 @@
     const html =
       '<div class="sf-card">' + SHIELD_SVG +
       '<h2 class="sf-title">下载已被拦截</h2>' +
-      '<p class="sf-sub">SilverFoxBlocker 已阻止来自 <b>' + escapeHtml(host) + '</b> 的可疑下载文件。该站点被判定为高风险站点，下载此文件可能使您的设备暴露在风险中。</p>' +
+      // ★ 2026-11-30（无头审计）：逐节点替换时，`<b>host</b>` 后面的「的可疑下载文件。」被译成
+      //   「 suspicious download.」，整句读成「blocked a download from X suspicious download.」。
+      //   改为按语言整段生成。
+      '<p class="sf-sub">' + SFBI(
+        'SilverFoxBlocker 已阻止来自 <b>' + escapeHtml(host) + '</b> 的可疑下载文件。该站点被判定为高风险站点，下载此文件可能使您的设备暴露在风险中。',
+        'SilverFoxBlocker blocked a suspicious download from <b>' + escapeHtml(host) + '</b>. This site is rated high-risk; downloading this file may expose your device to risk.'
+      ) + '</p>' +
       '<div class="sf-actions">' +
       '<button class="sf-btn sf-btn-leave" id="sf-dl-keep" data-sf-act="dl-keep" type="button">保持拦截</button>' +
       '<button class="sf-btn sf-btn-continue" id="sf-dl-allow" data-sf-act="dl-allow" type="button">仍要下载</button>' +
@@ -2983,11 +3042,23 @@
   function showExtDlConfirm(host, opts) {
     opts = opts || {};
     if (NATIVE.byId('sf-dl-ext')) return;
-    const fname = opts.filename ? '<b>' + escapeHtml(String(opts.filename).slice(0, 120)) + '</b>' : '一个可执行/压缩文件';
+    // ★ 2026-11-30（无头审计）：这段原来是「…来自 <b>host</b> 的 <b>文件</b>。」，
+    //   ` 的 ` 和 `。` 各自是纯文本节点，词典里没有单字「的」，于是英文界面里
+    //   留下「…from host 的 setup.exe。」。改为按语言整段生成，<b> 只用于强调。
+    const fnRaw = opts.filename ? escapeHtml(String(opts.filename).slice(0, 120)) : '';
+    const hostRaw = escapeHtml(String(host || '未知站点'));
+    const subHtml = SFBI(
+      '检测到已安装的下载器扩展（如迅雷 / IDM 等）试图绕过浏览器，直接抓取来自 <b>' + hostRaw + '</b> 的 '
+        + (fnRaw ? '<b>' + fnRaw + '</b>' : '一个可执行/压缩文件')
+        + '。<br>此类“绕过浏览器”的下载不受浏览器安全机制约束，SilverFoxBlocker 已将其拦截。',
+      'A downloader extension (Xunlei / IDM etc.) tried to bypass the browser and grab '
+        + (fnRaw ? '<b>' + fnRaw + '</b>' : 'an executable or archive file')
+        + ' from <b>' + hostRaw + '</b>.<br>Downloads that bypass the browser are not covered by the browser\'s safety checks, so SilverFoxBlocker blocked it.'
+    );
     const html =
       '<div class="sf-card">' + SHIELD_SVG +
       '<h2 class="sf-title">已拦截可疑下载（下载器扩展）</h2>' +
-      '<p class="sf-sub">检测到已安装的下载器扩展（如迅雷 / IDM 等）试图绕过浏览器，直接抓取来自 <b>' + escapeHtml(String(host || '未知站点')) + '</b> 的 ' + fname + '。<br>此类"绕过浏览器"的下载不受浏览器安全机制约束，SilverFoxBlocker 已将其拦截。</p>' +
+      '<p class="sf-sub">' + subHtml + '</p>' +
       '<div class="sf-actions">' +
       '<button class="sf-btn sf-btn-leave" id="sf-dl-ext-keep" data-sf-act="dl-ext-keep" type="button">保持拦截</button>' +
       '<button class="sf-btn sf-btn-continue" id="sf-dl-ext-allow" data-sf-act="dl-ext-allow" type="button">我信任此文件，放行</button>' +
@@ -3032,8 +3103,12 @@
       const host = (location && location.hostname) || '';
       const msg = {
         type: 'sf-notify',
-        title: '⚠️ SilverFoxBlocker：发现高风险站点',
-        message: '检测到 ' + host + ' 为高风险站点，疑似钓鱼或流量落地页，已弹出页面警告并禁用下载/跳转链接。'
+        // ★ 2026-11-30：系统通知的文案由内容脚本生成，先按当前语言翻好再交给后台，
+        //   后台只负责原样创建通知（它读不到页面上下文）。
+        title: (window.__sfT ? window.__sfT('⚠️ SilverFoxBlocker：发现高风险站点') : '⚠️ SilverFoxBlocker：发现高风险站点'),
+        message: (window.__sfT
+          ? window.__sfT('检测到 ' + host + ' 为高风险站点，疑似钓鱼或流量落地页，已弹出页面警告并禁用下载/跳转链接。')
+          : '检测到 ' + host + ' 为高风险站点，疑似钓鱼或流量落地页，已弹出页面警告并禁用下载/跳转链接。')
       };
       if (chrome.runtime && chrome.runtime.sendMessage) chrome.runtime.sendMessage(msg);
     } catch (e) {}
@@ -3775,7 +3850,11 @@
     let top = 8;
     const topBar = document.querySelector('.sf-banner') || document.querySelector('.sf-hint');
     if (topBar) { try { top = topBar.getBoundingClientRect().bottom + 8; } catch (e) {} }
-    stack.style.top = top + 'px';
+    /* ★ 2026-11-30（无头审计）：CSS 里 `.sf-intel-stack { top: 8px !important }`，
+       而这里写的是**不带 !important 的**内联样式 —— 优先级比不过，于是「让位给顶部横幅」
+       从来没有生效过：危险横幅一旦出现，情报横幅就压在它上面（截图可见）。
+       必须用 setProperty(..., 'important') 才盖得住。 */
+    try { stack.style.setProperty('top', top + 'px', 'important'); } catch (e) { stack.style.top = top + 'px'; }
   }
 
   // 所有第三方情报 / 本地黑名单拦截横幅末尾统一附带的提醒语（VT、URLhaus、NetAPI、GSB、OpenPhish、PhishDestroy、HaGeZi TIF 共用）
@@ -3795,15 +3874,20 @@
   const VT_CAT_LABEL = { malicious: '恶意', suspicious: '可疑' };
 
   function vtEngineLine(e) {
-    const tier = VT_TIER_LABEL[(e && e.t) || ''] || '未分级引擎';
+    // ★ 2026-11-30：明细行是**拼**出来的（引擎名 + 等级 + 类别），
+    //   整串在词典里查不到，而片段表里也没有这几个词，于是英文界面下一直是
+    //   「Kaspersky 顶级引擎 Phishing」。改为逐段过 __sfT（整串精确匹配）：
+    //   中文界面 t() 原样返回，英文界面逐段译出，拼出来的整行自然就是英文。
+    const T = (typeof window.__sfT === 'function') ? window.__sfT : function (x) { return x; };
+    const tier = T(VT_TIER_LABEL[(e && e.t) || ''] || '未分级引擎');
     let kind = String((e && e.r) || '').trim();
     if (kind) {
       // VT 的 result 是英文类别（phishing / malware / malicious site…），首字母大写更易读
       kind = kind.charAt(0).toUpperCase() + kind.slice(1);
     } else {
-      kind = VT_CAT_LABEL[(e && e.c) || ''] || '检出';
+      kind = T(VT_CAT_LABEL[(e && e.c) || ''] || '检出');
     }
-    return String((e && e.n) || '未知引擎') + ' ' + tier + ' ' + kind;
+    return T(String((e && e.n) || '未知引擎')) + ' ' + tier + ' ' + kind;
   }
 
   // 生成「详情」按钮 + 可折叠明细面板（VT 引擎清单 / URLhaus、NetAPI 的字段明细共用）
@@ -3864,7 +3948,9 @@
       if (r.vtLevel === 'alert') extraCls.push('sf-vt-alert');
       banner.className = 'sf-intel-banner' + (extraCls.length ? ' ' + extraCls.join(' ') : '');
       // VT 对「域名」与「网址」分开统计：若命中来自 URL 端点则说"该网址"，否则"该域名"
-      const target = (r.src === '网址') ? '该网址' : '该域名';
+      // ★ 2026-11-30：情报来源标签已改双语（中文「网址」/ 英文「URL」），
+      //   若只比对中文，英文界面下 VIRUSTOTAL 的 URL 端点命中会被误写成「该域名」。
+      const target = (r.src === '网址' || r.src === 'URL') ? '该网址' : '该域名';
       // 软判定源（如 Google Safe Browsing，其 v4 API 已标记淘汰）：必须用「疑似/可能」等限定词，
       // 不得断言「该网站不安全」——仅提示谷歌威胁情报库「疑似」标记，仅供参考。
       const base = r.soft
@@ -3918,6 +4004,10 @@
       });
       // 第三方情报固定排在最上面（rank 1~4），给并行到达的本地名单横幅让出下方位置
       ibInsertSorted(stack, banner, IB_ORDER.intel + (ri || 0));
+      // ★ 2026-11-30：这条横幅一直没接过语言层 —— 结论句是后台给的英文，
+      //   但「详情 / 收起 / 知道了」、末行安全提示、GSB 免责声明都是内容脚本自己写的中文，
+      //   于是英文界面下出现「英文正文 + 中文按钮」。watch=true 是因为「详情 ⇄ 收起」会改文案。
+      try { if (window.__sfLocalize) window.__sfLocalize(banner, true); } catch (e) {}
     });
 
     // 容器本身、以及「跟随 .sf-banner/.sf-hint 下移」的观察器都由 ensureIntelStack() 负责，
@@ -3947,11 +4037,13 @@
     try {
       const mo = new MutationObserver(function () { positionIntelStack(stack); });
       mo.observe(document.body, { childList: true });
-      let n = 0;
+      // ★ 2026-11-30（无头审计）：原来只跟随 6 秒（12×500ms）就撒手，可危险横幅往往在
+      //   分析结束、用户点下载之后才出现 —— 那时情报横幅已经不再让位，直接压在红色横幅上。
+      //   改成「栈还在就一直跟」，栈被移除时自己停表（不额外占资源）。
       const rechk = setInterval(function () {
+        try { if (!stack.isConnected) { clearInterval(rechk); mo.disconnect(); return; } } catch (e) { clearInterval(rechk); return; }
         positionIntelStack(stack);
-        if (++n >= 12) { clearInterval(rechk); try { mo.disconnect(); } catch (e) {} }
-      }, 500);
+      }, 1000);
     } catch (e) {}
     return stack;
   }
@@ -4015,6 +4107,8 @@
     appendSafetyAdvice(banner);   // 五份名单的横幅统一附带提醒语
     ibInsertSorted(stack, banner, rank);
     positionIntelStack(stack);
+    // ★ 2026-11-30：与 renderIntelBanners 同步补语言层（「知道了」与末行提醒语）
+    try { if (window.__sfLocalize) window.__sfLocalize(banner, true); } catch (e) {}
   }
 
   // ★ 2026-11-22：云端名单更新后的「建议重判」横幅。
@@ -4028,7 +4122,13 @@
   function showCloudUpdatedBanner(info) {
     const nb = (info && typeof info.black === 'number') ? info.black : 0;
     const nw = (info && typeof info.white === 'number') ? info.white : 0;
-    const subText = '本次同步：云端黑名单 ' + nb + ' 条、白名单 ' + nw + ' 条。重判会按新名单重新给本页打分，可能解除或新增拦截。';
+    // ★ 2026-11-30（无头审计）：这条横幅整块是运行时拼的，从来没有走过语言层 ——
+    //   词库里虽有条目，但**没有注入点**，英文界面下标题/按钮/倒计时/顺延说明全是中文。
+    //   这里统一改成生成时双语（SFBI）：数字与秒数插在句中，靠后置替换救不回来。
+    const subText = SFBI(
+      '本次同步：云端黑名单 ' + nb + ' 条、白名单 ' + nw + ' 条。重判会按新名单重新给本页打分，可能解除或新增拦截。',
+      'This sync: ' + nb + ' cloud blocklist entries and ' + nw + ' allowlist entries. Re-checking re-scores this page against the new lists and may add or lift blocks.'
+    );
     // 幂等：同一时刻只保留一条（不用 stack._sfKeys，那是「文案级永久去重」——
     //   会把「用户忽略后，下一次同步再想提示」也一起屏蔽掉）。
     const exist = document.getElementById('sfCloudUpdated');
@@ -4051,7 +4151,10 @@
     //   危险页还会重新灰化入口；未保存的表单、正在编辑的富文本可能被这轮重置打断，
     //   用户需要被提前告知，而不是事后发现内容没了。
     // 旧：text.textContent = '云端名单已更新，建议重新评估当前页面';
-    text.textContent = '云端名单已更新，建议重新评估当前页面；请尽快保存当前页面的所有工作';
+    text.textContent = SFBI(
+      '云端名单已更新，建议重新评估当前页面；请尽快保存当前页面的所有工作',
+      'Cloud lists were updated — re-checking this page is recommended; save any work on this page first'
+    );
     banner.appendChild(text);
 
     // 倒计时句柄（供 closeBanner 统一清理，避免横幅已消失、定时器还在跑）
@@ -4094,8 +4197,9 @@
     okBtn.className = 'sf-ib-primary';
     // 旧：okBtn.textContent = '确认';
     // 旧：okBtn.title = '作废本页已缓存的旧名单，按刚同步的新名单整页重新判定';
-    okBtn.textContent = '确认 30s';
-    okBtn.title = '作废本页已缓存的旧名单，按刚同步的新名单整页重新判定（30 秒后自动确认）';
+    okBtn.textContent = SFBI('确认 30s', 'Confirm 30s');
+    okBtn.title = SFBI('作废本页已缓存的旧名单，按刚同步的新名单整页重新判定（30 秒后自动确认）',
+      'Discard this page\'s cached copy of the old lists and re-check the whole page against the new ones (auto-confirms in 30 s)');
     // ★ 2026-11-22（二）：手动点击与倒计时到点共用 doReanalyze。
     //   旧实现把重判逻辑内联在这个回调里（只能手动触发）：
     //   okBtn.addEventListener('click', function () {
@@ -4158,9 +4262,13 @@
     };
 
     const paintCountdown = function () {
-      okBtn.textContent = '确认 ' + cdLeft + 's';
-      okBtn.title = '作废本页已缓存的旧名单，按刚同步的新名单整页重新判定（'
-        + (deferUsed ? '已顺延一轮，' : '') + cdLeft + ' 秒后自动确认）';
+      okBtn.textContent = SFBI('确认 ' + cdLeft + 's', 'Confirm ' + cdLeft + 's');
+      okBtn.title = SFBI(
+        '作废本页已缓存的旧名单，按刚同步的新名单整页重新判定（'
+          + (deferUsed ? '已顺延一轮，' : '') + cdLeft + ' 秒后自动确认）',
+        'Discard this page\'s cached copy of the old lists and re-check the whole page against the new ones ('
+          + (deferUsed ? 'deferred once, ' : '') + 'auto-confirms in ' + cdLeft + ' s)'
+      );
     };
     paintCountdown();
     cdTimer = setInterval(function () {
@@ -4176,10 +4284,16 @@
       if (busy && deferUsed < MAX_DEFER_ROUNDS) {
         deferUsed++;
         cdLeft = AUTO_SECONDS;
-        deferTip.textContent = (busy === 'fullscreen'
-          ? '检测到页面处于全屏，已顺延 30 秒；'
-          : '检测到正在输入内容，已顺延 30 秒；')
-          + '再过 ' + AUTO_SECONDS + ' 秒将自动确认并重判本页。';
+        deferTip.textContent = SFBI(
+          (busy === 'fullscreen'
+            ? '检测到页面处于全屏，已顺延 30 秒；'
+            : '检测到正在输入内容，已顺延 30 秒；')
+            + '再过 ' + AUTO_SECONDS + ' 秒将自动确认并重判本页。',
+          (busy === 'fullscreen'
+            ? 'The page is in fullscreen, so this was deferred by 30 s; '
+            : 'You are typing, so this was deferred by 30 s; ')
+            + 'this page will be re-checked automatically in ' + AUTO_SECONDS + ' s.'
+        );
         deferTip.style.display = '';
         paintCountdown();
         return;
@@ -4193,8 +4307,9 @@
     const noBtn = document.createElement('button');
     noBtn.type = 'button';
     noBtn.className = 'sf-ib-detail-btn';
-    noBtn.textContent = '忽略';
-    noBtn.title = '不重新评估，仅收起这条提示；名单已生效，刷新或下次访问时自动按新名单判定';
+    noBtn.textContent = SFBI('忽略', 'Dismiss');
+    noBtn.title = SFBI('不重新评估，仅收起这条提示；名单已生效，刷新或下次访问时自动按新名单判定',
+      'Do not re-check; just hide this notice. The lists are already active, so a refresh or the next visit will use them.');
     noBtn.addEventListener('click', function () { closeBanner(); });
     banner.appendChild(noBtn);
 
@@ -4375,16 +4490,31 @@
     //   避免用户以为点了下载毫无反应（旧实现是静默取消，等 11s 超时后什么都不弹）。
     if (msg && msg.type === 'sf-dl-checking') {
       try {
-        const f = msg.filename ? ('「' + String(msg.filename).slice(0, 80) + '」') : '一个下载';
-        showToast('⏳ 已暂停' + f + '，正在做安全检查（通常 1–3 秒），完成后会给出结果。');
+        // ★ 2026-11-30：toast 是「文件名 + 固定句」现拼的，整串查不到词典；而文件名两侧的
+        //   「」是全角中文引号，英文界面里会显得很怪。改为生成时双语。
+        const nm = msg.filename ? String(msg.filename).slice(0, 80) : '';
+        showToast(SFBI(
+          '⏳ 已暂停' + (nm ? ('「' + nm + '」') : '一个下载') + '，正在做安全检查（通常 1–3 秒），完成后会给出结果。',
+          '⏳ Paused ' + (nm ? ('“' + nm + '”') : 'a download') + '. Running a safety check (usually 1–3 s); the result will follow.'
+        ));
       } catch (e) {}
     }
     // ★ 2026-11-23：后台拦截了「没有用户手势却自己开始」的自动下载
     if (msg && msg.type === 'sf-auto-dl-blocked') {
       try {
-        const f = msg.filename ? ('「' + String(msg.filename).slice(0, 80) + '」') : '该文件';
-        const why = (msg.reason === 'analysis') ? '（页面还在安全分析中）' : '';
-        showToast('🛑 已拦截自动下载' + why + '：' + f + ' 可能不是由你的点击触发的。如确需下载，请回到页面手动点击一次。');
+        // ★ 2026-11-30：这条以前走词典规则，但规则写的是 `(.+?)：` —— 没有「（页面还在安全分析中）」
+        //   这种插入语时，「已拦截自动下载」后面紧接「：」，`(.+?)` 至少要吃掉一个字符，整条规则
+        //   压根匹配不上，于是最常见的那种情况**整句原样留中文**。改为生成时双语，不再依赖规则。
+        const nm = msg.filename ? String(msg.filename).slice(0, 80) : '';
+        const fZh = nm ? ('「' + nm + '」') : '该文件';
+        const fEn = nm ? ('“' + nm + '”') : 'this file';
+        const isAnalysis = (msg.reason === 'analysis');
+        showToast(SFBI(
+          '🛑 已拦截自动下载' + (isAnalysis ? '（页面还在安全分析中）' : '') + '：' + fZh
+            + ' 可能不是由你的点击触发的。如确需下载，请回到页面手动点击一次。',
+          '🛑 Automatic download blocked' + (isAnalysis ? ' (this page is still being analysed)' : '') + ': ' + fEn
+            + ' was probably not triggered by your click. If you really need it, go back to the page and click once manually.'
+        ));
       } catch (e) {}
     }
     // ★ 2026-11-26（二）：高危下载在我们来得及暂停之前，就已被别的下载器（IDM / 迅雷 / NDM / FDM /
@@ -4392,13 +4522,22 @@
     //   挂了也没用：条目已不在，「继续下载」只能按 URL 重放，会和下载器里那份撞成重复下载。
     if (msg && msg.type === 'sf-dl-taken-over') {
       try {
-        const f = msg.filename ? ('「' + String(msg.filename).slice(0, 80) + '」') : '该文件';
         // ★ 2026-11-27：区分「被下载器接走」和「已经下完了」——
         //   前者用户还有救（去下载器里取消），后者只能提示检查/删除。
+        // ★ 2026-11-30：文件名是运行时插进来的，整句查不到词典，改为生成时双语。
+        const nm = msg.filename ? String(msg.filename).slice(0, 80) : '';
+        const fZh = nm ? ('「' + nm + '」') : '该文件';
+        const fEn = nm ? ('“' + nm + '”') : 'this file';
         if (msg.stage === 'complete') {
-          showToast('⚠️ ' + f + ' 已完成下载，扩展未能拦截。请自行检查，必要时删除。');
+          showToast(SFBI(
+            '⚠️ ' + fZh + ' 已完成下载，扩展未能拦截。请自行检查，必要时删除。',
+            '⚠️ ' + fEn + ' finished downloading and the extension could not stop it. Check it yourself and delete it if needed.'
+          ));
         } else {
-          showToast('⚠️ ' + f + ' 未被拦截：请优先在下载器中取消；点击「继续下载」会重复下载相同的文件。');
+          showToast(SFBI(
+            '⚠️ ' + fZh + ' 未被拦截：请优先在下载器中取消；点击「继续下载」会重复下载相同的文件。',
+            '⚠️ ' + fEn + ' was not blocked: cancel it in your download manager first; choosing “Resume” downloads the same file again.'
+          ));
         }
       } catch (e) {}
     }
@@ -4448,7 +4587,7 @@
       try {
         const hs = (msg.hosts || []).filter(Boolean).slice(0, 4);
         if (hs.length) {
-          showToast('🔎 已记录 ' + hs.length + ' 个分发域名：' + hs.join('、') + '（已加入下载黑名单）', true);
+          showToast('🔎 已记录 ' + hs.length + ' 个分发域名：' + hs.join(SFBI('、', ', ')) + '（已加入下载黑名单）', true);
         }
       } catch (e) {}
     }

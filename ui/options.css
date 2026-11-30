@@ -1981,6 +1981,17 @@ html.theme-light .mode-btn:hover { color: #1b2333; background: rgba(58,123,240,.
 html.theme-light .mode-btn.active { color: #fff; background: linear-gradient(135deg, #3a7bf0, #7a5cff); box-shadow: 0 6px 16px rgba(58,123,240,.24); }
 html.reduce-motion .mode-btn { transition: none !important; }
 
+/* ★ 2026-11-30：界面语言开关（放在明暗模式上方）。
+   沿用 .mode-btn 的外观，只把字号压小一档 —— 「English Version」比「跟随系统」长，
+   原尺寸会把两列挤到换行。 */
+.lang-switch {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  padding: 0 4px 6px;
+}
+.lang-switch .lang-btn { font-size: calc(10.5px * var(--sf-scale)); padding: 7px 2px; letter-spacing: .01em; }
+html.theme-light .lang-switch { border-top: 0; }
+
+
 /* 浅色补漏：插件/彩蛋类浮层维持深色玻璃（不随页面反色），此处只修「浅色底上过淡」的文字 */
 html.theme-light .nav-group-label { color: rgba(27,35,51,.5); }
 html.theme-light .side-foot .ver { color: rgba(27,35,51,.62); }

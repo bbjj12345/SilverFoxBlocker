@@ -9,7 +9,17 @@
  */
 'use strict';
 
-importScripts('rules/iocs.js', 'rules/analyzer.js', 'rules/liststore.js', 'crypto-helper.js');
+importScripts('rules/iocs.js', 'rules/analyzer.js', 'rules/liststore.js', 'crypto-helper.js', 'background-i18n.js');
+
+// ★ 2026-11-30：通知文案的语言层（background-i18n.js）兜底。
+//   正常情况下 importScripts 已经把它挂到 self.SFBG 上；万一那个文件缺失，
+//   这里退化成「只返回中文」，通知照常弹，不会因为一个未定义变量整段抛错。
+const SFBG = self.SFBG || { t: function (zh) { return zh; }, lang: 'zh' };
+// ★ 2026-11-30：名单更新失败原因会原样显示在设置页，必须跟随界面语言。
+//   包一层是为了 SFBG.t 万一缺失时不至于把整段更新流程抛崩。
+function sfErrText(zh, en) {
+  try { return SFBG.t(zh, en); } catch (e) { return zh; }
+}
 
 // 兼容 service worker（self，无 window）与内容脚本（window 隔离世界）两种上下文：
 // iocs.js / analyzer.js 已同时挂到 self 与 window。兜底 stub 防止依赖缺失时崩溃。
@@ -828,12 +838,16 @@ function confirmHighRiskDownload(item, tabId, reason, siteKey) {
           chrome.notifications.create(nid, {
             type: 'basic',
             iconUrl: chrome.runtime.getURL('icons/icon128.png'),
-            title: '已暂停一个可执行文件下载',
+            // ★ 2026-11-30：通知文案跟随界面语言（SFBG 见 background-i18n.js）
+            title: SFBG.t('已暂停一个可执行文件下载', 'An executable download was paused'),
             // ★ 2026-11-26：现在是真的「暂停」而不是取消 —— 告诉用户去哪里恢复
-            message: '来自 ' + (host || '未知站点') + ' 的 ' + (filename || '文件') + ' 可能不是由你的点击触发的，已暂停。点「继续下载」放行，或到下载栏里恢复 / 删除。',
+            message: SFBG.t(
+              '来自 ' + (host || '未知站点') + ' 的 ' + (filename || '文件') + ' 可能不是由你的点击触发的，已暂停。点「继续下载」放行，或到下载栏里恢复 / 删除。',
+              'The ' + (filename || 'file') + ' from ' + (host || 'an unknown site') + ' may not have been triggered by your click, so it was paused. Choose Resume to allow it, or resume / delete it from the download bar.'
+            ),
             priority: 1,
             // 没有页面内确认条可挂时的唯一出口，必须给「继续」和「保持拦截」两条路
-            buttons: [{ title: '继续下载' }, { title: '保持拦截' }],
+            buttons: [{ title: SFBG.t('继续下载', 'Resume') }, { title: SFBG.t('保持拦截', 'Keep blocked') }],
             requireInteraction: false
           }, function () { void chrome.runtime.lastError; });
         }
@@ -1262,32 +1276,43 @@ function vtClassifyEngines(lastResults) {
     const d = (TIER_RANK[a.t] || 0) - (TIER_RANK[b.t] || 0);
     return d !== 0 ? d : String(a.n).localeCompare(String(b.n));
   });
+  // ★ 2026-11-30：横幅文案跟随界面语言。SFBG 见 background-i18n.js。
+  const EN = SFBG.lang === 'en';
+  const T = function (zh, en) { return EN ? en : zh; };
   const fmt = function (a) {
     if (!a.length) return '';
-    const head = a.slice(0, 4).join('、');
-    return a.length > 4 ? (head + ' 等 ' + a.length + ' 个') : head;
+    const head = a.slice(0, 4).join(T('、', ', '));
+    return a.length > 4 ? (head + T(' 等 ' + a.length + ' 个', ' and ' + a.length + ' in total')) : head;
   };
   const topHits = hits.top, secHits = hits.second, nicheHits = hits.niche, otherHits = hits.other;
   let level = 'fp', text = '';
   if (topHits.length >= 2) {
     level = 'alert';
-    text = 'VirusTotal：请提高警惕（顶级引擎 ' + topHits.length + ' 个检出：' + fmt(topHits) + '）';
+    text = T('VirusTotal：请提高警惕（顶级引擎 ' + topHits.length + ' 个检出：' + fmt(topHits) + '）',
+             'VirusTotal: be very careful — ' + topHits.length + ' top-tier engine(s) flagged it: ' + fmt(topHits));
   } else if (topHits.length === 1 || secHits.length >= 3) {
     level = 'caution';
+    /* 该分支的括号里还要再列引擎，所以 why 的每一段也要双语 */
     const why = [];
-    if (topHits.length === 1) why.push('顶级引擎检出：' + topHits[0]);
+    if (topHits.length === 1) why.push(T('顶级引擎检出：' + topHits[0], 'top-tier engine flagged it: ' + topHits[0]));
     if (secHits.length) {
-      why.push('二级引擎 ' + secHits.length + ' 个检出' + (secHits.length <= 4 ? '：' + fmt(secHits) : ''));
+      why.push(T('二级引擎 ' + secHits.length + ' 个检出' + (secHits.length <= 4 ? '：' + fmt(secHits) : ''),
+                 secHits.length + ' second-tier engine(s) flagged it' + (secHits.length <= 4 ? ': ' + fmt(secHits) : '')));
     }
-    text = 'VirusTotal：请保持谨慎，不要点击来路不明的链接（' + why.join('；') + '）';
+    text = T('VirusTotal：请保持谨慎，不要点击来路不明的链接（' + why.join(sfErrText('；', '; ')) + '）',
+             'VirusTotal: be cautious and do not click links from unknown sources (' + why.join('; ') + ')');
   } else if (nicheHits.length) {
-    text = 'VirusTotal：可能是误报（仅 ' + nicheHits.length + ' 个小众引擎检出：' + fmt(nicheHits) + '）';
+    text = T('VirusTotal：可能是误报（仅 ' + nicheHits.length + ' 个小众引擎检出：' + fmt(nicheHits) + '）',
+             'VirusTotal: likely a false positive (only ' + nicheHits.length + ' niche engine(s) flagged it: ' + fmt(nicheHits) + ')');
   } else if (secHits.length) {
-    text = 'VirusTotal：可能是误报（仅 ' + secHits.length + ' 个二级引擎检出：' + fmt(secHits) + '）';
+    text = T('VirusTotal：可能是误报（仅 ' + secHits.length + ' 个二级引擎检出：' + fmt(secHits) + '）',
+             'VirusTotal: likely a false positive (only ' + secHits.length + ' second-tier engine(s) flagged it: ' + fmt(secHits) + ')');
   } else if (otherHits.length) {
-    text = 'VirusTotal：可能是误报（仅 ' + otherHits.length + ' 个未分级引擎检出：' + fmt(otherHits) + '）';
+    text = T('VirusTotal：可能是误报（仅 ' + otherHits.length + ' 个未分级引擎检出：' + fmt(otherHits) + '）',
+             'VirusTotal: likely a false positive (only ' + otherHits.length + ' unrated engine(s) flagged it: ' + fmt(otherHits) + ')');
   } else {
-    text = 'VirusTotal：可能是误报（检出引擎均不在分级名单内）';
+    text = T('VirusTotal：可能是误报（检出引擎均不在分级名单内）',
+             'VirusTotal: likely a false positive (none of the engines that flagged it are on the tier list)');
   }
   return { level: level, text: text, top: topHits, second: secHits, niche: nicheHits, other: otherHits, engines: engines };
 }
@@ -1314,10 +1339,33 @@ const URLHAUS_THREAT_LABELS = {
   ddos: 'DDoS 攻击源',
   'malicious url': '恶意网址'
 };
+// ★ 2026-11-30：英文名并行表 —— 英文界面下「威胁类型」不能回落到中文标签。
+// 键与 URLHAUS_THREAT_LABELS 一一对应；未收录的机器值两侧都原样显示（英文值本身可读）。
+const URLHAUS_THREAT_LABELS_EN = {
+  malware_download: 'Malware download',
+  malware_upload: 'Malware upload',
+  malware: 'Malware',
+  malware_distribution: 'Malware distribution',
+  phishing: 'Phishing',
+  botnet_cc: 'Botnet C2',
+  botnet: 'Botnet',
+  c2: 'C2 server',
+  ransomware: 'Ransomware',
+  loader: 'Loader',
+  dropper: 'Dropper',
+  exploit: 'Exploit',
+  'exploit kit': 'Exploit kit',
+  scam: 'Scam',
+  spam: 'Spam',
+  ddos: 'DDoS source',
+  'malicious url': 'Malicious URL'
+};
 function urlhausThreatLabel(t) {
   const raw = String(t || '').trim();
   if (!raw) return '';
-  return URLHAUS_THREAT_LABELS[raw.toLowerCase()] || raw;
+  const k = raw.toLowerCase();
+  // 旧（2026-11-30 前）：return URLHAUS_THREAT_LABELS[k] || raw;   // 只有中文，英文界面漏翻
+  return SFBG.t(URLHAUS_THREAT_LABELS[k] || raw, URLHAUS_THREAT_LABELS_EN[k] || raw);
 }
 
 // NetAPI 的 block_reason 同样返回英文来源标签，映射成中文并保留原值对照
@@ -1335,10 +1383,27 @@ const NETAPI_REASON_LABELS = {
   scanning: '扫描探测',
   compromised: '站点失陷'
 };
+// ★ 2026-11-30：英文名并行表（键与 NETAPI_REASON_LABELS 一一对应）
+const NETAPI_REASON_LABELS_EN = {
+  phishing: 'Phishing',
+  malware: 'Malware',
+  malware_distribution: 'Malware distribution',
+  c2: 'C2 server',
+  botnet: 'Botnet',
+  ransomware: 'Ransomware',
+  exploit: 'Exploit',
+  spam: 'Spam',
+  scam: 'Scam',
+  brute_force: 'Brute force',
+  scanning: 'Scanning',
+  compromised: 'Compromised site'
+};
 function netapiReasonLabel(r) {
   const raw = String(r || '').trim();
   if (!raw) return '';
-  return NETAPI_REASON_LABELS[raw.toLowerCase()] || raw;
+  const k = raw.toLowerCase();
+  // 旧（2026-11-30 前）：return NETAPI_REASON_LABELS[k] || raw;   // 只有中文，英文界面漏翻
+  return SFBG.t(NETAPI_REASON_LABELS[k] || raw, NETAPI_REASON_LABELS_EN[k] || raw);
 }
 
 // 把接口返回的时间串统一成 YYYY-MM-DD（无法识别时截断原值，避免超长打乱横幅布局）
@@ -1388,7 +1453,7 @@ const THREAT_INTEL_PROVIDERS = [
       let domAttr = null, domErr = null;
       if (domRes && domRes.status === 'fulfilled') {
         const r = domRes.value;
-        if (r.status === 401 || r.status === 403) return { error: true, status: r.status, reason: 'auth', detail: 'API Key 无效或权限不足' };
+        if (r.status === 401 || r.status === 403) return { error: true, status: r.status, reason: 'auth', detail: SFBG.t('API Key 无效或权限不足', 'Invalid API key or insufficient permission') };
         if (!r.ok) domErr = { status: r.status };
         else { const j = await r.json().catch(() => null); domAttr = (j && j.data && j.data.attributes) || null; }
       } else { domErr = { status: 0, reason: 'network' }; }
@@ -1397,7 +1462,7 @@ const THREAT_INTEL_PROVIDERS = [
       let urlAttr = null, urlErr = null;
       if (urlId && urlRes && urlRes.status === 'fulfilled') {
         const r = urlRes.value;
-        if (r.status === 401 || r.status === 403) return { error: true, status: r.status, reason: 'auth', detail: 'API Key 无效或权限不足' };
+        if (r.status === 401 || r.status === 403) return { error: true, status: r.status, reason: 'auth', detail: SFBG.t('API Key 无效或权限不足', 'Invalid API key or insufficient permission') };
         if (!r.ok) urlErr = { status: r.status };
         else { const j = await r.json().catch(() => null); urlAttr = (j && j.data && j.data.attributes) || null; }
       }
@@ -1409,8 +1474,8 @@ const THREAT_INTEL_PROVIDERS = [
       const totalOf = function (s) { if (!s) return 0; return (s.malicious || 0) + (s.suspicious || 0) + (s.harmless || 0) + (s.undetected || 0) + (s.timeout || 0); };
       const flaggedDom = flaggedOf(domStats), flaggedUrl = flaggedOf(urlStats);
       let stats = null, srcLabel = '', attr = null;
-      if (flaggedUrl > 0) { stats = urlStats; attr = urlAttr; srcLabel = '网址'; }
-      else if (flaggedDom > 0) { stats = domStats; attr = domAttr; srcLabel = '域名'; }
+      if (flaggedUrl > 0) { stats = urlStats; attr = urlAttr; srcLabel = SFBG.t('网址', 'URL'); }
+      else if (flaggedDom > 0) { stats = domStats; attr = domAttr; srcLabel = SFBG.t('域名', 'domain'); }
 
       if (stats) {
         const malicious = stats.malicious || 0;
@@ -1420,7 +1485,8 @@ const THREAT_INTEL_PROVIDERS = [
         // 逐引擎分级：决定横幅走「可能是误报 / 请保持谨慎 / 请提高警惕」哪一档
         const cls = vtClassifyEngines(attr && attr.last_analysis_results);
         const tierNote = cls
-          ? '（顶级 ' + cls.top.length + ' / 二级 ' + cls.second.length + ' / 小众 ' + cls.niche.length + ' / 未分级 ' + cls.other.length + '）'
+          ? SFBG.t('（顶级 ' + cls.top.length + ' / 二级 ' + cls.second.length + ' / 小众 ' + cls.niche.length + ' / 未分级 ' + cls.other.length + '）',
+                   ' (top ' + cls.top.length + ' / second ' + cls.second.length + ' / niche ' + cls.niche.length + ' / unrated ' + cls.other.length + ')')
           : '';
         return {
           malicious: true,
@@ -1430,13 +1496,16 @@ const THREAT_INTEL_PROVIDERS = [
           vtLevel: cls ? cls.level : '',
           verdictText: cls ? cls.text : '',
           engines: (cls && Array.isArray(cls.engines)) ? cls.engines : [],
-          detail: '来源=' + srcLabel + '，恶意 ' + malicious + ' / 可疑 ' + suspicious + ' / 共 ' + total + ' 个引擎，评分 ' + flagged + '/' + total + tierNote
+          detail: SFBG.t(
+            '来源=' + srcLabel + '，恶意 ' + malicious + ' / 可疑 ' + suspicious + ' / 共 ' + total + ' 个引擎，评分 ' + flagged + '/' + total + tierNote,
+            'Source: ' + srcLabel + '; malicious ' + malicious + ' / suspicious ' + suspicious + ' of ' + total + ' engines; score ' + flagged + '/' + total + tierNote
+          )
         };
       }
 
       // 两个端点都无标红：若任一端点鉴权失败(401/403)仍按错误上报，否则视为判安全
       const authErr = (domErr && (domErr.status === 401 || domErr.status === 403)) || (urlErr && (urlErr.status === 401 || urlErr.status === 403));
-      if (authErr) return { error: true, status: 401, reason: 'auth', detail: 'API Key 无效或权限不足' };
+      if (authErr) return { error: true, status: 401, reason: 'auth', detail: SFBG.t('API Key 无效或权限不足', 'Invalid API key or insufficient permission') };
       const httpErr = (domErr && domErr.status && domErr.status !== 200) || (urlErr && urlErr.status && urlErr.status !== 200);
       if (httpErr) return { error: true, status: (domErr && domErr.status) || (urlErr && urlErr.status) || 0, reason: 'http' };
       return { malicious: false };
@@ -1512,15 +1581,19 @@ const THREAT_INTEL_PROVIDERS = [
       const recent = dates.slice().sort().slice(-1)[0] || '';
       const recentStr = fmtIntelDate(recent);
       const threatStr = threats.map(urlhausThreatLabel).filter(Boolean).join('、');
-      const targetLabel = (exactOnline || exactOffline) ? '精确 URL' : '主机';
+      // ★ 2026-11-30：明细与副行全部改双语（原实现只拼中文，英文界面下整块是中文）
+      const targetLabel = (exactOnline || exactOffline)
+        ? SFBG.t('精确 URL', 'exact URL')
+        : SFBG.t('主机', 'host');
 
       const facts = [
-        '数据来源：URLhaus（abuse.ch）',
-        '查询目标：' + targetLabel,
-        '在线恶意 URL：' + onlineTotal + ' 条' + (exactOnline ? '（当前网址在列）' : ''),
-        '历史记录（已离线）：' + offlineCount + ' 条',
-        '威胁类型：' + (threatStr || '未标注'),
-        recentStr ? '最近记录：' + recentStr : ''
+        SFBG.t('数据来源：URLhaus（abuse.ch）', 'Source: URLhaus (abuse.ch)'),
+        SFBG.t('查询目标：' + targetLabel, 'Queried target: ' + targetLabel),
+        SFBG.t('在线恶意 URL：' + onlineTotal + ' 条' + (exactOnline ? '（当前网址在列）' : ''),
+               'Online malicious URLs: ' + onlineTotal + (exactOnline ? ' (current URL listed)' : '')),
+        SFBG.t('历史记录（已离线）：' + offlineCount + ' 条', 'History (offline): ' + offlineCount),
+        SFBG.t('威胁类型：' + (threatStr || '未标注'), 'Threat type: ' + (threatStr || 'unlabeled')),
+        recentStr ? SFBG.t('最近记录：' + recentStr, 'Last seen: ' + recentStr) : ''
       ].filter(Boolean);
 
       if (active) {
@@ -1528,8 +1601,12 @@ const THREAT_INTEL_PROVIDERS = [
           malicious: true,
           active: true,
           stale: false,
-          verdictText: 'URLhaus：当前存在活跃的恶意内容关联记录（在线 ' + onlineTotal + ' 条）',
-          detail: '在线 ' + onlineTotal + ' / 已离线 ' + offlineCount + ' 条' + (threatStr ? '，' + threatStr : '') + (recentStr ? '，最近 ' + recentStr : ''),
+          verdictText: SFBG.t('URLhaus：当前存在活跃的恶意内容关联记录（在线 ' + onlineTotal + ' 条）',
+                              'URLhaus: active records link this to malicious content (' + onlineTotal + ' online)'),
+          detail: SFBG.t(
+            '在线 ' + onlineTotal + ' / 已离线 ' + offlineCount + ' 条' + (threatStr ? '，' + threatStr : '') + (recentStr ? '，最近 ' + recentStr : ''),
+            onlineTotal + ' online / ' + offlineCount + ' offline' + (threatStr ? '; ' + threatStr : '') + (recentStr ? '; last seen ' + recentStr : '')
+          ),
           facts: facts
         };
       }
@@ -1537,8 +1614,12 @@ const THREAT_INTEL_PROVIDERS = [
         malicious: true,
         active: false,
         stale: true,          // 仅历史记录：内容脚本据此降级为琥珀配色 + 限定措辞
-        verdictText: 'URLhaus：该地址曾被标记为恶意内容分发（最后记录于 ' + (recentStr || '未知日期') + '），目前无活跃记录，仅供参考',
-        detail: '仅历史记录 ' + (totalCount || 1) + ' 条（均已离线）' + (threatStr ? '，' + threatStr : ''),
+        verdictText: SFBG.t('URLhaus：该地址曾被标记为恶意内容分发（最后记录于 ' + (recentStr || '未知日期') + '），目前无活跃记录，仅供参考',
+                            'URLhaus: this address was once flagged for distributing malicious content (last seen ' + (recentStr || 'on an unknown date') + '); no active records now — for reference only'),
+        detail: SFBG.t(
+          '仅历史记录 ' + (totalCount || 1) + ' 条（均已离线）' + (threatStr ? '，' + threatStr : ''),
+          'History only: ' + (totalCount || 1) + ' record(s), all offline' + (threatStr ? '; ' + threatStr : '')
+        ),
         facts: facts
       };
     }
@@ -1568,7 +1649,7 @@ const THREAT_INTEL_PROVIDERS = [
       let j = null;
       try { j = await res.json(); } catch (e) { return { error: true, reason: 'json' }; }
       if (j && j.error) {
-        return { error: true, reason: 'api', detail: (j.error && j.error.message) || 'NetAPI 查询错误' };
+        return { error: true, reason: 'api', detail: (j.error && j.error.message) || SFBG.t('NetAPI 查询错误', 'NetAPI query error') };
       }
       if (!j) return { malicious: false };
 
@@ -1583,13 +1664,17 @@ const THREAT_INTEL_PROVIDERS = [
       const matched = String(j.matched_value || '').trim();
 
       const facts = [
-        '数据来源：NetAPI（compromised-check）',
-        '监控状态：' + (listedNow ? '当前在列（24 小时内被报告）' : '仅历史记录（当前未在列表中）'),
-        firstStr ? '首次记录：' + firstStr : '',
-        lastStr ? '最近记录：' + lastStr : '',
-        reasonRaw ? ('来源标签：' + reasonZh + (reasonZh !== reasonRaw ? '（' + reasonRaw + '）' : '')) : '',
-        (matched && matched.toLowerCase() !== String(domain || '').toLowerCase()) ? ('匹配值：' + matched) : '',
-        '说明：域名出现在失陷名单中，可能是站点被入侵后被动托管了恶意内容，不代表持有者存在恶意意图'
+        SFBG.t('数据来源：NetAPI（compromised-check）', 'Source: NetAPI (compromised-check)'),
+        SFBG.t('监控状态：' + (listedNow ? '当前在列（24 小时内被报告）' : '仅历史记录（当前未在列表中）'),
+               'Watchlist status: ' + (listedNow ? 'currently listed (reported within 24h)' : 'history only (not listed now)')),
+        firstStr ? SFBG.t('首次记录：' + firstStr, 'First seen: ' + firstStr) : '',
+        lastStr ? SFBG.t('最近记录：' + lastStr, 'Last seen: ' + lastStr) : '',
+        reasonRaw ? SFBG.t('来源标签：' + reasonZh + (reasonZh !== reasonRaw ? '（' + reasonRaw + '）' : ''),
+                           'Source label: ' + reasonZh + (reasonZh !== reasonRaw ? ' (' + reasonRaw + ')' : '')) : '',
+        (matched && matched.toLowerCase() !== String(domain || '').toLowerCase())
+          ? SFBG.t('匹配值：' + matched, 'Matched value: ' + matched) : '',
+        SFBG.t('说明：域名出现在失陷名单中，可能是站点被入侵后被动托管了恶意内容，不代表持有者存在恶意意图',
+               'Note: the domain appears on a compromise list; the site may be hosting malicious content after being hacked, which does not imply malicious intent by its owner')
       ].filter(Boolean);
 
       if (listedNow) {
@@ -1597,8 +1682,12 @@ const THREAT_INTEL_PROVIDERS = [
           malicious: true,
           active: true,
           stale: false,
-          verdictText: 'NetAPI：该域名近期（24 小时内）出现在威胁情报监控列表中，可能为被入侵的受害者站点，请谨慎',
-          detail: '当前在列' + (reasonZh ? '，来源标签：' + reasonZh : '') + (lastStr ? '，最近记录 ' + lastStr : ''),
+          verdictText: SFBG.t('NetAPI：该域名近期（24 小时内）出现在威胁情报监控列表中，可能为被入侵的受害者站点，请谨慎',
+                              'NetAPI: this domain appeared on the threat-intel watchlist within the last 24 hours — it may be a compromised victim site, treat it with caution'),
+          detail: SFBG.t(
+            '当前在列' + (reasonZh ? '，来源标签：' + reasonZh : '') + (lastStr ? '，最近记录 ' + lastStr : ''),
+            'Currently listed' + (reasonZh ? '; source label: ' + reasonZh : '') + (lastStr ? '; last seen ' + lastStr : '')
+          ),
           facts: facts
         };
       }
@@ -1611,8 +1700,12 @@ const THREAT_INTEL_PROVIDERS = [
         malicious: true,
         active: false,
         stale: true,
-        verdictText: 'NetAPI：该域名有历史失陷记录（最近一次 ' + (lastStr || '未知日期') + '），当前未在监控列表中，仅供参考',
-        detail: '仅历史记录，当前未在列' + (reasonZh ? '，来源标签：' + reasonZh : ''),
+        verdictText: SFBG.t('NetAPI：该域名有历史失陷记录（最近一次 ' + (lastStr || '未知日期') + '），当前未在监控列表中，仅供参考',
+                            'NetAPI: this domain has a past compromise record (last seen ' + (lastStr || 'on an unknown date') + ') but is not on the watchlist now — for reference only'),
+        detail: SFBG.t(
+          '仅历史记录，当前未在列' + (reasonZh ? '，来源标签：' + reasonZh : ''),
+          'History only; not listed now' + (reasonZh ? '; source label: ' + reasonZh : '')
+        ),
         facts: facts
       };
     }
@@ -1655,8 +1748,9 @@ const THREAT_INTEL_PROVIDERS = [
       }
       if (!res.ok) {
         // 400 多为 Key 无效 / 请求格式错误；403 为权限或配额耗尽
-        if (res.status === 400) return { error: true, status: 400, reason: 'auth', detail: 'API Key 无效或请求被拒（请检查 Google Cloud 控制台中该 Key 是否启用 Safe Browsing API 且未限制来源）' };
-        if (res.status === 403) return { error: true, status: 403, reason: 'auth', detail: 'API Key 权限不足或配额耗尽' };
+        if (res.status === 400) return { error: true, status: 400, reason: 'auth', detail: SFBG.t('API Key 无效或请求被拒（请检查 Google Cloud 控制台中该 Key 是否启用 Safe Browsing API 且未限制来源）',
+                             'Invalid API key or request rejected (check that this key has the Safe Browsing API enabled in Google Cloud Console and is not restricted by origin)') };
+        if (res.status === 403) return { error: true, status: 403, reason: 'auth', detail: SFBG.t('API Key 权限不足或配额耗尽', 'API key lacks permission or the quota is exhausted') };
         return { error: true, status: res.status, reason: 'http' };
       }
       let j = null;
@@ -1665,15 +1759,25 @@ const THREAT_INTEL_PROVIDERS = [
       if (j && Array.isArray(j.matches) && j.matches.length > 0) {
         const types = j.matches.map(function (m) { return (m.threatType || '').toLowerCase(); }).filter(Boolean);
         const uniq = types.filter(function (t, i) { return types.indexOf(t) === i; });
+        // ★ 2026-11-30：类型标签改双语（[中文, English]），英文界面下不再回落到中文
         const labelMap = {
-          'malware': '恶意软件', 'social_engineering': '钓鱼/社工', 'unwanted_software': '潜在多余软件',
-          'potentially_harmful_application': '可能有害的程序', 'api_abuse': 'API 滥用'
+          'malware': ['恶意软件', 'Malware'],
+          'social_engineering': ['钓鱼/社工', 'Phishing / social engineering'],
+          'unwanted_software': ['潜在多余软件', 'Unwanted software'],
+          'potentially_harmful_application': ['可能有害的程序', 'Potentially harmful application'],
+          'api_abuse': ['API 滥用', 'API abuse']
         };
-        const zh = uniq.map(function (t) { return labelMap[t] || t; });
+        const typeLabels = uniq.map(function (t) {
+          const pair = labelMap[t];
+          return pair ? SFBG.t(pair[0], pair[1]) : t;
+        });
         return {
           malicious: true,
           soft: true,   // 软判定：横幅必须用「疑似/可能」措辞，不断言「该网站不安全」
-          detail: 'Google 安全浏览疑似将其标记为存在风险（类型=' + (zh.join('/') || '未知') + '）。此判定来自谷歌威胁情报库，仅供参考，不代表本扩展断言该网站已确认不安全。'
+          detail: SFBG.t(
+            'Google 安全浏览疑似将其标记为存在风险（类型=' + (typeLabels.join('/') || '未知') + '）。此判定来自谷歌威胁情报库，仅供参考，不代表本扩展断言该网站已确认不安全。',
+            'Google Safe Browsing appears to flag this as risky (type=' + (typeLabels.join('/') || 'unknown') + '). This comes from Google threat intelligence and is for reference only; it is not an assertion by this extension that the site is unsafe.'
+          )
         };
       }
       return { malicious: false };
@@ -1880,7 +1984,7 @@ async function fetchOpenPhishFeed() {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
       const arr = extractOpenPhishDomains(text);
-      if (arr.length === 0) throw new Error('内容非 feed（无可解析域名）');
+      if (arr.length === 0) throw new Error(sfErrText('内容非 feed（无可解析域名）', 'Not a feed (no domains could be parsed)'));
       const meta = { updated: Date.now(), count: arr.length, error: '', source: src };
       await new Promise((res) => chrome.storage.local.set({
         [SF_OP_DOMAINS_KEY]: arr,
@@ -1896,8 +2000,8 @@ async function fetchOpenPhishFeed() {
     }
   }
   // 全部源失败：把逐源原因拼成可读提示
-  const brief = failures.map(function (s) { return s.replace('Failed to fetch', '网络不可达'); }).join('；');
-  const errMsg = brief || '所有更新源均失败';
+  const brief = failures.map(function (s) { return s.replace('Failed to fetch', sfErrText('网络不可达', 'Network unreachable')); }).join(sfErrText('；', '; '));
+  const errMsg = brief || sfErrText('所有更新源均失败', 'All update sources failed');
   try {
     _opMeta = { updated: Date.now(), count: (_opDomains ? _opDomains.size : 0), error: errMsg };
     await new Promise((res) => chrome.storage.local.set({
@@ -2014,7 +2118,7 @@ async function fetchPhishDestroyFeed() {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
       const arr = extractOpenPhishDomains(text);   // 同一解析器：# 注释行与非域名行自动丢弃
-      if (arr.length === 0) throw new Error('内容非名单（无可解析域名）');
+      if (arr.length === 0) throw new Error(sfErrText('内容非名单（无可解析域名）', 'Not a domain list (no domains could be parsed)'));
       const meta = { updated: Date.now(), count: arr.length, error: '', source: src };
       await new Promise((res2) => chrome.storage.local.set({
         [PD_DOMAINS_KEY]: arr.join('\n'),   // 压成字符串落盘，省配额
@@ -2028,8 +2132,8 @@ async function fetchPhishDestroyFeed() {
       failures.push(host + ': ' + ((e && e.message) || String(e)));
     }
   }
-  const brief = failures.map(function (s) { return s.replace('Failed to fetch', '网络不可达'); }).join('；');
-  const errMsg = brief || '所有更新源均失败';
+  const brief = failures.map(function (s) { return s.replace('Failed to fetch', sfErrText('网络不可达', 'Network unreachable')); }).join(sfErrText('；', '; '));
+  const errMsg = brief || sfErrText('所有更新源均失败', 'All update sources failed');
   try {
     _pdMeta = { updated: Date.now(), count: (_pdDomains ? _pdDomains.size : 0), error: errMsg };
     await new Promise((res) => chrome.storage.local.set({ [PD_META_KEY]: _pdMeta }, res));
@@ -2297,7 +2401,7 @@ async function loadHaGeZiFilter(force) {
       const cur = await new Promise(function (r) { chrome.storage.local.get({ [HG_META_KEY]: null }, r); });
       const meta = cur[HG_META_KEY];
       if (meta && meta.updated && !(meta.error && meta.lastAttempt)) {
-        await new Promise(function (r) { chrome.storage.local.set({ [HG_META_KEY]: { updated: 0, count: 0, error: '旧版名单已被移除，请重新更新' } }, r); });
+        await new Promise(function (r) { chrome.storage.local.set({ [HG_META_KEY]: { updated: 0, count: 0, error: sfErrText('旧版名单已被移除，请重新更新', 'The legacy list was removed; please update again') } }, r); });
       }
     } catch (e) {}
   }
@@ -2364,7 +2468,7 @@ async function fetchHaGeZiFeed(variant) {
   const sources = hgFeedSources(variant);
   for (let si = 0; si < sources.length; si++) {
     const src = sources[si];
-    if (Date.now() - startedAt > 240000) { failures.push('已超过本次更新总时限（4 分钟）'); break; }
+    if (Date.now() - startedAt > 240000) { failures.push(sfErrText('已超过本次更新总时限（4 分钟）', 'Overall update time limit exceeded (4 minutes)')); break; }
     try {
       const ctrl = new AbortController();
       const to = setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, 90000);
@@ -2380,7 +2484,7 @@ async function fetchHaGeZiFeed(variant) {
       // 下载完后仍有几秒在解析置位：单独报一个阶段，避免用户以为卡在 99%
       notifyHaGeZiProgress(text.length, 0, 0, 'build');
       const built = await buildHaGeZiBloom(text);        // 边解析边置位，无排序、无 BigInt
-      if (!built.count) throw new Error('内容非名单（未解析到 ||domain^ 规则）');
+      if (!built.count) throw new Error(sfErrText('内容非名单（未解析到 ||domain^ 规则）', 'Not a domain list (no ||domain^ rules found)'));
 
       await hgIdbPut(HG_IDB_KEY, { bits: built.bits.buffer, m: built.m, count: built.count, updated: Date.now(), source: src });
       _hgBits = built.bits; _hgM = built.m; _hgCount = built.count;
@@ -2396,8 +2500,8 @@ async function fetchHaGeZiFeed(variant) {
       failures.push(h + ': ' + ((e && e.message) || String(e)));
     }
   }
-  const brief = failures.map(function (s) { return s.replace('Failed to fetch', '网络不可达'); }).join('；');
-  const errMsg = brief || '所有更新源均失败';
+  const brief = failures.map(function (s) { return s.replace('Failed to fetch', sfErrText('网络不可达', 'Network unreachable')); }).join(sfErrText('；', '; '));
+  const errMsg = brief || sfErrText('所有更新源均失败', 'All update sources failed');
   try {
     const prev = (_hgMeta && _hgMeta.updated) || 0;     // 失败保留旧位图，不推进 updated
     _hgMeta = { updated: prev, count: _hgCount, error: errMsg, lastAttempt: Date.now() };
@@ -2644,7 +2748,7 @@ async function fetchAdlFeed(id) {
   const startedAt = Date.now();
   for (let si = 0; si < cfg.sources.length; si++) {
     const src = cfg.sources[si];
-    if (Date.now() - startedAt > 180000) { failures.push('已超过本次更新时限（3 分钟）'); break; }
+    if (Date.now() - startedAt > 180000) { failures.push(sfErrText('已超过本次更新时限（3 分钟）', 'Update time limit exceeded (3 minutes)')); break; }
     try {
       const ctrl = new AbortController();
       const to = setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, 60000);
@@ -2657,7 +2761,7 @@ async function fetchAdlFeed(id) {
       const text = await res.text();
       // 兜底：镜像若返回网页（HTML）而不是名单，这里会一个字都解析不出来
       const built = await buildAdlBloom(text);
-      if (!built.count) throw new Error('内容非名单（未解析到 ||domain^ 规则）');
+      if (!built.count) throw new Error(sfErrText('内容非名单（未解析到 ||domain^ 规则）', 'Not a domain list (no ||domain^ rules found)'));
       await hgIdbPut(cfg.idbKey, { bits: built.bits.buffer, m: built.m, count: built.count, updated: Date.now(), source: src });
       st.bits = built.bits; st.m = built.m; st.count = built.count;
       const meta = { updated: Date.now(), count: built.count, bytes: text.length, error: '', source: src };
@@ -2670,8 +2774,8 @@ async function fetchAdlFeed(id) {
       failures.push(h + ': ' + ((e && e.message) || String(e)));
     }
   }
-  const brief = failures.map(function (s) { return s.replace('Failed to fetch', '网络不可达'); }).join('；');
-  const errMsg = brief || '所有更新源均失败';
+  const brief = failures.map(function (s) { return s.replace('Failed to fetch', sfErrText('网络不可达', 'Network unreachable')); }).join(sfErrText('；', '; '));
+  const errMsg = brief || sfErrText('所有更新源均失败', 'All update sources failed');
   try {
     const prev = (st.meta && st.meta.updated) || 0;      // 失败保留旧位图，不推进 updated
     st.meta = { updated: prev, count: st.count, error: errMsg, lastAttempt: Date.now() };
@@ -4988,8 +5092,8 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
         chrome.notifications.create(nid, {
           type: 'basic',
           iconUrl: chrome.runtime.getURL('icons/icon128.png'),
-          title: (msg.title || '⚠️ SilverFoxBlocker 提醒'),
-          message: (msg.message || '发现高风险站点'),
+          title: (msg.title || SFBG.t('⚠️ SilverFoxBlocker 提醒', '⚠️ SilverFoxBlocker alert')),
+          message: (msg.message || SFBG.t('发现高风险站点', 'High-risk site found')),
           priority: 1,
           requireInteraction: false
         }, function () {});
@@ -5993,10 +6097,12 @@ function sfUpdateBadgeApply(latest, local) {
     let cur = sfAutoNormTag(local);
     if (!cur) { try { cur = sfAutoNormTag((chrome.runtime.getManifest() || {}).version || ''); } catch (e) { cur = ''; } }
     const newer = !!tag && sfAutoCmpVersion(tag, cur) > 0;
-    chrome.action.setBadgeText({ text: newer ? '新' : '' });
+    // ★ 2026-11-30：徽章与悬浮提示也跟随界面语言
+    chrome.action.setBadgeText({ text: newer ? SFBG.t('新', 'NEW') : '' });
     if (newer) chrome.action.setBadgeBackgroundColor({ color: '#e5484d' });
     chrome.action.setTitle({ title: newer
-      ? 'SilverFoxBlocker：发现新版本 v' + tag + '（当前 v' + cur + '）'
+      ? SFBG.t('SilverFoxBlocker：发现新版本 v' + tag + '（当前 v' + cur + '）',
+               'SilverFoxBlocker: v' + tag + ' is available (you have v' + cur + ')')
       : 'SilverFoxBlocker' });
     return newer;
   } catch (e) { return false; }
@@ -6033,11 +6139,12 @@ function sfUpdateNotify(latest, local) {
           chrome.notifications.create('sf-upd-' + tag, {
             type: 'basic',
             iconUrl: chrome.runtime.getURL('icons/icon128.png'),
-            title: 'SilverFoxBlocker 有新版本 v' + tag,
-            message: '当前 v' + cur + '，点此打开「关于」页的更新入口（GitHub / Gitee / 蓝奏云）。',
+            title: SFBG.t('SilverFoxBlocker 有新版本 v' + tag, 'SilverFoxBlocker v' + tag + ' is available'),
+            message: SFBG.t('当前 v' + cur + '，点此打开「关于」页的更新入口（GitHub / Gitee / 蓝奏云）。',
+                            'You have v' + cur + '. Click to open the update links on the About page (GitHub / Gitee / Lanzou).'),
             priority: 1,
             requireInteraction: false,
-            buttons: [{ title: '查看更新' }]
+            buttons: [{ title: SFBG.t('查看更新', 'View update') }]
           }, function () { void chrome.runtime.lastError; });
           chrome.storage.local.set({ [SF_NOTIFIED_VER_KEY]: tag });
           console.log('[SilverFoxBlocker][更新通知] 已弹出系统通知：v' + tag);

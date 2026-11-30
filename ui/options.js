@@ -2585,7 +2585,17 @@ function formatAbsTime(ts) {
 //   `stats.recent = recent.slice(0, 30)` 封顶，这里保持一致取 30——若只取 12，
 //   等于把后台已经存下的记录白白藏掉一半；若要再多，需同时抬高后台的容量上限。
 const RECENT_SHOW_LIMIT = 30;
-const LEVEL_LABEL = { danger: '高危', warn: '可疑', safe: '放行' };
+// ★ 2026-11-30：统计图例是「高危 29」这种带数字的拼接，整串查不到词典，
+//   必须生成时就按语言取。注意不能在这里直接算 —— 本文件执行时 i18n.js 的 boot()
+//   还没跑（它在 DOMContentLoaded 里才用 localStorage 镜像定语言），写成常量会固定成中文。
+//   改为渲染时按 k 现取（loadStats 的调用点在 DOMContentLoaded 之后）。
+const LEVEL_KEYS = ['danger', 'warn', 'safe'];
+function levelLabel(k) {
+  if (k === 'danger') return sfBi('高危', 'High risk');
+  if (k === 'warn') return sfBi('可疑', 'Suspicious');
+  if (k === 'safe') return sfBi('放行', 'Allowed');
+  return k;
+}
 const LEVEL_COLOR = { danger: '#ff4d6d', warn: '#ffae42', safe: '#4be38b' };
 function loadStats() {
   if (!hasStorage()) { if ($('stWarn')) $('stWarn').textContent = 0; if ($('stBlock')) $('stBlock').textContent = 0; return; }
@@ -2610,15 +2620,15 @@ function loadStats() {
           seg.className = 'dl-seg';
           seg.style.width = (counts[k] / total * 100) + '%';
           seg.style.background = LEVEL_COLOR[k] || '#888';
-          seg.title = (LEVEL_LABEL[k] || k) + '：' + counts[k];
+          seg.title = levelLabel(k) + sfBi('：', ': ') + counts[k];
           bar.appendChild(seg);
         });
       }
     }
     const legend = $('dlLegend');
     if (legend) {
-      const items = Object.keys(LEVEL_LABEL).filter((k) => counts[k]).map((k) =>
-        '<span class="dl-lg"><i style="background:' + (LEVEL_COLOR[k] || '#888') + '"></i>' + LEVEL_LABEL[k] + ' ' + (counts[k] || 0) + '</span>'
+      const items = LEVEL_KEYS.filter((k) => counts[k]).map((k) =>
+        '<span class="dl-lg"><i style="background:' + (LEVEL_COLOR[k] || '#888') + '"></i>' + levelLabel(k) + ' ' + (counts[k] || 0) + '</span>'
       );
       legend.innerHTML = items.join('') || '<span class="dl-empty">暂无记录</span>';
     }
@@ -2635,7 +2645,7 @@ function loadStats() {
           // ★ 2026-10-15：旧版本写下的记录里 hostname 为空（字段取错位置，见 background.js
           //   updateStats 的说明）⇒ 如实显示「未记录域名」，而不是一个看着像数据的占位词。
           const host = document.createElement('span'); host.className = 'dl-host'; host.textContent = x.hostname || '未记录域名';
-          const lev = document.createElement('span'); lev.className = 'dl-lev'; lev.textContent = LEVEL_LABEL[lv] || lv;
+          const lev = document.createElement('span'); lev.className = 'dl-lev'; lev.textContent = levelLabel(lv);
           const time = document.createElement('span'); time.className = 'dl-time'; time.textContent = formatAbsTime(x.time);
           item.append(dot, host, lev, time);
           rl.appendChild(item);
@@ -2681,8 +2691,8 @@ function bindRulesIO() {
           if (Array.isArray(data.customBadDomains)) patch.customBadDomains = data.customBadDomains;
           // ★ 2026-11-23：例外名单随规则一起导出 / 导入
           if (Array.isArray(data.exceptionDomains)) patch.exceptionDomains = data.exceptionDomains;
-          if (!Object.keys(patch).length) { alert('文件中没有可导入的白名单 / 规则数据。'); return; }
-          if (!confirm('导入将覆盖当前「自定义信任域名白名单 / 自定义风险关键词 / 自定义恶意域名黑名单 / 自定义黑名单例外」四项内容，确定导入吗？')) return;
+          if (!Object.keys(patch).length) { alert(sfBi('文件中没有可导入的白名单 / 规则数据。', 'No importable allowlist or rule data was found in this file.')); return; }
+          if (!confirm(sfBi('导入将覆盖当前「自定义信任域名白名单 / 自定义风险关键词 / 自定义恶意域名黑名单 / 自定义黑名单例外」四项内容，确定导入吗？', 'Importing will overwrite all four lists: custom trusted domains, custom risk keywords, custom malicious domains, and custom blocklist exceptions. Continue?'))) return;
           // ★ 2026-11-12：导入同样要把域名名单写进 storage.local（sync 单键 8KB 会截断大名单）
           if (hasStorage()) {
             const all = Object.assign({}, patch);
@@ -2706,7 +2716,7 @@ function bindRulesIO() {
             else writeSync();
           }
         } catch (e) {
-          alert('文件解析失败，请确认是 SilverFoxBlocker 导出的 JSON 配置。');
+          alert(sfBi('文件解析失败，请确认是 SilverFoxBlocker 导出的 JSON 配置。', 'Could not parse the file. Please make sure it is a JSON configuration exported by SilverFoxBlocker.'));
         } finally {
           impFile.value = '';
         }
@@ -2778,7 +2788,7 @@ function bindDlBlacklist() {
   const btn = $('dlBlClear');
   if (!btn) return;
   btn.addEventListener('click', async () => {
-    if (!confirm('确定清空自动学习的下载黑名单吗？清空后这些域名将不再被自动拦截，需要重新学习。')) return;
+    if (!confirm(sfBi('确定清空自动学习的下载黑名单吗？清空后这些域名将不再被自动拦截，需要重新学习。', 'Clear the auto-learned download blocklist? Those domains will no longer be blocked automatically and will have to be learned again.'))) return;
     await sendBg({ type: 'sf-dl-bl-clear' });
     loadDlBlacklist();
     showToast();
@@ -3179,8 +3189,8 @@ async function init() {
           _vtEncryptFailed ? 'VirusTotal' : '',
           _gsEncryptFailed ? 'Google Safe Browsing' : '',
           _foxEncryptFailed ? 'FoxAPI' : ''
-        ].filter(Boolean).join('、');
-        alert(names + ' 的 API Key 本次加密失败，未保存。请重试；如反复失败请检查浏览器是否支持 Web Crypto（chrome-extension:// 页面默认可用）。');
+        ].filter(Boolean).join(sfBi('、', ', '));
+        alert(names + sfBi(' 的 API Key 本次加密失败，未保存。请重试；如反复失败请检查浏览器是否支持 Web Crypto（chrome-extension:// 页面默认可用）。', ': the API key could not be encrypted this time, so it was not saved. Please retry; if it keeps failing, check whether the browser supports Web Crypto (normally available on chrome-extension:// pages).'));
         return;
       }
       if (hasStorage()) {
@@ -3190,7 +3200,7 @@ async function init() {
         const done = function (err) {
           if (err) {
             console.error('[SilverFoxBlocker][设置] 保存失败：', err);
-            alert('设置保存失败：' + (err.message || err) + '（域名名单已改存本地，不受 sync 配额限制；此项可能是其它设置超限）');
+            alert(sfBi('设置保存失败：', 'Could not save settings: ') + (err.message || err) + sfBi('（域名名单已改存本地，不受 sync 配额限制；此项可能是其它设置超限）', ' (domain lists are now stored locally and are not bound by the sync quota; this item may be another setting that exceeded the limit)'));
           } else {
             showToast(); loadStats();
           }
@@ -3212,12 +3222,12 @@ async function init() {
     } catch (e) {
       // collectSettings 抛错（如 sfEncryptKey 未定义）时，明确提示而非静默失败
       console.error('[SilverFoxBlocker][设置] 保存异常：', e);
-      alert('保存设置时发生异常：' + (e && e.message || e) + '。设置未保存，请刷新设置页后重试。');
+      alert(sfBi('保存设置时发生异常：', 'An error occurred while saving settings: ') + (e && e.message || e) + sfBi('。设置未保存，请刷新设置页后重试。', '. Settings were not saved; please reload this page and try again.'));
     }
   });
 
   $('resetBtn').addEventListener('click', () => {
-    if (!confirm('确定要清空拦截统计吗？白名单与规则设置不会改动。')) return;
+    if (!confirm(sfBi('确定要清空拦截统计吗？白名单与规则设置不会改动。', 'Clear the blocking statistics? Allowlists and rule settings will not be changed.'))) return;
     if (hasStorage()) {
       // ★ 2026-11-27（v1.13.9）：一并清掉「未被规则接住」的诊断记录，避免它成为独立于统计之外的残留数据。
       chrome.storage.local.set({ stats: { warnings: 0, blocks: 0, recent: [], suspicious: [] }, sfDlUnattributed: [] }, () => { loadStats(); showToast(); });
@@ -4396,37 +4406,66 @@ function setCloudStatus(text) {
 // function cloudCountsText(w, b, bw, ignoredW, ignoredB, unchanged, pathB, pathW, source, correctN) {
 // ★ 2026-11-23：新增第 11 个参数 excN（云端例外条数）；旧的第 11 个参数 wildSuffixB 早在
 //   2026-11-22 口径合并时就已删除，这里正好占用同一个位置，调用方改动最小。
+// ★ 2026-11-30：界面语言判定 + 生成时双语。
+//   「已更新，云端黑名单 12 条（含 5 条通配），云端白名单 5 条；…」这类行由 8 个可选段拼成，
+//   组合到几十种，靠词表（整串/规则/片段）永远对不齐；只能在生成时按当前语言拼。
+//   i18n.js 在 DOMContentLoaded 里用 localStorage 镜像**同步**定语言，所以这里拿得到确定值。
+function sfIsEn() {
+  try { return !!(window.SFI18N && window.SFI18N.lang === 'en'); } catch (e) { return false; }
+}
+function sfBi(zh, en) { return sfIsEn() ? en : zh; }
+
+// 旧：function cloudCountsText(w, b, bw, ignoredW, ignoredB, unchanged, pathB, pathW, source, correctN, excN) {
+// 旧：  // 通配条目单独点出来：否则用户写完 `*web.cdn-deepseek.com` 只看到"黑名单 1 条"，
+// 旧：  // 无法判断那条到底是被当成普通域名（永不命中）还是被当成规则收录了。
+// 旧：  // 2026-11-09：路径条目（主机名/路径）同理——只对特定链接生效，必须让用户看得见。
+// 旧：  const tags = function (wild, path) {
+// 旧：    const arr = [];
+// 旧：    // 旧（2026-11-22 早先版本）：这里还区分「通配符 N 条 + 『*.』整站后缀 M 条」。
+// 旧：    //   归一化是编译细节，不该让用户面对两个数字；含 * / ? 的一律只算「通配」。
+// 旧：    // 旧：if (wild) {
+// 旧：    // 旧：  const sfx = wildSuffix;
+// 旧：    // 旧：  arr.push(sfx ? wild + ' 条通配【' + (wild - sfx) + ' 条通配符 + ' + sfx + ' 条「*.」整站后缀】' : wild + ' 条通配');
+// 旧：    // 旧：}
+// 旧：    if (wild) arr.push(wild + ' 条通配');
+// 旧：    if (path) arr.push(path + ' 条路径');
+// 旧：    return arr.length ? '（含 ' + arr.join('、') + '）' : '';
+// 旧：  };
+// 旧：  let s = '已更新' + (unchanged ? '（无变化）' : '') +
+// 旧：    '，云端黑名单' + b + '条' + tags(bw, pathB) +
+// 旧：    '，云端白名单' + w + '条' + tags(0, pathW);
+// 旧：  // 旧：if (ignoredB) s += '；已忽略黑名单 ' + ignoredB + ' 条（格式不合法或超出通配上限）';
+// 旧：  // 旧：if (ignoredW) s += '；已忽略白名单 ' + ignoredW + ' 条（格式不合法或超出通配上限）';
+// 旧：  // 2026-11-12：条数上限取消后「被忽略」只剩格式问题，文案不再提上限。
+// 旧：  if (ignoredB) s += '；已忽略黑名单 ' + ignoredB + ' 条（格式不合法）';
+// 旧：  if (ignoredW) s += '；已忽略白名单 ' + ignoredW + ' 条（格式不合法）';
+// 旧：  // 官网补录单独报一条：它既不是域名也不是路径，混进黑白条数里会让人以为名单凭空变多
+// 旧：  if (correctN) s += '；云端官网映射 ' + correctN + ' 条';
+// 旧：  // ★ 2026-11-23：云端例外同理单列 —— 它是「可推翻黑名单的放行规则」，与白名单语义不同，
+// 旧：  //   混进白名单条数会让用户以为只是普通信任域名。
+// 旧：  if (excN) s += '；云端例外 ' + excN + ' 条';
+// 旧：  // 只有走了备用通道才标注来源：默认直连时不必让用户看到技术细节
+// 旧：  if (source && source !== '云端接口') s += '（数据源：' + source + '）';
+// 旧：  return s;
+// 旧：}
 function cloudCountsText(w, b, bw, ignoredW, ignoredB, unchanged, pathB, pathW, source, correctN, excN) {
-  // 通配条目单独点出来：否则用户写完 `*web.cdn-deepseek.com` 只看到"黑名单 1 条"，
-  // 无法判断那条到底是被当成普通域名（永不命中）还是被当成规则收录了。
-  // 2026-11-09：路径条目（主机名/路径）同理——只对特定链接生效，必须让用户看得见。
+  const en = sfIsEn();
+  const sep = en ? ', ' : '、';
   const tags = function (wild, path) {
     const arr = [];
-    // 旧（2026-11-22 早先版本）：这里还区分「通配符 N 条 + 『*.』整站后缀 M 条」。
-    //   归一化是编译细节，不该让用户面对两个数字；含 * / ? 的一律只算「通配」。
-    // 旧：if (wild) {
-    // 旧：  const sfx = wildSuffix;
-    // 旧：  arr.push(sfx ? wild + ' 条通配【' + (wild - sfx) + ' 条通配符 + ' + sfx + ' 条「*.」整站后缀】' : wild + ' 条通配');
-    // 旧：}
-    if (wild) arr.push(wild + ' 条通配');
-    if (path) arr.push(path + ' 条路径');
-    return arr.length ? '（含 ' + arr.join('、') + '）' : '';
+    if (wild) arr.push(wild + sfBi(' 条通配', ' wildcard entries'));
+    if (path) arr.push(path + sfBi(' 条路径', ' path entries'));
+    if (!arr.length) return '';
+    return sfBi('（含 ' + arr.join(sep) + '）', ' (including ' + arr.join(sep) + ')');
   };
-  let s = '已更新' + (unchanged ? '（无变化）' : '') +
-    '，云端黑名单' + b + '条' + tags(bw, pathB) +
-    '，云端白名单' + w + '条' + tags(0, pathW);
-  // 旧：if (ignoredB) s += '；已忽略黑名单 ' + ignoredB + ' 条（格式不合法或超出通配上限）';
-  // 旧：if (ignoredW) s += '；已忽略白名单 ' + ignoredW + ' 条（格式不合法或超出通配上限）';
-  // 2026-11-12：条数上限取消后「被忽略」只剩格式问题，文案不再提上限。
-  if (ignoredB) s += '；已忽略黑名单 ' + ignoredB + ' 条（格式不合法）';
-  if (ignoredW) s += '；已忽略白名单 ' + ignoredW + ' 条（格式不合法）';
-  // 官网补录单独报一条：它既不是域名也不是路径，混进黑白条数里会让人以为名单凭空变多
-  if (correctN) s += '；云端官网映射 ' + correctN + ' 条';
-  // ★ 2026-11-23：云端例外同理单列 —— 它是「可推翻黑名单的放行规则」，与白名单语义不同，
-  //   混进白名单条数会让用户以为只是普通信任域名。
-  if (excN) s += '；云端例外 ' + excN + ' 条';
-  // 只有走了备用通道才标注来源：默认直连时不必让用户看到技术细节
-  if (source && source !== '云端接口') s += '（数据源：' + source + '）';
+  let s = sfBi('已更新', 'Updated') + (unchanged ? sfBi('（无变化）', ' (no changes)') : '') +
+    sfBi('，云端黑名单', ', cloud blocklist: ') + b + sfBi('条', ' entries') + tags(bw, pathB) +
+    sfBi('，云端白名单', ', cloud allowlist: ') + w + sfBi('条', ' entries') + tags(0, pathW);
+  if (ignoredB) s += sfBi('；已忽略黑名单 ', '; ignored blocklist entries: ') + ignoredB + sfBi(' 条（格式不合法）', ' (malformed)');
+  if (ignoredW) s += sfBi('；已忽略白名单 ', '; ignored allowlist entries: ') + ignoredW + sfBi(' 条（格式不合法）', ' (malformed)');
+  if (correctN) s += sfBi('；云端官网映射 ', '; cloud official-site mappings: ') + correctN + sfBi(' 条', ' entries');
+  if (excN) s += sfBi('；云端例外 ', '; cloud exceptions: ') + excN + sfBi(' 条', ' entries');
+  if (source && source !== '云端接口') s += sfBi('（数据源：', ' (source: ') + source + (en ? ')' : '）');
   return s;
 }
 // 名单里含路径的条目数（`主机名/路径` 形式；通配条目单独统计）
@@ -4534,10 +4573,15 @@ function refreshCloudListStatus() {
     renderCloudDropDetail(mw, mb, strayWhiteEntries);
     // 同步时间放在 title 里：正文只保留用户要的那句，鼠标悬停仍能看到上次同步时刻
     if (t) {
-      const srcs = [];
-      if (mw && mw.source && mw.source !== '云端接口') srcs.push('白名单 ' + mw.source);
-      if (mb && mb.source && mb.source !== '云端接口') srcs.push('黑名单 ' + mb.source);
-      el.title = '上次同步 ' + formatAbsTime(t) + (srcs.length ? '（备用通道：' + srcs.join('；') + '）' : '');
+      // ★ 2026-11-30（无头审计）：整句是「上次同步 + 时间 + 备用通道」现拼的，
+      //   属性没法靠后置替换（整串查不到词典），改为生成时双语。
+      const srcsZh = [], srcsEn = [];
+      if (mw && mw.source && mw.source !== '云端接口') { srcsZh.push('白名单 ' + mw.source); srcsEn.push('Allowlist ' + mw.source); }
+      if (mb && mb.source && mb.source !== '云端接口') { srcsZh.push('黑名单 ' + mb.source); srcsEn.push('Blocklist ' + mb.source); }
+      el.title = sfBi(
+        '上次同步 ' + formatAbsTime(t) + (srcsZh.length ? '（备用通道：' + srcsZh.join('；') + '）' : ''),
+        'Last synced ' + formatAbsTime(t) + (srcsEn.length ? ' (fallback channel: ' + srcsEn.join('; ') + ')' : '')
+      );
     }
   });
 }
@@ -4862,7 +4906,17 @@ async function updateCloudLists(btn) {
     const A = (typeof window !== 'undefined' && window.SF_ANALYZER) || null;
     if (!A || typeof A.wildHelpLines !== 'function') return;
     const block = function (kind) {
-      return '<br><b>当前生效策略</b>：' + A.wildHelpLines(kind).join(' ');
+      // ★ 2026-11-30：这几行是 analyzer 里生成的中文说明（含通配语义细节），
+      //   走设置页词典逐行翻译；译不出的行原样保留（宁可留中文，也不产出半句英文）。
+      // ★ 2026-11-30（无头审计）：原来把 4~5 行 join(' ') 成**一个文本节点**再插进 DOM。
+      //   本页脚本执行时语言往往还没从 storage 读回来（SFI18N.lang 仍是 zh），于是先插了中文；
+      //   等语言生效，观察器只能按「整节点」查词典，而这个长串从来不在词典里 → 整块留中文。
+      //   现在每行包一个 <span>，观察器就能逐行命中。
+      const lines = A.wildHelpLines(kind).map(function (l) {
+        const t = (window.SFI18N && SFI18N.t) ? SFI18N.t(l) : l;
+        return '<span class="wline">' + t + '</span>';
+      });
+      return '<br><b>' + sfBi('当前生效策略', 'Active policy') + '</b>' + sfBi('：', ': ') + lines.join(' ');
     };
     const jobs = [
       ['hxewy5k5Ol9hGfa8FSKkjc', 'customWhite', false],   // 自定义白名单 hint

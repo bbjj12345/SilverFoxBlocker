@@ -31,7 +31,7 @@ SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(SRC)
 
 DIRS = ['_locales', 'content', 'fonts', 'icons', 'rules', 'ui']
-FILES = ['background.js', 'crypto-helper.js', 'LICENSE', 'manifest.json',
+FILES = ['background.js', 'background-i18n.js', 'crypto-helper.js', 'LICENSE', 'manifest.json',
          'PRIVACY.md', 'README.md', 'sponsors.json']
 OUT_DIR = os.path.join(ROOT, 'Release', 'SilverFoxBlocker')
 
@@ -43,6 +43,27 @@ JS_SCAN = ['background.js', 'content/content.js', 'ui/options.js',
 def load_manifest():
     with io.open(os.path.join(SRC, 'manifest.json'), 'r', encoding='utf-8') as f:
         return json.load(f)
+
+
+def check_imports():
+    """核对 background.js 的 importScripts 清单。
+
+    这一层是 2026-11-30 补的：加 background-i18n.js 时漏进 FILES，
+    包能打出来、manifest 也不报错，但 service worker 一启动 importScripts
+    就抛异常 —— 整个后台直接不工作（通知、下载拦截、名单同步全没了）。
+    """
+    p = os.path.join(SRC, 'background.js')
+    src = io.open(p, encoding='utf-8').read()
+    bad = []
+    for m in re.finditer(r"importScripts\(([^)]*)\)", src):
+        for name in re.findall(r"'([^']+)'", m.group(1)):
+            in_dirs = any(name.startswith(d + '/') for d in DIRS)
+            if not os.path.exists(os.path.join(SRC, name)):
+                bad.append(name + '（磁盘上不存在）')
+            elif name not in FILES and not in_dirs:
+                # 文件在磁盘上，但既不在 FILES 也不在整目录打包的 DIRS 里 → 包里没有它
+                bad.append(name + '（未列入 FILES/DIRS）')
+    return bad
 
 
 def check_deps(manifest):
@@ -130,6 +151,12 @@ def main():
         raise SystemExit('manifest 含 background.scripts —— 这是 Firefox 线的写法，Chromium 会报错')
     if 'browser_specific_settings' in m:
         raise SystemExit('manifest 含 browser_specific_settings —— 这是 Firefox 线专属字段')
+
+    badimp = check_imports()
+    if badimp:
+        for name in badimp:
+            print('  ✗ importScripts 引用的脚本没进包：%s' % name)
+        raise SystemExit('importScripts 自检失败：缺文件的后台会整段起不来，拒绝打包')
 
     missing = check_deps(m)
     if missing:

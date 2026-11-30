@@ -1,6 +1,8 @@
 # SilverFoxBlocker
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v1.16.12**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+**语言 / Language:** 简体中文（本页）· [English ↓](#english)
+
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v1.17.12**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 37 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单手动同步（Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口。
 
@@ -16,6 +18,38 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v1.16.12**，以 `m
 > 特此致谢二位，本改良版同样以 MIT License 发布。
 
 ---
+
+---
+
+## 🆕 本次更新：全界面中英双语（v1.17.12） / Full bilingual UI
+
+**中文**
+
+本版只改「显示」，不改判定逻辑、网络请求、权限与存储：**每一处会显示文字的地方现在都能切换成英文**。
+
+- **四层语言层各就各位**：后台（系统通知、威胁情报结论句、工具栏徽章与悬浮提示）、页面内（横幅 / 拦截浮层 / 确认条 / 轻提示 / toast）、检测引擎的逐条理由（37 个维度的 `detail` 文案），以及设置页与弹窗（词典 + 生成时双语 + 正则规则三层）。
+- **威胁情报细项全量双语**：VirusTotal（含逐引擎检出与「可能是误报」分级结论）、URLhaus（来源 / 查询目标 / 在线恶意 URL / 历史记录 / 威胁类型 / 最近记录 / 监控状态 / 来源标签 / 匹配值 / 说明）、NetAPI（结论与理由标签）、Google Safe Browsing 的长结论句。
+- **弹窗与 toast 不再有中文残留**：下载拦截浮层、下载器接管浮层（迅雷 / IDM 等）、高危可执行文件「暂停 + 询问」确认条、放行轻提示、正在分析横幅、云端名单已更新横幅、「加入黑名单」确认卡。
+- **设置页补齐遗漏**：37 组权重控件的 `title` / `aria-label`、通配策略说明、名单同步与云端同步的状态行、9 个原生 `alert` / `confirm` 对话框、导入导出提示。
+- **排版与语言联动的小修**：英文下不再用 `break-all` 把域名拆成碎字；孤立的全角括号 / 冒号自动转半角；行内元素之间自动补空格；权重标题改用「维度名 + weight」现拼。
+- **失败路径也译了**：社区名单 / 云端名单更新的错误原因（网络不可达、内容不是名单、超时、旧版名单已被移除等）跟随界面语言，不再出现「英文界面里中文报错」；工具栏「新」字红点在英文下显示 NEW。
+- **怎么切**：设置页左上角的「中文版本 / English Version」。切换后需要刷新已经打开的旧页面（扩展会在切换时提示）。
+
+**不变量**：不新增权限、不新增网络请求、不新增第三方、不新增存储键，检测与拦截结果完全不变；中文界面的文案与此前逐字一致。
+
+**English**
+
+This release changes **presentation only** — detection logic, network requests, permissions and storage are untouched. Every user-visible string can now be shown in English.
+
+- **Four language layers**: background (system notifications, threat-intel verdicts, toolbar badge and tooltip), in-page UI (banners, block overlays, confirm bars, allow notes, toasts), the per-reason text of all 37 weighted detection dimensions, and the settings/popup pages (dictionary + generation-time bilingual text + regex rules).
+- **Threat intel in full**: VirusTotal (per-engine hits and the tiered "likely a false positive" verdicts), URLhaus (source / query target / online malicious URL / history / threat type / last seen / monitoring status / source tags / matched value / notes), NetAPI (verdict and reason labels), Google Safe Browsing.
+- **Overlays and toasts**: download-block overlay, download-manager overlay (Thunder / IDM), the "paused — ask once" bar for risky executables, the allow note, the analysing banner, the cloud-list-updated banner and the add-to-blocklist confirmation card.
+- **Settings page**: `title` / `aria-label` on all 37 weight controls, wildcard help text, list and cloud sync status lines, nine native `alert` / `confirm` dialogs, import/export messages.
+- **Typography**: no more `break-all` shredding domains in English; isolated full-width brackets and colons are converted to half-width; spacing is inserted around inline elements; weight headings are rebuilt as "name + weight".
+- **Failure paths too**: error reasons from community/cloud list updates (network unreachable, not a domain list, timed out, legacy list removed, …) follow the UI language, and the toolbar "new version" badge reads NEW.
+- **How to switch**: "中文版本 / English Version" at the top-left of the Settings page; refresh already-open pages afterwards (the extension prompts you).
+
+**Unchanged**: no new permissions, no new requests or third parties, no new storage keys; verdicts are identical, and the Chinese UI is word-for-word what it was.
 
 ## ✨ 功能
 
@@ -186,6 +220,34 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v1.16.12**，以 `m
 - **说明页「返回上一页」回到原标签页（2026-11-28）**：说明页由后台 `chrome.tabs.create` 打开、总是排在最右侧，旧实现只做 `window.close()`，Chrome 关掉它以后会把焦点交给**左邻**（也就是打开前的最后一个标签页），于是「返回上一页」实际只是「关掉说明页」。现在后台在开页时记下「新标签页 id → 来源标签页 id」（`storage.session` 的 `sfReturnTabs`，最多 20 条、点一次消费一条），点返回时由后台**先激活来源标签页、再关掉说明页**，焦点就落回触发拦截的那个页面（跨窗口时连来源窗口一起提到前台）；给新标签页补的 `openerTabId` 让手动 Ctrl+W 关闭时也优先回到来源页。来源页已被关掉、或本页是手动粘贴地址打开时，自动退回旧的本地关闭路径，不会出现「点了没反应」的死按钮。来源 tabId 由 `sender.tab.id` 取得，**没有为这件事新增任何权限**。回归用例见 `tools/test-return-tab.js`。
 - **自动检查更新 / 自动更新（2026-11-28）**：关于页「版本」「云端名单更新」两行右侧各有一枚开关，**默认都开**，改动即时写进 `storage.sync`（`autoCheckUpdate` / `autoCloudUpdate`），不用点「保存设置」。打开时后台用 `chrome.alarms` 每 **6 小时**查一次 `api.github.com` 的公开 release tag，有新版本只在工具栏图标标一个「新」并把结果记进 `storage.local.sfAutoUpdate`（关于页据此提示，点「检查更新」仍可手动确认）。**两条检查路径（手动按钮 / 后台闹钟）现在共用 `sfAnnounceNewVersion()`**：查到新版本就弹同一个「发现新版本」窗，窗里给出最新版本号、当前版本号与两个按钮——「立即更新」不打开新标签页，而是在本页切到「关于」并把「版本更新」行滚进视野、高亮两次（GitHub / Gitee / 蓝奏云三个下载入口都在那一行）；「稍后」只关窗，且**只在本次页面加载内记住**（内存变量，不写盘）——同一页内的子页切换不会重复弹，但刷新 / 关掉重开 / 再开一个设置页标签会再提醒一次，直到你真的装上新版；手动点「检查更新」则任何时候都会弹（那是用户主动要的）；打开设置页时会先显示约 0.5~2.2 秒的「正在检查更新……」伪横幅（顶部胶囊 + 透明挡板，只挡鼠标、按 Esc 可立刻撤掉），把「用户已经点了一半」这个窗口让过去，避免弹窗正好砸进操作中间；若弹窗该出现时用户正在输入框里打字，会挂起到失焦后再弹（最多等 6 秒，那一档不抢焦点）；浏览器启动时若距上次成功检查已超过周期的 90%，会先补跑一次（失败不记时间戳，下个周期继续补），与 2 分钟后的首声闹钟靠「上次成功时间 + 单轮锁」去重，不会连发两轮；每 **24 小时**从云端接口同步一次黑白名单 / 官网映射 / 云端例外，走的是与手动同步**同一套清洗规则**（后台直接复用 `rules/analyzer.js` 与 `rules/iocs.js`，不再另洗一遍），两份名单同时成功才写盘，失败整轮跳过。这是本扩展唯一不等点击就发起的周期请求，关掉开关即不再发起（不新增权限，仍为 7 项 API + `<all_urls>`）。回归用例见 `tools/test-auto-update.js`。
 - **检查到更新时发送系统通知（2026-11-29）**：关于页「版本」行右侧在「自动检查更新」下面多了一枚独立开关（`storage.sync.notifyOnUpdate`，**默认关**）。它不是「查不查」的问题，而是「查到之后要不要叫你」：打开后，无论后台闹钟还是手动点「检查更新」，只要查到比当前更新的版本，就用 `chrome.notifications` 在系统右下角弹一条通知（标题写最新版本号、正文写当前版本号，带一个「查看更新」按钮），点通知或按钮只打开本机「关于」页并把「版本更新」行滚进视野、闪两下。**同一版本只提醒一次**（`storage.local.sfNotifiedVersion`），6 小时一轮的检查不会反复打扰；装上该版本后这条记录自然失效。关掉开关一条都不弹，也不写这个键。另外修掉了工具栏「新」字红点：此前它只写在「这一轮查成功」的那一刻，而检查有闸门（未到点跳过）、扩展在 `chrome://extensions` 里点「重新加载」又会把徽标清空 —— 于是出现「明明查到 v1.14.10，红点却不见了」。现在徽标只有一个出口 `sfUpdateBadgeApply()`，另加一个**不联网**的 `sfUpdateBadgeRestore()`（只读 `sfAutoUpdate` 缓存、按当前真实版本重算），worker 每次唤醒 / 闹钟被闸门跳过 / 设置页问一句时都会调一次，红点不再依赖「刚好跑成功」。回归用例见 `tools/test-update-badge.js`。- **远程代码**：不加载任何远程脚本；云端名单、社区名单都只是数据（域名字符串），经清洗校验后才生效，不会 `eval`。
+- **界面语言（中文 / English，2026-11-30）**：设置页左侧边栏「明暗模式（颜色）」控件**上方**新增「中文版本 / English Version」两枚按钮，默认中文。点击另一项会写入 `storage.sync.uiLang` 并**强制刷新设置页**（不原地重译，避免整页出现「一半中文一半英文」的过渡态）；刷新完成后用**切换后的语言**弹一次提示：「请刷新已打开的旧页面，以在旧页面上切换语言」。实现上，界面文案仍以中文书写，`uiLang=en` 时由**三套语言层**按同一个键替换：
+
+| 层 | 覆盖范围 | 文件 |
+|---|---|---|
+| `ui/i18n.js` | 设置页、弹出窗、说明页（`no-correct-site`） | 词典 `ui/i18n-en.js`（约 690 条） |
+| `content/i18n-content-engine.js` | 网页内的拦截弹窗、警告横幅、提示条、toast | 词典 `content/i18n-content.js`（约 280 条 + 12 条规则） |
+| `background-i18n.js` | 系统通知（暂停可执行文件、新版本） | 内联两条文案 |
+
+三套都用同一个 `storage.sync.uiLang`，切换语言后新开的页面立即生效。每套词典都分三层：**整串**（精确命中）、**规则**（`共 3 条`、`拦截 12 次`、`命中 3 项风险特征（风险分 60 / 阈值 50）` 这类只在中间插数字或域名的整句）、**拼接**（`发送失败：` + `网络错误` 这种用 `+` 拼起来的半句）。拼接层只在「片段与余下部分都能译出」时才拼，任何一半译不出就整条保留中文——既不会产出「Total 3 条」这类坏文本，也不会出现「Send failed: 网络错误」的中英夹杂。设置页的 `data-title` / `data-desc`（侧栏菜单名与页头副标题就存在这两个属性里）也在翻译范围内；`data-target`、`data-v` 这类逻辑值一律不碰。`chrome.i18n` 只负责商店与浏览器里显示的扩展名/描述（`_locales/en`）。
+
+> 2026-11-30 修正：此前的语言按钮**点了没有任何反应**——`ui/i18n.js` 里的 `lang` 变量漏了声明，在 `'use strict'` 下 `lang = v` 直接抛 `ReferenceError`，读语言设置的回调在第一行就中断，于是「不翻译、按钮不响应、弹窗不出」全都发生了。现已补上声明，并为「读不到扩展存储」加了不刷新、只弹提示的兜底（避免刷新死循环）。新增 `tools/test-i18n-dom.js`：用 jsdom 真加载设置页、真派发点击，验证「点英文 → 写 storage → 刷新 → 整页英文 → 弹一次提示 → 点中文切回」全链路；库未安装时自动跳过。
+>
+> 2026-11-30 第二批修正：语言按钮能用了，但**页面还是半中半英**——`MutationObserver` 的节流只保留了「第一个」变更节点。一次 `nav.innerHTML = …` 会产生几十条 mutation，结果只有一条文本节点被翻译，侧栏「检测拦截/防护统计/关于」、页头副标题、底部「防护中」全都留在中文。现在改为队列累积（超过 40 个节点直接整页重扫）。同时补上此前漏掉的两类文案：① `data-title` / `data-desc`（页头副标题的源头）；② 内容脚本的浮层/横幅/toast 与系统通知（新增上面的两个文件）。测试补到 33 + 37 + 11 条，并新增 `tools/test-i18n-content.js`（jsdom 真渲染浮层，断言「渲染后剩余中文字符为 0」）。
+>
+> 2026-11-30 第三批修正：**语言与个性化彻底解耦 + 剩余中文清零**。
+> ① `ui/theme-mode.js` 的点击处理原先用 `closest('.mode-btn')`，而语言按钮为了复用样式也带这个类（但没有 `data-mode`），
+> 于是点「English Version」会被当成点颜色按钮：`save(null)` → `norm(null)` = `dark`，既立刻刷成黑暗，又把 `colorMode` 写进 storage，刷新也回不去。
+> 现在只认 `.mode-btn[data-mode]`，语言按钮的点击完全归 `ui/i18n.js`。
+> ② `MutationObserver` 增加 `attributes` 监听（只限那六个展示属性）——`options.js` 会重写一批 `placeholder` / `title`，只监听子节点的话它们永远留在中文。
+> ③ 检测维度的名称与说明、六类名单的依据文案放在 `rules/analyzer.js`，新增 `tools/i18n_analyzer.json` 让设置页与网页浮层**共用同一张表**（共 112 条）。
+> ④ 被行内 `<code>` 切开的单字连接词（「与 / 或」）与全角冒号走 `_glue` 精确替换；`权重 60`、`拦截 16 次 · 最近 … · 来源页 …`、`本地名单已更新：…（共 N 条域名）`、`作者/合作者 …` 走正则规则。
+> ⑤ 「已更新，云端黑名单 12 条…」这类由 8 个可选段拼成、组合几十种的状态行，改为**生成时按语言拼**（`sfIsEn()` / `sfBi()`）；
+> 为此 `ui/i18n.js` 在 `localStorage` 写一份语言镜像，重载后先同步定语言，同一帧里的 `options.js` 才能拼对。
+> ⑥ 内容脚本补 26 条规则：自动学习黑名单的 toast（`🔎 已记录分发域名：…`）、暂停/拦截下载的提示、社区名单横幅（OpenPhish / PhishDestroy / HaGeZi）。
+> ⑦ 威胁情报横幅的结论句（VirusTotal 三档、URLhaus、NetAPI）由后台生成，改走 `SFBG.t(zh, en)` 双语。
+> 新增 `tools/test-theme-lang.js`（12 条，jsdom 真派发点击，断言「点语言按钮不写 colorMode、颜色不变」）；
+> 另外用 jsdom 真加载 `options.html` / `popup.html`（真跑 `options.js` / `popup.js`）做了一次全页审计：渲染后只剩 6 处中文，
+> 分别是语言按钮自己的「中文版本」、两个 `.bat` 文件名、品牌名、代码示例「桶.区域.平台」和双语 `aria-label`。
 
 ---
 
@@ -351,7 +413,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v1.16.12.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v1.17.12.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -655,3 +717,172 @@ curl -s -H "X-API-Key: $LIST_API_KEY" https://api.silverfoxblocker.dpdns.org/hea
 原算法与部分规则来自 [Lolitide/VirusDetector](https://github.com/Lolitide/VirusDetector)，其上游 SilverFox Guard 由 [@yinbo345](https://github.com/yinbo345) 维护，均以 MIT License 发布。
 本仓库同样以 MIT License 发布，详见 [LICENSE](./LICENSE)。
 版权声明：Copyright (c) Lolitide, yinbo345, bbjj12345。
+
+---
+
+# English
+
+<sub>[← 返回中文](#silverfoxblocker)</sub>
+
+This is the English reference for the same build. The Chinese text above is the authoritative engineering record — it also documents the optional Cloudflare Worker, the test suite and the release checklist. This section covers everything a user, a reviewer or a store listing needs, and it is updated on every release.
+
+## Overview
+
+SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a separate build in `SilverFoxBlocker_for_FireFox`). It detects and blocks phishing sites, impersonated official websites and malicious download entry points associated with the "Silver Fox" (银狐 / 游蛇) trojan family.
+
+**All detection, scoring, list matching and blocking run on your device.** The extension works without any online service. The features that do use the network are either switched off by default, require a click, or are two maintenance jobs with their own switches (checking for a newer version, keeping the author-maintained list current).
+
+| Item | Value |
+|---|---|
+| Current version | v1.16.12 (`manifest.json` is the source of truth) |
+| Platforms | Chrome / Edge, Manifest V3 |
+| Permissions | 7 API permissions + host access to all sites |
+| Detection | 37 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
+| Accounts | none — there is nothing to sign in to |
+| Telemetry / analytics / ads | none |
+| Remote code | none; `script-src 'self'` is enforced by the CSP |
+| Data sent to the developer | only what you explicitly submit through the feedback or list-report buttons |
+| License | MIT |
+
+## What it does
+
+| Module | What you get | Default | Network |
+|---|---|---|---|
+| **Local detection engine** | 37 independently switchable, individually weighted signals: domain impersonation (333 brand keywords, matched by exact hit, edit distance, letter shuffling, character insertion, fragment concatenation and digit look-alikes), missing, stolen or forged ICP filing numbers, domain age, code-engineering traces, AI-generation traces, cross-domain links, double extensions, password-protected archives, NOAH delivery components, runtime link resolution, fake update prompts, phishing wording, plus eight "lure to download / grey-market promotion" signals (placeholder download buttons, scripted download endpoints, one installer shared across platforms, download links rewritten at runtime, brand impersonation that claims official status, malformed filing numbers, criminal-infrastructure fingerprints, anti-developer / anti-review behaviour). Output: a risk score with a per-signal explanation | on | no |
+| **Verdict and response** | Three levels (safe / suspicious / dangerous). Depending on the level: top banner, warning overlay, **all download and outbound links on the page disabled**, system notification. Blocks download entries on any element (`a`, `button`, `div`), including `window.open`, `a.click`, `blob:`, `location` redirects, `meta refresh` and `Content-Disposition: attachment` auto-downloads. The overlay offers three exits: leave the site / continue browsing (downloads stay blocked) / **go to the correct official site** | on | no |
+| **Analysis gate (deny before verdict)** | While a verdict is pending, downloads from that page are held: entries already in the browser's download list are **paused** (they stay visible, marked paused — not cancelled) and page-level download entries are greyed out. A safe verdict resumes the very same download; a dangerous verdict cancels and erases it; a timeout (11 s) leaves it paused for you to resume or delete. Works independently of the "automatically block downloads" switch. SPA route changes (`pushState`) restart the gate and discard late verdicts from the previous route | on | no |
+| **Download authorisation** | High-risk files (exe / msi / zip / dmg / cloud-drive) lose allow-list exemptions. A download that starts without a matching real user click is paused and a non-blocking bar appears with *keep blocking* / *continue*; continuing resumes the same entry (file name and Referer preserved). One confirmation covers that page until it reloads, and the **first** executable download on each site needs one confirmation per site (keyed by registrable domain, kept 180 days locally). Downloads released as genuine user intent get a 10-second corner notice | on | no |
+| **Six lists and three exception layers** | Cloud / built-in / custom, each with an allow and a block version. **Any blocklist beats any allowlist.** Three exception layers (cloud / built-in / custom) can override the blocklist of their own tier. Supports domain entries, `*` and `?` wildcards within a label, and `domain/path` entries | built-in lists on | no (matching is local) |
+| **Cloud allow/block list** | "Sync list from cloud" on the About page pulls the author-maintained list. The Worker reads GitHub first and falls back to Gitee; the extension falls back through GitHub raw → six public mirrors → Gitee raw. An "auto update" switch (on by default) syncs once a day; turn it off and only the manual button remains | auto sync on (24 h) | yes, when it runs |
+| **Threat intelligence (optional)** | VirusTotal, URLhaus, NetAPI and Google Safe Browsing; a hit adds evidence to the banner, and VirusTotal results can be expanded per engine. FoxAPI (the author's Silver Fox trust list) does not render a banner and only contributes to local scoring | off | yes, once enabled |
+| **Community blocklists (optional)** | OpenPhish, PhishDestroy, HaGeZi TIF, uBlock Origin – Badware risks and Dandelion Sprout, refreshed daily and matched locally; the last three are stored as Bloom-filter bitmaps | off | yes, once enabled |
+| **Rescue tools** | Guided official downloads for 360 System Rescue, Huorong anti-rootkit, Kaspersky KVRT, AdwCleaner, SoftcnKiller and SilverFoxCleaner, plus step-by-step hosts repair and memory-integrity notes | available | yes, on click |
+| **Statistics and interface** | Blocked / warned counters, recent events, per-site scores; four appearance modes (dark / light / follow system / inverted system), five colour schemes, custom theme import, background image, font scaling; rules and lists can be exported to JSON or imported from another user's export | on | no |
+| **Feedback** | Prefilled GitHub / Gitee issue, e-mail feedback through the author's Worker, and sending your custom lists to the author | click required | yes, on click |
+| **Updates** | Four-step update check (GitHub direct → `api.github.com` → public mirror → Gitee), and three download routes (GitHub / Gitee / Lanzou). An "auto check for updates" switch (on by default, every 6 h) and a "notify me when an update is found" switch (off by default, one reminder per version). Manual and automatic checks share the same verdict and the same dialog | auto check on (6 h) | yes, when it runs |
+
+## How detection works
+
+1. The content script is injected at `document_start` on every http(s) page.
+2. It collects the domain, the visible text, script and link structure, download targets, redirects, iframe behaviour and hidden-resource indicators, and scores them against the built-in library in `rules/iocs.js`.
+3. The analyser in `rules/analyzer.js` combines signals, applies combination upgrades (several weak signals can escalate the verdict) and consults the six lists.
+4. Official and trusted domains suppress false positives; unknown domains with several impersonation signals escalate quickly.
+5. The verdict is passed to the background service worker, which enforces the download gate and the per-site confirmation.
+
+The scoring engine is derived from [@Lolitide](https://github.com/Lolitide)'s VirusDetector (MIT) and this repository is a derivative of [@yinbo345](https://github.com/yinbo345)'s SilverFox Guard 1.6.3 (MIT), extended with weighted scoring, combination upgrades, automatic-download racing protection and redirect-chain tracking.
+
+## Allowing a site that was wrongly blocked
+
+There are three different mechanisms, and they are not interchangeable:
+
+| You want to… | Use | Effect |
+|---|---|---|
+| Tell the extension "this domain is fine" | Settings → Rules & lists → **custom trusted domains (allowlist)** | The analyser stops scoring it. It does **not** override a blocklist hit |
+| Override a specific blocklist entry | Settings → Rules & lists → **custom blocklist exception** | Cancels one blocklist entry without trusting the whole domain |
+| Override a cloud or built-in blocklist entry | Report it, or wait for a cloud exception | Only the author can issue cloud exceptions; built-in entries are fixed in the next release |
+
+If a download is blocked by the per-site first-download confirmation rather than by the analyser, confirming once is enough and the site will not be asked again for 180 days.
+
+## Interface language
+
+The settings page has a two-button switch, `中文版本` / `English Version`, directly above the appearance (colour) controls in the left sidebar. Chinese is the default. Pressing the other button stores `uiLang` in `storage.sync` and **force-reloads the settings page** rather than re-translating in place, so the page never shows a half-translated state; once it reloads, a modal in the newly selected language asks you to refresh any pages you already had open so they pick the language up too.
+
+How it works: the UI is still authored in Chinese, and when `uiLang` is `en` three language layers swap it, all keyed on the same storage entry:/n/n| Layer | Covers | File |
+|---|---|---|
+| `ui/i18n.js` | settings page, popup, the `no-correct-site` page | dictionary `ui/i18n-en.js` (~690 entries) |
+| `content/i18n-content-engine.js` | in-page block dialogs, warning banners, hint bars, toasts | dictionary `content/i18n-content.js` (~280 entries + 12 rules) |
+| `background-i18n.js` | system notifications (paused executable, new version) | two inline strings |
+
+Each dictionary works in three passes: **whole strings** (exact match), **rules** for sentences that only interpolate a number or a domain (`共 3 条`, `拦截 12 次`, `命中 3 项风险特征（风险分 60 / 阈值 50）`), and **fragments** for halves concatenated with `+` (`发送失败：` + `网络错误`). A fragment pair is joined only when both the fragment and the remainder translate; otherwise the whole line stays in Chinese — so you get neither `Total 3 条` nor `Send failed: 网络错误`. The settings page also translates `data-title` / `data-desc` (the sidebar labels and page-header subtitles live there); logic values such as `data-target` and `data-v` are never touched. `chrome.i18n` is used only for the name and description shown by the browser and the store (`_locales/en`).
+
+> Fixed 2026-11-30: the language buttons did nothing at all. `lang` in `ui/i18n.js` was never declared, so under `'use strict'` the assignment threw `ReferenceError` and the settings callback aborted on its first line — no translation, no button response, no modal. The declaration is now in place, and a missing-storage case shows a message instead of reloading (which would have looped forever). `tools/test-i18n-dom.js` now loads the real settings page in jsdom, dispatches real clicks, and checks the whole round trip (English → storage write → reload → English page → one-shot modal → switch back); it skips itself when jsdom is not installed.
+>
+> Second fix, 2026-11-30: the buttons worked, but the page stayed half English and half Chinese. The `MutationObserver` throttle kept only the **first** changed node, so a single `nav.innerHTML = …` (dozens of mutations) translated exactly one text node — the sidebar (Detection and blocking / Protection statistics / About), the page-header subtitle and the “Protected” footer all stayed Chinese. It now queues every node in the batch and re-scans the whole page past 40. Two gaps were closed at the same time: `data-title` / `data-desc` (where the header subtitle comes from) and the content-script overlays, banners, toasts and system notifications (the two new files above). `tools/test-i18n-content.js` renders real overlay HTML in jsdom and asserts zero Chinese characters remain.
+>
+> Third fix, 2026-11-30: **language fully decoupled from appearance, remaining Chinese cleared**.
+> (1) `ui/theme-mode.js` used `closest('.mode-btn')` for clicks, and the language buttons carry that class only to reuse the styling (with no `data-mode`).
+> Clicking “English Version” was therefore treated as a colour click: `save(null)` → `norm(null)` = `dark`, which repainted the UI dark *and* wrote `colorMode` to storage, so reloading did not help.
+> It now only reacts to `.mode-btn[data-mode]`; language clicks belong to `ui/i18n.js` alone.
+> (2) The `MutationObserver` now also watches `attributes` (limited to the six display attributes) — `options.js` rewrites several `placeholder` / `title` values after first paint, which previously stayed Chinese forever.
+> (3) Detection signal names/descriptions and the six list-reason texts live in `rules/analyzer.js`; the new `tools/i18n_analyzer.json` (112 entries) feeds **both** the settings page and the in-page overlay.
+> (4) Single-character connectors split out by inline `<code>` (“与 / 或”) and the full-width colon are handled by an exact-match `_glue` table; `权重 60`, `拦截 16 次 · 最近 … · 来源页 …`, `本地名单已更新：…（共 N 条域名）` and `作者/合作者 …` are regex rules.
+> (5) Status lines built from eight optional segments (dozens of combinations), such as “已更新，云端黑名单 12 条…”, are now **composed in the current language at generation time** (`sfIsEn()` / `sfBi()`).
+> For that, `ui/i18n.js` keeps a `localStorage` language mirror so the language is known synchronously after a reload, before `options.js` builds its strings.
+> (6) The content script gained 26 rules: the auto-learned blocklist toast (`🔎 已记录分发域名：…`), pause/block notices and the community-list banners (OpenPhish / PhishDestroy / HaGeZi).
+> (7) Threat-intel verdict sentences (all three VirusTotal tiers, URLhaus, NetAPI) are produced in the background and now go through `SFBG.t(zh, en)`.
+> New `tools/test-theme-lang.js` (12 assertions, real clicks in jsdom) pins “clicking a language button never writes `colorMode` and never changes the palette”.
+> A full-page jsdom audit (loading the real `options.html` / `popup.html` and running `options.js` / `popup.js`) leaves six Chinese fragments: the “中文版本” label itself, two `.bat` filenames, the upstream author's name, the `桶.区域.平台` code sample, and the bilingual `aria-label`.
+
+## Install
+
+- **Developer mode:** open `chrome://extensions` (or `edge://extensions`) → enable Developer mode → *Load unpacked* → select this folder.
+- After changing code, press *Reload* and then **refresh any open tab** — content scripts are not injected into tabs that already existed.
+- To use the cloud list on first run: About → *Sync list from cloud*. The status line shows how many allow / block / exception entries were loaded and when.
+- Store builds are produced by `python tools/build_release.py`; the zip lands in `Release/SilverFoxBlocker/SilverFoxBlocker_v<version>.zip`.
+
+## Permissions
+
+Every permission maps to a feature you can see. Remove one and that feature disappears; there are no "apply now, maybe use later" permissions. The full per-permission justification, written for store review, is in [PRIVACY.md §8.5](./PRIVACY.md).
+
+| Permission | Used for | Why it cannot be narrower |
+|---|---|---|
+| `storage` | Settings, weights, custom lists, API keys (AES-GCM encrypted), statistics, cloud-list snapshot, download blocklist, per-site confirmation list; session storage for per-tab danger marks and pending downloads | An MV3 service worker is reclaimed when idle, so state has to be persisted |
+| `unlimitedStorage` | Cloud list mirror, community blocklists (about 140k domains plus a ~4.8 MB bitmap), background images | Above the default quota `storage.local.set` fails silently |
+| `downloads` | Cancel dangerous downloads, pause and resume the same entry while a verdict or a confirmation is pending, fetch rescue tools from official domains on click | A page-level warning cannot stop a download that already started |
+| `webNavigation` | Mark a page as "analysing" on `onCommitted` and link "dangerous page → new domain" chains | Silver Fox landing pages redirect once more before downloading; DOM-ready is too late |
+| `notifications` | Native warning when a page is dangerous or a download is blocked, including in background tabs | An in-page banner is invisible if the tab is already gone |
+| `alarms` | Daily refresh of the five optional community blocklists, plus one-off "update now" jobs | MV3 forbids persistent timers |
+| `webRequest` | **Read-only, non-blocking** observation of the single hidden probe tab the extension opens on an already-blocked page, to see where a same-origin redirect endpoint lands | `webNavigation` only exposes top-level navigation and cannot see the resolver's own XHR / fetch |
+| `host_permissions: <all_urls>` | Content script on every http(s) page at `document_start`; background requests to RDAP / ICP / intelligence / list CDN; reading public list mirrors without CORS headers | Delivery domains rotate daily and cannot be enumerated; a fixed host list would protect nothing. The permission itself makes no request |
+
+**Deliberately not requested:** `tabs`, `cookies`, `history`, `bookmarks`, `scripting`, `declarativeNetRequest`, `webRequestBlocking`, `nativeMessaging`, `identity`, `management`, `clipboardRead`, `clipboardWrite`, `geolocation`, `downloads.open`, `proxy`. In particular there is **no blocking web request** anywhere in this extension: it never blocks, rewrites or injects headers, and it never reads response bodies.
+
+## Privacy
+
+The complete data flow — every request, every stored key, every third party, and a per-field justification for store review — is in [PRIVACY.md](./PRIVACY.md), which now carries a full English policy in addition to the Chinese one.
+
+A standalone, publicly reachable copy of the English policy — the page used for the store listing — is published from `docs/privacy/index.html` (GitHub Pages) and generated from `PRIVACY.md` by `tools/build_privacy_page.py`, so the two cannot drift apart.
+
+In short:
+
+- Detection, scoring, matching and blocking are local. No account, no analytics, no crash reporting, no telemetry.
+- Browsing history, cookies, credentials, form input and page content are never uploaded and never written to disk.
+- RDAP and ICP lookups send **only the registrable domain** and can be switched off.
+- Threat-intelligence sources and community blocklists are **off by default** and need your own API key or an explicit opt-in.
+- E-mail feedback and list reports go out **only when you press the button**; the mail carries your IP, because any mail server records the sending host unless a relay strips it. Don't press the button if that matters to you.
+- The extension's own Worker is used for the public list and for relaying those two user-initiated messages. It is not a telemetry endpoint, and feedback bodies are not stored in a database.
+
+## Network requests
+
+Nothing outside this table is ever contacted. Items marked *off* make no request at all until you enable them; items marked *click* happen at most once per click.
+
+| Target | When | What is sent |
+|---|---|---|
+| `rdap.org` and registry RDAP servers | page is scored (domain-age signal) | registrable domain only |
+| `uapis.cn`, `cn.apihz.cn` | ICP number needs verification; can be disabled in Settings → Detection | domain only |
+| resources the current page already references | hidden-resource discovery (script redirects, `.txt` link stashes, meta refresh, iframes) | nothing leaves the page context; no cross-site credentials |
+| the blocked page's own same-origin redirect endpoint | after the page is judged dangerous; ≤2 per page, 5 s timeout, 1 min de-duplication | equivalent to you clicking that link yourself; no extra parameters, identifiers or local data |
+| `www.virustotal.com` | VirusTotal enabled (off) | base64url of the domain or URL |
+| `urlhaus-api.abuse.ch` | URLhaus enabled (off) | domain, current page URL |
+| `netapi.com` | NetAPI enabled (off) | domain |
+| `safebrowsing.googleapis.com` | Google Safe Browsing enabled (off) | full page URL |
+| `api.silverfoxguard.dpdns.org` | FoxAPI enabled (off) | domain, your own key, ≤1 request/s |
+| jsDelivr, GitHub raw, gh-proxy, gcore, testingcf and similar mirrors | community blocklist refresh (off) | nothing; a plain GET of a public file |
+| `api.silverfoxblocker.dpdns.org` | cloud list sync (click, or the daily switch) | `type`, a cache-busting timestamp, a shared read-only `X-API-Key` |
+| GitHub / Gitee API and release pages | update check (click, or the 6-hourly switch) | nothing; reads a public version number |
+| `api.brevo.com` (via the Worker) | you send feedback or a list report | your message, optional contact, build tag, source IP |
+
+## Known limitations
+
+- **Third-party download managers.** IDM, Thunder, NDM, FDM, Gopeed, Motrix, BitComet and similar tools grab the URL at the `mousedown` capture phase and fetch it with their own process. `chrome.downloads.onCreated` never fires, so the extension cannot see or stop that transfer. This is a platform boundary, not a bug; the warning overlay tells the user to check the download manager. Manually pasting a URL into a download manager, or making one the system default handler, is outside any extension's reach.
+- **Heuristic false positives.** The engine scores signals; a legitimate site can occasionally be flagged. Use the allowlist or the exception list, and consider reporting it — cloud exceptions are the durable fix.
+- **Static analysis has a boundary.** If a site builds its download URL in JavaScript at click time, with no literal address in the DOM, inline scripts or meta tags, the extension cannot learn the payload domain before the click. Once a domain has been learned it is blocked network-side on every later visit.
+- **Firefox is a separate build.** That repository uses `background.scripts` and has its own policy constraints; it is not shipped from here.
+
+## Non-commercial
+
+SilverFoxBlocker is free and non-commercial, released under the MIT License. There is no advertising, no sponsored or promoted content, no affiliate or referral link, no paid tier, no in-app purchase, and no sale, rental or sharing of user data. The only money-related element is an optional "support the author" link that opens the author's Afdian page in a new tab: it is not part of any warning or blocking flow, it unlocks nothing, and it collects nothing.
+
+## License and attribution
+
+The algorithm and part of the rules come from [Lolitide/VirusDetector](https://github.com/Lolitide/VirusDetector); its upstream SilverFox Guard is maintained by [@yinbo345](https://github.com/yinbo345). Both are MIT licensed. This repository is also MIT licensed — see [LICENSE](./LICENSE). Copyright (c) Lolitide, yinbo345, bbjj12345.

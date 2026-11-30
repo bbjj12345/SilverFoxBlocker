@@ -50,6 +50,10 @@
     </div>
   </main>
   <!-- 说明页自己做解析：需要内置官网表 + 解析器（两者都是扩展内部脚本，CSP 允许 'self'） -->
+  <!-- ★ 2026-11-30：说明页也用同一份语言设置；i18n.js 挂在 DOMContentLoaded 上，
+       比本页脚本晚一拍执行，所以它启动后会把已经渲染好的文案整体再扫一遍。 -->
+  <script src="i18n-en.js?v=20261130"></script>
+  <script src="i18n.js?v=20261130"></script>
   <script src="../rules/iocs.js"></script>
   <script src="../rules/analyzer.js"></script>
   <script src="no-correct-site.js"></script>

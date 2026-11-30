@@ -99,8 +99,13 @@ function loadCurrentSite() {
   const unknown = (txt) => {
     hostEl.textContent = '—'; scoreEl.textContent = '—';
     scoreEl.classList.remove('skip');
-    levelEl.textContent = txt; levelEl.className = 'site-level lvl-unknown';
-    if (reasonsEl) reasonsEl.innerHTML = '';
+    // ★ 2026-11-30（排版修复）：txt 是**整句说明**（「无法获取评分（请刷新页面后重试）」），
+    //   原先塞进只有 66px 的等级徽章 —— 徽章不收缩、按最长一行撑开，把左侧域名/说明栏
+    //   挤到一字一行，整卡横向溢出。现在徽章只留「未知」，说明放进下方依据行（可正常换行）。
+    //   未刷新页面的旧内容脚本不回消息时，走的就是这条分支，所以这一处最容易撞见。
+    levelEl.textContent = '未知';
+    levelEl.className = 'site-level lvl-unknown';
+    if (reasonsEl) { reasonsEl.innerHTML = ''; reasonsEl.textContent = txt || ''; }
   };
   // 「跳过评分」的几种情形：这类页面根本没有进入评分引擎，分数是不存在的。
   // 既不能显示成「未知」（读起来像引擎出错），也不能显示成「0 分」（读起来像「完全干净」）。
@@ -181,7 +186,14 @@ function loadCurrentSite() {
           // 显示完整评分依据：逐条列出所有命中特征，不再截断为「等 N 项特征」。
           rs.forEach((x) => {
             const d = document.createElement('div'); d.className = 'reason';
-            d.textContent = '· ' + (x.label || '') + (x.detail ? '：' + x.detail : '');
+            // ★ 2026-11-30：detail 现在按界面语言生成（英文界面下是英文整句），
+            //   分隔符也得跟着走 —— 否则会出现「Low engineering effort：very few elements…」。
+            const en = (typeof SFI18N !== 'undefined' && SFI18N.lang === 'en');
+            const sep = en ? ': ' : '：';
+            // 标签（维度名）来自 analyzer 的中文常量，词典里有对应英文；这里直接取译文，
+            //   不指望整行的后置替换 —— 整行是「标签 + 冒号 + 英文依据」，整串查不到。
+            const label = (typeof SFI18N !== 'undefined') ? SFI18N.t(x.label || '') : (x.label || '');
+            d.textContent = '· ' + label + (x.detail ? sep + x.detail : '');
             reasonsEl.appendChild(d);
           });
         }

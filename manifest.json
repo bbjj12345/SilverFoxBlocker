@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "1.16.12",
+  "version": "1.17.12",
   "default_locale": "zh_CN",
   "description": "__MSG_extensionDescription__",
   "homepage_url": "https://github.com/bbjj12345/SilverFoxBlocker",
@@ -48,6 +48,8 @@
         "rules/analyzer.js",
         "rules/liststore.js",
         "rules/resource-resolver.js",
+        "content/i18n-content.js",
+        "content/i18n-content-engine.js",
         "content/content.js"
       ],
       "css": [

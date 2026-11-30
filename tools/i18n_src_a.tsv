@@ -1,0 +1,177 @@
+﻿检测维度	Detection
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 独立评分的检测项，可逐项开启或关闭	Each signal is scored on its own and can be switched independently
+拦截行为	Blocking behaviour
+命中风险时如何提醒与处置	How to warn and respond when a risk is detected
+规则与名单	Rules and lists
+信任域名、自定义关键词与黑名单	Trusted domains, custom keywords and blocklists
+防护统计	Protection statistics
+已拦截风险与下载次数	Blocked risky sites and blocked downloads
+银狐急救	Silver Fox rescue
+感染银狐木马后的工具下载与查杀引导	Tool downloads and cleanup guidance after an infection
+关于	About
+版本信息与说明	Version and project information
+拦截钓鱼及流量落地页	Blocks phishing and traffic-landing pages
+防护中	Protected
+检测与拦截	Detection and blocking
+检测维度与命中后的处置方式	Detection signals and what happens on a hit
+返回	Back
+保存设置	Save settings
+取消	Cancel
+确认	Confirm
+移除	Remove
+立即更新	Update now
+稍后	Later
+清空全部	Clear all
+重置统计	Reset statistics
+未同步	Not synced
+同步中…	Syncing…
+更新中…	Updating…
+加载中…	Loading…
+检查中…	Checking…
+正在检查更新……	Checking for updates…
+作者会不定期发布更新，建议每天检查一次	Updates are published irregularly; checking once a day is recommended
+检查更新	Check for updates
+当前版本	Current version
+最新版本	Latest version
+扩展名称	Extension name
+隐私政策	Privacy policy
+项目仓库	Project repository
+扩展商店	Extension store
+版本更新	Version update
+前往 GitHub 查看更新	View updates on GitHub
+前往 Gitee 查看更新	View updates on Gitee
+前往蓝奏云查看更新	View updates on Lanzou
+从云端更新名单	Sync the list from the cloud
+自动更新	Automatic update
+自动检查更新	Check for updates automatically
+检查到更新时发送系统通知	Send a system notification when an update is found
+云端名单更新	Cloud list update
+未生效条目	Rejected entries
+通配支持	Wildcard support
+反馈与建议	Feedback
+问题类型	Issue type
+问题描述	Description
+邮件联系方式（选填）	Contact e-mail (optional)
+发送反馈到GitHub Issue	Send feedback as a GitHub issue
+发送反馈到Gitee Issue	Send feedback as a Gitee issue
+发送反馈到作者邮箱	Send feedback by e-mail
+发送中…	Sending…
+发送白名单到作者邮箱	Send the allowlist by e-mail
+发送黑名单到作者邮箱	Send the blocklist by e-mail
+自定义信任域名白名单	Custom trusted domains (allowlist)
+自定义恶意域名黑名单	Custom malicious domains (blocklist)
+自定义风险关键词	Custom risk keywords
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 自定义黑名单例外	Custom blocklist exceptions
+自定义例外	Custom exceptions
+导入配置 (JSON)	Import configuration (JSON)
+导出配置 (JSON)	Export configuration (JSON)
+添加 API Key	Add an API key
+点击复制	Copy
+支持作者	Support the author
+前往爱发电赞助	Support on Afdian
+威胁情报 API（可选）	Threat intelligence APIs (optional)
+社区维护的本地黑名单（可选）	Community-maintained local blocklists (optional)
+自动学习的下载黑名单	Auto-learned download blocklist
+运行时取链探测（解析器跟随）	Runtime link probing (resolver follow)
+弹出警告浮层	Show a warning overlay
+自动禁用下载/跳转链接	Disable download and redirect links automatically
+减弱动画效果	Reduce motion
+输入口令	Enter the passphrase
+已解锁 ✓	Unlocked ✓
+发现新版本	Update available
+未知	Unknown
+可疑	Suspicious
+高危	High risk
+危险	Dangerous
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 安全	Safe
+误报＝把正常网站判成了危险；漏报＝危险网站没被拦下。	False positive = a legitimate site was rated dangerous. Missed detection = a dangerous site was not blocked.
+请不要粘贴账号密码、身份证号等敏感信息。最大长度不超过2000个字符。	Do not paste passwords, ID numbers or other sensitive data. Maximum length: 2000 characters.
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 越具体越好：哪个网站、你做了什么操作、期望的结果是什么。	Be specific: which site, what you did, and what you expected to happen.
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 已发送	Sent
+已保存 ✓	Saved ✓
+已更新	Updated
+已关闭	Off
+工具	Tools
+设置	Settings
+防护	Protection
+名单版本	List version
+官网映射	Official-site map
+路径条目	Path entries
+三层例外	Three exception layers
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 云端例外	Cloud exception
+云端黑名单	Cloud blocklist
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 云端白名单	Cloud allowlist
+白名单	Allowlist
+黑名单	Blocklist
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 内置黑名单	Built-in blocklist
+自定义白名单	Custom allowlist
+自定义黑名单	Custom blocklist
+通配标签里有中文，请改写为 punycode	Wildcard labels must not contain non-ASCII characters; use punycode
+至少要有两级域名	At least two domain levels are required
+含空格/斜杠/@ 或连续点	Contains a space, a slash, an @ or consecutive dots
+长度不合法	Invalid length
+存在空标签	Contains an empty label
+不是域名（没有点）	Not a domain (no dot)
+顶级域通配	Top-level wildcard
+不限条数	No entry limit
+不限制条数	No entry limit
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 匹配单个字符	matches a single character
+匹配同一级域名内的任意字符	matches any characters within one domain label
+支持通配符	Wildcards are supported
+支持精确域名与后缀（子域）匹配	Exact domains and suffixes (subdomains) are supported
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 高危文件	High-risk files
+非高危文件（图片、视频等）不受影响；黑名单命中的下载不会提供「是否允许」的选择，直接触发硬拦截。	Images, videos and other low-risk files are not affected. A blocklist hit is blocked outright, with no "allow" choice.
+拦截它	Keep blocking
+放行	Allow
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 阻止	Block
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 继续下载	Continue download
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 保持拦截	Keep blocking
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 下载	Download
+下载说明：	Download notes:
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 下载入口	Download entry point
+分析中	Analysing
+正在分析当前页面…	Analysing this page…
+未命中任何风险特征。	No risk signals matched.
+已命中风险特征。	Risk signals matched.
+当前网站风险评分	Risk score for this site
+当前页面不支持评分	This page cannot be scored
+无法获取评分（请刷新页面后重试）	Could not read the score (refresh the page and try again)
+本地地址	Local address
+跳过	Skipped
+已跳过评分	Scoring skipped
+防护已关闭	Protection is off
+防护已全局关闭，未参与评分。	Protection is switched off globally, so this page was not scored.
+非 http(s) 页面，不参与评分。	Not an http(s) page, so it was not scored.
+本地回环地址（localhost / 127.0.0.1），未进入评分引擎。	Loopback address (localhost / 127.0.0.1); not scored.
+扩展内置白名单：该域名在扩展内置的信任域名白名单中，未进入评分引擎。	Built-in allowlist: this domain is on the built-in trusted-domain list, so it was not scored.
+自定义白名单：该域名在自定义信任域名白名单中，未进入评分引擎。	Custom allowlist: this domain is on your trusted-domain list, so it was not scored.
+云端白名单：该域名在云端信任域名白名单中，未进入评分引擎。	Cloud allowlist: this domain is on the cloud trusted-domain list, so it was not scored.
+最近拦截的风险域名	Recently blocked risky domains
+暂无拦截记录	No blocked domains yet
+查看完整防护统计→	View full statistics →
+←查看完整规则	← View all rules
+打开控制面板	Open the control panel
+一键上报网站	Report this site
+拦截风险网站	Blocked risky sites
+拦截下载	Blocked downloads
+保持警惕	Stay cautious
+不适用	Not applicable
+官方	Official
+未知	Unknown
+防护已关闭	Protection is off
+支持通配符	Wildcards are supported
+检测拦截	Detection and blocking
+急救与工具	Rescue and tools
+流氓软件清除	Unwanted software cleanup
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 常见原因：	Common causes:
+原因：	Reason:
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 来源页	Source page
+判据：	Evidence:
+渠道：	Channel:
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 诊断：	Diagnostics:
+服务端说明：	Server message:
+本机扩展 ID：	Local extension ID:
+问题类型：	Issue type:
+点击进入后选择「启用」。	Open it, then choose Enable.
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 关闭	Off
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 开启	On

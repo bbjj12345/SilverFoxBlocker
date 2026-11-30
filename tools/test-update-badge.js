@@ -90,8 +90,11 @@ function makeChrome(opts) {
     },
     tabs: { create: function (o) { calls.opened.push(o.url); } }
   };
-  const api = new Function('chrome', constSrc + '\n' + verSrc + '\n' + badgeSrc + '\n' +
-    'return { apply: sfUpdateBadgeApply, restore: sfUpdateBadgeRestore, notify: sfUpdateNotify, open: sfUpdateNotifyOpen };')(chrome);
+  // ★ 2026-11-30：通知文案现在走后台语言层 SFBG（background-i18n.js 提供）。
+  //   这里把中文兜底版注入进去，等价于「SFBG 没读到 storage」的中文默认状态。
+  const SFBG = { t: function (zh) { return zh; }, lang: 'zh' };
+  const api = new Function('chrome', 'SFBG', constSrc + '\n' + verSrc + '\n' + badgeSrc + '\n' +
+    'return { apply: sfUpdateBadgeApply, restore: sfUpdateBadgeRestore, notify: sfUpdateNotify, open: sfUpdateNotifyOpen };')(chrome, SFBG);
   return { api: api, chrome: chrome, calls: calls, handlers: handlers, sync: sync, local: local };
 }
 
