@@ -81,16 +81,19 @@ const DEFAULTS = {
   enabledGlobal: true,
   showWarning: true,
   autoBlockDownloads: true,
-  // ★ 2026-11-28：关于页两枚开关（默认都开）。
-  //   autoCheckUpdate：后台每 6 小时查一次 GitHub Releases，有新版本给工具栏图标标「新」。
-  //   autoCloudUpdate：后台每天从云端接口同步一次黑白名单 / 官网映射 / 云端例外。
-  //   旧版这两件事只能靠用户手动点「检查更新」「从云端更新名单」。
-  autoCheckUpdate: true,
+  // ★ 5.38（2026-12-04 晚）：更新检查按**通道**拆成三组开关，六枚默认全关 ——
+  //   三条发布渠道（GitHub / Edge Add-ons / Chrome Web Store）各有一枚「自动检查更新」
+  //   与一枚「检查到更新时发送系统通知」。为什么不做成一枚总开关：不同渠道的更新节奏
+  //   与可达性完全不同（商店版由浏览器自己更新、GitHub 要联网查），用户可能只想让
+  //   其中一条在心里「有数」。点「检查环境」只会打开与当前装法匹配的那一枚。
+  autoCheckGithub: false,
+  autoCheckEdge: false,
+  autoCheckChrome: false,
+  notifyGithub: false,
+  notifyEdge: false,
+  notifyChrome: false,
+  // autoCloudUpdate：与渠道无关，仍默认开启（后台每天同步一次云端黑 / 白名单）。
   autoCloudUpdate: true,
-  /* 2026-11-29：查到更新时是否发系统通知。与 autoCheckUpdate 是两件事 ——
-     前者决定「查不查」，这一枚决定「查到之后要不要在 Windows 右下角弹一下」。
-     默认关：系统通知会打断用户，必须由用户自己打开。 */
-  notifyOnUpdate: false,
   autoDownloadGuard: true,   // 增强：拦截「无用户手势」的自动下载（2026-11-23）
   dlManagerNotice: true,     // 拦截/询问下载时，附一行「IDM/迅雷 可能已接管」的静态提示（2026-11-23）
   resolverFollow: true,      // 运行时取链探测（解析器跟随）：已判危页面上用后台标签页重跑同源跳转端点（2026-11-23）
@@ -856,11 +859,15 @@ function bindControls(settings) {
         if (on && runtimeMsg) { try { PF.runtime.sendMessage({ type: runtimeMsg }); } catch (e) {} }
       });
     };
-    bindOne('autoCheckUpdate', 'autoCheckUpdate', 'SF_AUTO_CHECK_NOW', true);
+    /* 5.38：更新检查按通道三组（GitHub / Edge / Chrome），每组「自动检查更新」+「系统通知」。
+       六枚默认关；「自动检查更新」打开时立刻发一次 SF_AUTO_CHECK_NOW（后台按装法自行分流），
+       通知那三枚不触发任何请求 —— 只是让后台在「查到之后」多读一个布尔值。 */
+    const VER_CHANNELS = ['Github', 'Edge', 'Chrome'];
+    VER_CHANNELS.forEach(function (ch) {
+      bindOne('autoCheck' + ch, 'autoCheck' + ch, 'SF_AUTO_CHECK_NOW', false);
+      bindOne('notify' + ch, 'notify' + ch, null, false);
+    });
     bindOne('autoCloudUpdate', 'autoCloudUpdate', 'SF_AUTO_CLOUD_NOW', true);
-    /* 第三枚（2026-11-29）：只负责「查到更新时发系统通知」。
-       不触发任何检查、不发网络请求 —— 只是在后台决定「要不要弹通知」时多读一个布尔值。 */
-    bindOne('notifyOnUpdate', 'notifyOnUpdate', null, false);
     /* ---- 旧（2026-11-29 前）：自动检查的结果单独写一行 autoUpdateTip ----
        两套文案的问题：手动检查写「检测到新版本：vX」，后台自动写「后台自动检查（时间）
        发现新版本 vX，点『检查更新』可再确认一次」，用户看到的说法不一样，而且都没有下载入口。
@@ -1260,9 +1267,13 @@ async function collectSettings() {
   } catch (e) {}
   const out = {
     enabledGlobal: (window.__sfSettings ? !!window.__sfSettings.enabledGlobal : true),
-    // 2026-11-28：两枚开关默认开（老用户没有这两个键时按 true 处理）
-    autoCheckUpdate: ($('autoCheckUpdate') ? $('autoCheckUpdate').checked : true),
-    notifyOnUpdate: ($('notifyOnUpdate') ? !!$('notifyOnUpdate').checked : false),
+    // 5.38：三组通道开关（六枚），缺元素时按「关」处理 —— 与 DEFAULTS 同一口径
+    autoCheckGithub: ($('autoCheckGithub') ? !!$('autoCheckGithub').checked : false),
+    autoCheckEdge: ($('autoCheckEdge') ? !!$('autoCheckEdge').checked : false),
+    autoCheckChrome: ($('autoCheckChrome') ? !!$('autoCheckChrome').checked : false),
+    notifyGithub: ($('notifyGithub') ? !!$('notifyGithub').checked : false),
+    notifyEdge: ($('notifyEdge') ? !!$('notifyEdge').checked : false),
+    notifyChrome: ($('notifyChrome') ? !!$('notifyChrome').checked : false),
     autoCloudUpdate: ($('autoCloudUpdate') ? $('autoCloudUpdate').checked : true),
     // 灵敏度：设置页已无对应控件，固定 medium（引擎阈值 35/70、组合升级 3 项中风险）。
     // 若日后恢复控件，把下行改回 `sensBtn ? sensBtn.dataset.v : 'medium'` 即可。

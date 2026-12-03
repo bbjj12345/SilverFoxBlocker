@@ -1918,6 +1918,38 @@ html.theme-light .about-row .av .about-note { opacity: .7; }
    仅在「直连超时、已改用公共镜像」时出现，因此需要单独给一条醒目但克制的样式：
    与「提取码」那类静态说明不同，这是一条「刚刚发生了什么」的提示。 */
 .about-row .av.av-btns .gh-channel-tip { flex: 1 1 240px; min-width: 0; color: #e0a33a; opacity: .95; white-space: normal; overflow-wrap: anywhere; }
+
+/* ===== 2026-12-04：版本行改成「版本号 + 检查环境」一行，下面三枚检查按钮各占一行 =====
+   .av.av-btns 本身是 flex-wrap 容器，.upd-line 用 flex-basis:100% 强制独占一行 ——
+   不写成块级元素，是为了让「按钮 + 结果提示」始终一起换行（窄窗口下提示掉到按钮下方，
+   而不是被挤到上一行去）。 */
+/* 每条通道一行：按钮 + 右侧一组开关（自动检查更新 / 系统通知），结果提示掉到下一行整行铺开。
+   2026-12-04 晚：三行各自带自己的开关（三组共六枚），所以开关组用 margin-left:auto 贴右，
+   与按钮同一行；提示永远独占下一行，避免长句子把开关挤走。 */
+.about-row .av.av-btns .upd-line { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
+.about-row .av.av-btns .upd-line .about-note { flex: 1 1 100%; min-width: 0; }
+.about-row .av.av-btns .upd-toggles {
+  margin-left: auto; display: flex; flex-direction: column; align-items: flex-end;
+  gap: 8px; padding-left: 12px;
+}
+.about-row .av.av-btns .upd-toggles .about-toggle { margin-left: 0; padding-left: 0; justify-content: flex-end; }
+/* 第一行：版本号 + 检查环境（结果提示同样独占一行） */
+.about-row .av.av-btns .upd-head { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.about-row .av.av-btns .upd-head .env-tip { flex: 1 1 100%; min-width: 0; }
+/* 扩展商店：两枚按钮各占一行（2026-12-04 新增 Chrome Web Store） */
+.about-row .av.av-btns .store-line { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.about-row .av.av-btns .store-line + .store-line { margin-top: 10px; }
+/* 每条商店说明跟在它自己的按钮下面（两条并排会把长句挤成两列） */
+.about-row .av.av-btns .store-line .about-note { flex: 1 1 100%; min-width: 0; max-width: 120ch; }
+/* 「安装方式 / 浏览器 / 更新应走哪条通道」——比普通提示长，给它更宽的基准宽度 */
+.about-row .av.av-btns .env-tip { flex: 1 1 100%; min-width: 0; }
+.about-row .av.av-btns .env-tip.is-ok { color: #8ee6b0; opacity: .95; }
+.about-row .av.av-btns .env-tip.is-wait { color: #e0a33a; opacity: .95; }
+html.theme-light .about-row .av.av-btns .env-tip.is-ok { color: #1d8a52; opacity: .95; }
+html.theme-light .about-row .av.av-btns .env-tip.is-wait { color: #a96500; opacity: .95; }
+/* 本地版 / 商店版的说明段：整行铺开，但给一个可读宽度上限（整屏宽下别排成一整行） */
+.about-row .av.av-btns .channel-note { flex: 1 1 100%; min-width: 0; max-width: 120ch; opacity: .58; }
+html.theme-light .about-row .av.av-btns .channel-note { opacity: .68; }
 .about-row .av.av-btns .gh-channel-tip[hidden] { display: none; }
 html.theme-light .about-row .av.av-btns .gh-channel-tip { color: #a96500; opacity: .95; }
 
@@ -2010,8 +2042,12 @@ html.theme-light .mode-switch { border-top: 0; }
 /* 注意：只调 max-width 在 1080~1280 的窗口里看不到任何变化（那时版心本来就小于 920px，
    真正卡住宽度的是 .content 左右各 clamp(20px,5vw,64px) 的内边距），所以这一页同时把
    内边距收窄到 3.2vw（最多 44px）：1080 宽时多出约 38px，1600 宽时由 max-width 多出约 200px。 */
+ /* 2026-12-04：关于页改为整屏宽（用户要求「直接占据整个屏幕」）。
+    原来这里卡 max-width:1120px —— 版本行多了三枚检查按钮后仍显拥挤，
+    干脆放开上限，版心宽度 = 窗口宽度（左右只留同样那圈内边距）。
+    其它页面仍受 .content 的 max-width:920px 约束，一行都不用改。 */
 .content:has(#about.active) {
-  max-width: 1120px;
+  max-width: none;
   padding-left: clamp(16px, 3.2vw, 44px);
   padding-right: clamp(16px, 3.2vw, 44px);
 }

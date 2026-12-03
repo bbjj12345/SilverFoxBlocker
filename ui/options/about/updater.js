@@ -438,15 +438,100 @@ export function createUpdater(port) {
     return null;
   }
 
+  /* ============================================================================
+   * 5.37（Chromium 线独有）：安装方式 + 浏览器环境，以及三条更新通道
+   * ----------------------------------------------------------------------------
+   * 本扩展同时发在 GitHub Releases、Microsoft Edge Add-ons、Chrome Web Store 三个地方，
+   *   而「哪里能查到新版本」取决于**这个扩展是怎么装上的**：
+   *     · 商店安装 → 只有浏览器自己的更新服务知道版本（manifest 里带 update_url，
+   *       或者扩展 ID 就是商店条目 ID）；
+   *     · 开发人员模式加载 → 商店里没有这条记录，只能去 GitHub 查。
+   *   所以先回答「我是谁、我在哪」，再决定「问谁」。判定只此一处（sfInstallEnv）。
+   *
+   * 商店通道用 runtime.requestUpdateCheck()：浏览器自己向**它所属的商店**发起的更新检查，
+   *   不经过任何第三方、不需要新增权限、也不用抓商店网页。
+   *   代价是它只回答「有没有」（update_available / no_update / throttled），拿不到版本号 ——
+   *   所以两条商店通道只报状态，不报 vX.Y.Z。
+   * ========================================================================== */
+  const SF_STORE_IDS = { edge: 'hckibmmlfmcgpelphibapghnlbcjkmih', chrome: 'dgjofohpfdhhlnflgpkjpjabnnpbbaab' };
+  const SF_STORE_NAMES = { edge: 'Microsoft Edge Add-ons 扩展商店', chrome: 'Chrome Web Store 扩展商店' };
+  const SF_BROWSER_NAMES = { edge: 'Microsoft Edge', chrome: 'Google Chrome' };
+  /* 三条通道 → 各自那枚「自动检查更新」的存储键 / 控件 id（5.38 起按通道分组）。 */
+  const SF_CHANNEL_AUTO_KEY = { github: 'autoCheckGithub', edge: 'autoCheckEdge', chrome: 'autoCheckChrome' };
+
+  /* UA 判浏览器：Edge 的 UA 一定带 Edg/（桌面）或 EdgA/（Android）。
+     不用 navigator.userAgentData —— 它在扩展页面/Worker 里不一定可用。 */
+  function sfBrowserKind() {
+    let ua = '';
+    try { ua = String((typeof navigator !== 'undefined' && navigator.userAgent) || ''); } catch (e) {}
+    return (/Edg\//.test(ua) || /EdgA\//.test(ua)) ? 'edge' : 'chrome';
+  }
+
+  /* 安装方式：update_url 是「商店装」的第一判据（浏览器会在它维护的那份 manifest 里注入）。
+     但并非每个版本都会把它暴露给 getManifest()，所以再补一条同等可靠的判据 ——
+     商店条目的扩展 ID 是固定值，开发人员模式加载的扩展 ID 由本地路径哈希得出，撞不上。
+     两条都不中才算「开发人员模式」。 */
+  function sfInstallEnv() {
+    let mf = {};
+    let id = '';
+    try { mf = PF.runtime.getManifest() || {}; } catch (e) {}
+    try { id = String(PF.runtime.id || ''); } catch (e) {}
+    const browser = sfBrowserKind();
+    const viaUpdateUrl = !!mf.update_url;
+    const viaId = !!id && (id === SF_STORE_IDS.edge || id === SF_STORE_IDS.chrome);
+    return {
+      browser: browser,
+      browserName: SF_BROWSER_NAMES[browser],
+      storeName: SF_STORE_NAMES[browser],
+      fromStore: viaUpdateUrl || viaId,
+      via: viaUpdateUrl ? 'update_url' : (viaId ? 'id' : 'dev'),
+      updateUrl: String(mf.update_url || '')
+    };
+  }
+
+  /* 原生更新检查：回调只给状态码。个别情况下（无 update_url / 被策略禁用）不回调，
+     所以挂一个超时兜底 —— 否则按钮会永久停在「检查中…」。 */
+  function sfRequestUpdateCheck(ms) {
+    return new Promise(function (resolve) {
+      let done = false;
+      const finish = function (st) { if (done) return; done = true; resolve(String(st || '')); };
+      try {
+        if (!PF.runtime.requestUpdateCheck) { finish('unsupported'); return; }
+        PF.runtime.requestUpdateCheck(function (status) {
+          finish(status || (PF.runtime.lastError ? 'unsupported' : ''));
+        });
+      } catch (e) { finish('unsupported'); }
+      setTimeout(function () { finish('timeout'); }, ms || 5000);
+    });
+  }
+
+  /* 状态行 / 提示行：文案 + 语义色。id 决定沿用哪种排版（env-tip / update-tip）。 */
+  function sfSetNote(id, text, cls) {
+    const el = $(id);
+    if (!el) return;
+    el.hidden = !text;
+    el.textContent = text || '';
+    el.className = 'about-note ' + (id === 'checkEnvTip' ? 'env-tip' : 'update-tip') + (cls ? ' ' + cls : '');
+  }
+
+  /* 「自动检查更新」只在用户自己的动作里被打开（检查环境认出装法时），
+     而且**只打开当前通道那一枚** —— 另外两枚、以及三枚通知开关一律不动。
+     返回 true 表示这次真的改了状态。 */
+  function sfEnableAutoCheck(kind) {
+    const key = SF_CHANNEL_AUTO_KEY[kind] || SF_CHANNEL_AUTO_KEY.github;
+    const el = $(key);
+    if (el && el.checked) return false;
+    if (el) { try { el.checked = true; } catch (e) {} }
+    try { PF.storage.sync.set({ [key]: true }); } catch (e) {}
+    try { if (window.__sfSettings) window.__sfSettings[key] = true; } catch (e) {}
+    // 刚打开就先问一次；后台有 90% 闸门，没到点会自己跳过，不会因此变频繁。
+    try { PF.runtime.sendMessage({ type: 'SF_AUTO_CHECK_IF_DUE' }); } catch (e) {}
+    return true;
+  }
+
   try {
     (function initCheckUpdate() {
-      function setTip(text, cls) {
-        const el = $('checkUpdateTip');
-        if (!el) return;
-        el.hidden = !text;
-        el.textContent = text || '';
-        el.className = 'about-note update-tip' + (cls ? ' ' + cls : '');
-      }
+      const setTip = function (text, cls) { sfSetNote('checkUpdateTip', text, cls); };
 
       async function run(btn) {
         const cur = sfOwnVersion();
@@ -471,35 +556,93 @@ export function createUpdater(port) {
         }
         const cmp = sfCmpVersion(rel.tag, cur);
         if (cmp > 0) {
-          /* ---- 旧（2026-11-29 前）：只写一行小字，没有弹窗 ----
-          setTip('检测到新版本：v' + sfNormTag(rel.tag), 'is-new');
-          */
-          // 新：与后台自动检查走同一个出口 —— 统一文案 + 弹窗。
-          //   force: 手动点的「检查更新」是明确意图，即使之前对同一版本按过「稍后」也要再弹一次。
           sfAnnounceNewVersion(rel.tag, cur, { source: 'manual', force: true });
-          /* 2026-11-29：手动查到的结果也要让后台知道 ——
-             工具栏「新」徽标与系统通知都归 background 管，页面自己只管本页的弹窗与那行小字。
-             后台会自己判断：开关关着就不弹、这个版本已经弹过就不重复弹；
-             顺便把结果写进 sfAutoUpdate，刷新页面 / worker 重载后徽标还能还原。 */
           try {
             PF.runtime.sendMessage({ type: 'SF_UPDATE_NOTIFY', latest: sfNormTag(rel.tag), current: cur }, function () {
-              void PF.runtime.lastError;   // 后台没起 / 没人接也不报错
+              void PF.runtime.lastError;
             });
           } catch (e) {}
         } else {
-          // cmp === 0：逐字节相同；cmp < 0：线上版本反而更低（多为本地测试版）——都算「无可用更新」
           setTip('无可用更新', 'is-ok');
         }
         console.log('[检查更新] 本地 v' + cur + '，线上 v' + sfNormTag(rel.tag) + '（来源：' + rel.source + '），比较结果 ' + cmp);
       }
 
+      /* 商店通道：只问本浏览器自己的商店。三点边界都写在界面上，不猜：
+           ① 不是商店版 → 商店里没有这条记录，直接告诉用户去 GitHub 查；
+           ② 点的是另一家的商店按钮 → 原生 API 只会问本浏览器的那一家，明说原因；
+           ③ 是商店版且浏览器对得上 → 发请求，按四种状态回话。 */
+      async function runStore(btn, which) {
+        const tipId = which === 'edge' ? 'checkUpdateEdgeTip' : 'checkUpdateChromeTip';
+        const env = sfInstallEnv();
+
+        if (!env.fromStore) {
+          sfSetNote(tipId, '当前是「开发人员模式」加载的扩展（manifest 里没有 update_url），商店里没有这条记录，浏览器无法向商店查询。请用「从 GitHub 检查更新」，或到下面「本地版」下载新包。', 'is-fail');
+          return;
+        }
+        if (env.browser !== which) {
+          sfSetNote(tipId, which === 'edge'
+            ? '当前浏览器是 Google Chrome。浏览器原生的更新检查只会查它自己的商店（Chrome Web Store），要查 Microsoft Edge Add-ons 请用 Edge 打开本页。'
+            : '当前浏览器是 Microsoft Edge。浏览器原生的更新检查只会查它自己的商店（Microsoft Edge Add-ons），要查 Chrome Web Store 请用 Chrome 打开本页。', 'is-fail');
+          return;
+        }
+
+        const label = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '检查中…';
+        sfSetNote(tipId, '正在向扩展商店查询…', 'is-wait');
+        const st = await sfRequestUpdateCheck();
+        btn.disabled = false;
+        btn.textContent = label;
+
+        if (st === 'update_available') {
+          sfSetNote(tipId, '商店已有新版本：浏览器会自动下载，并在下次启动时完成更新，无需手动操作。', 'is-new');
+        } else if (st === 'no_update') {
+          sfSetNote(tipId, '商店里没有更新的版本，当前已是最新。', 'is-ok');
+        } else if (st === 'throttled') {
+          sfSetNote(tipId, '浏览器暂缓了这次检查（商店更新检查有频率限制），请过几分钟再试。', 'is-wait');
+        } else if (st === 'timeout') {
+          sfSetNote(tipId, '浏览器没有返回检查结果，请稍后再试。', 'is-fail');
+        } else {
+          sfSetNote(tipId, '这次商店查询没有被允许（多为开发人员模式加载，或被管理策略禁用）。', 'is-fail');
+        }
+      }
+
+      /* 检查环境：回答「怎么装的 / 哪个浏览器 / 该走哪条通道」。
+         唯一会动设置的情况：识别出商店版 → 打开「自动检查更新」（系统通知保持关闭）。 */
+      function runEnvCheck() {
+        const env = sfInstallEnv();
+        /* 四条整句，各自不含变量 —— 界面文案必须能整串命中词典，拼接出来的句子在英文界面
+           会原样留在中文。技术判据（update_url / 扩展 ID / UA）打到控制台，界面上只说结论。 */
+        let text, cls;
+        if (env.fromStore) {
+          sfEnableAutoCheck(env.browser);   // 只打开与装法匹配的那一枚（Edge 或 Chrome）
+          text = env.browser === 'edge'
+            ? '通过商店安装 · Microsoft Edge · 更新由 Microsoft Edge Add-ons 负责；「自动检查更新」已开启，系统通知保持关闭。'
+            : '通过商店安装 · Google Chrome · 更新由 Chrome Web Store 负责；「自动检查更新」已开启，系统通知保持关闭。';
+          cls = 'is-ok';
+        } else {
+          // 开发人员模式对应的通道就是 GitHub —— 同样只打开这一枚
+          sfEnableAutoCheck('github');
+          text = env.browser === 'edge'
+            ? '通过「开发人员模式」加载 · Microsoft Edge · 更新应走 GitHub，已开启这一条通道的「自动检查更新」，系统通知保持关闭。'
+            : '通过「开发人员模式」加载 · Google Chrome · 更新应走 GitHub，已开启这一条通道的「自动检查更新」，系统通知保持关闭。';
+          cls = 'is-wait';
+        }
+        console.log('[检查环境] 安装方式=' + env.via + '，浏览器=' + env.browser + '，update_url=' + (env.updateUrl || '（无）'));
+        sfSetNote('checkEnvTip', text, cls);
+      }
+
       function bind() {
-        const btn = $('checkUpdateBtn');
-        if (!btn) return;
-        btn.addEventListener('click', function () {
-          if (btn.disabled) return;   // 连点只跑一次
-          run(btn);
-        });
+        const gh = $('checkUpdateBtn');
+        if (gh) gh.addEventListener('click', function () { if (!gh.disabled) run(gh); });
+        const edge = $('checkUpdateEdgeBtn');
+        if (edge) edge.addEventListener('click', function () { if (!edge.disabled) runStore(edge, 'edge'); });
+        // 变量名别用 chrome —— R-2b 的扫描器会把 `chrome.xxx` 当成裸摸宿主 API
+        const chromeBtn = $('checkUpdateChromeBtn');
+        if (chromeBtn) chromeBtn.addEventListener('click', function () { if (!chromeBtn.disabled) runStore(chromeBtn, 'chrome'); });
+        const envBtn = $('checkEnvBtn');
+        if (envBtn) envBtn.addEventListener('click', runEnvCheck);
       }
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
       else bind();
@@ -507,6 +650,82 @@ export function createUpdater(port) {
   } catch (e) {
     console.error('[SilverFoxBlocker][设置页] 检查更新按钮 初始化失败（其余功能不受影响）：', e);
   }
+
+  // ---- 旧实现（5.37 之前）按原样保留，仅作对照，不参与执行 ----
+  // 与新版的三处差别：只有一条 GitHub 通道；「检查更新」按钮与提示文字同排；
+  // 没有安装方式/浏览器的判定，因此无法回答「商店版该问谁」。
+  // ⚠️ 下面这些行只能用 // 注释，不能用 /* */ 包起来 —— 旧代码里本身带块注释的
+  //    结束符，外层注释会被它提前闭合（2026-12-03 在别处踩过一次）。
+//   try {
+//     (function initCheckUpdate() {
+//       function setTip(text, cls) {
+//         const el = $('checkUpdateTip');
+//         if (!el) return;
+//         el.hidden = !text;
+//         el.textContent = text || '';
+//         el.className = 'about-note update-tip' + (cls ? ' ' + cls : '');
+//       }
+//
+//       async function run(btn) {
+//         const cur = sfOwnVersion();
+//         const label = btn.textContent;
+//         btn.disabled = true;
+//         btn.textContent = '检查中…';
+//         setTip('正在查询最新版本…', 'is-wait');
+//         let rel = null;
+//         try {
+//           rel = await sfFetchLatestRelease(function (label) {
+//             setTip('正在查询最新版本…（' + label + '）', 'is-wait');
+//           });
+//         } catch (e) {
+//           rel = null;
+//         }
+//         btn.disabled = false;
+//         btn.textContent = label;
+//
+//         if (!rel) {
+//           setTip('查询失败：GitHub、公共代理与 Gitee 镜像均不可达，请稍后重试，或点「前往 Gitee 查看更新」手动查看。', 'is-fail');
+//           return;
+//         }
+//         const cmp = sfCmpVersion(rel.tag, cur);
+//         if (cmp > 0) {
+//           /* ---- 旧（2026-11-29 前）：只写一行小字，没有弹窗 ----
+//           setTip('检测到新版本：v' + sfNormTag(rel.tag), 'is-new');
+//           */
+//           // 新：与后台自动检查走同一个出口 —— 统一文案 + 弹窗。
+//           //   force: 手动点的「检查更新」是明确意图，即使之前对同一版本按过「稍后」也要再弹一次。
+//           sfAnnounceNewVersion(rel.tag, cur, { source: 'manual', force: true });
+//           /* 2026-11-29：手动查到的结果也要让后台知道 ——
+//              工具栏「新」徽标与系统通知都归 background 管，页面自己只管本页的弹窗与那行小字。
+//              后台会自己判断：开关关着就不弹、这个版本已经弹过就不重复弹；
+//              顺便把结果写进 sfAutoUpdate，刷新页面 / worker 重载后徽标还能还原。 */
+//           try {
+//             PF.runtime.sendMessage({ type: 'SF_UPDATE_NOTIFY', latest: sfNormTag(rel.tag), current: cur }, function () {
+//               void PF.runtime.lastError;   // 后台没起 / 没人接也不报错
+//             });
+//           } catch (e) {}
+//         } else {
+//           // cmp === 0：逐字节相同；cmp < 0：线上版本反而更低（多为本地测试版）——都算「无可用更新」
+//           setTip('无可用更新', 'is-ok');
+//         }
+//         console.log('[检查更新] 本地 v' + cur + '，线上 v' + sfNormTag(rel.tag) + '（来源：' + rel.source + '），比较结果 ' + cmp);
+//       }
+//
+//       function bind() {
+//         const btn = $('checkUpdateBtn');
+//         if (!btn) return;
+//         btn.addEventListener('click', function () {
+//           if (btn.disabled) return;   // 连点只跑一次
+//           run(btn);
+//         });
+//       }
+//       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
+//       else bind();
+//     })();
+//   } catch (e) {
+//     console.error('[SilverFoxBlocker][设置页] 检查更新按钮 初始化失败（其余功能不受影响）：', e);
+//   }
+
 
   /* ============================================================================
    * 版本更新弹窗（2026-11-29）：手动「检查更新」与后台「自动检查更新」合并成一套
@@ -667,8 +886,8 @@ export function createUpdater(port) {
     if (!src) return;
     src.hidden = false;
     src.textContent = source === 'auto'
-      ? '由后台自动检查发现（每 6 小时一次，浏览器启动时若已过期会补查一次）；「立即更新」会跳到本页「关于 → 版本更新」。'
-      : '「立即更新」会跳到本页「关于 → 版本更新」，在那里选择下载渠道。';
+      ? '由后台自动检查发现（每 6 小时一次，浏览器启动时若已过期会补查一次）；「立即更新」会跳到本页「关于 → 本地版」。'
+      : '「立即更新」会跳到本页「关于 → 本地版」，在那里选择下载渠道。';
   }
 
   function sfUpdHide() {
@@ -829,6 +1048,17 @@ export function createUpdater(port) {
      后台那边收到 SF_AUTO_CHECK_IF_DUE 会走同一道闸门（没到点就跳过、不发请求），
      所以「打开设置页」不会额外增加请求频率，只是给闸门多一次触发机会。 */
   function sfUpdBootCheck() {
+    /* 5.37：商店版不走「伪横幅 + 弹窗」这条路 —— 浏览器的扩展商店自己会下载并安装更新，
+       而且原生更新检查只回答「有没有」，拿不到版本号，没法比较也不可能写出「检测到 vX」。
+       这里只发一次「到点了吗」的询问（后台有闸门，没到点直接跳过），界面保持安静。 */
+    if (sfInstallEnv().fromStore) {
+      try {
+        PF.runtime.sendMessage({ type: 'SF_AUTO_CHECK_IF_DUE' }, function () {
+          try { PF.runtime.lastError; } catch (e) {}
+        });
+      } catch (e) {}
+      return;
+    }
     // 先把「会不会有结论」问清楚：自动检查关着、且没存下更高版本 → 这一页根本不会弹窗，
     // 那就别拿 0.5 秒的挡板去按住用户（挡板只在「可能马上要弹窗」时才值得出现）。
     const run = function (autoOn) {
@@ -855,11 +1085,14 @@ export function createUpdater(port) {
         });
       } catch (e) { release(); }
     };
+    // 5.38：自动检查按通道分开 —— 读当前通道那一枚（开发人员模式 = GitHub）。
+    const env = sfInstallEnv();
+    const autoKey = SF_CHANNEL_AUTO_KEY[env.fromStore ? env.browser : 'github'] || SF_CHANNEL_AUTO_KEY.github;
     try {
-      PF.storage.sync.get({ autoCheckUpdate: true }, function (cfg) {
-        run(!(cfg && cfg.autoCheckUpdate === false));
+      PF.storage.sync.get({ [autoKey]: false }, function (cfg) {
+        run(!!(cfg && cfg[autoKey] === true));
       });
-    } catch (e) { run(true); }
+    } catch (e) { run(false); }
   }
 
   /* 对外这几个：页面初始化（绑弹窗 / 监听开关 / 启动时检查）与「关于」页的跳转。

@@ -1091,6 +1091,8 @@ var SFBundleBackground = (() => {
     RELEASE_API: () => RELEASE_API,
     UPDATE_KEY: () => UPDATE_KEY,
     VER_ALARM: () => VER_ALARM,
+    VER_AUTO_KEYS: () => VER_AUTO_KEYS,
+    VER_NOTIFY_KEYS: () => VER_NOTIFY_KEYS,
     VER_PERIOD: () => VER_PERIOD,
     createBadge: () => createBadge,
     createCheck: () => createCheck,
@@ -1119,6 +1121,8 @@ var SFBundleBackground = (() => {
     exception: "sfCloudException",
     meta: "sfCloudListMeta"
   };
+  var VER_AUTO_KEYS = { github: "autoCheckGithub", edge: "autoCheckEdge", chrome: "autoCheckChrome" };
+  var VER_NOTIFY_KEYS = { github: "notifyGithub", edge: "notifyEdge", chrome: "notifyChrome" };
   var NOTIFY_UPDATE_KEY = "notifyOnUpdate";
   var NOTIFIED_VER_KEY = "sfNotifiedVersion";
 
@@ -1131,11 +1135,24 @@ var SFBundleBackground = (() => {
     const ratio = o.ratio == null ? 0.9 : Number(o.ratio);
     function read(cb) {
       try {
-        storage.sync.get({ autoCheckUpdate: true, autoCloudUpdate: true }, function(s) {
-          cb(!!(s && s.autoCheckUpdate !== false), !!(s && s.autoCloudUpdate !== false));
+        storage.sync.get({
+          autoCheckGithub: false,
+          autoCheckEdge: false,
+          autoCheckChrome: false,
+          autoCloudUpdate: true
+        }, function(s) {
+          s = s || {};
+          cb({
+            autoVer: {
+              github: s.autoCheckGithub === true,
+              edge: s.autoCheckEdge === true,
+              chrome: s.autoCheckChrome === true
+            },
+            autoCloud: s.autoCloudUpdate !== false
+          });
         });
       } catch (e) {
-        cb(true, true);
+        cb({ autoVer: { github: false, edge: false, chrome: false }, autoCloud: true });
       }
     }
     function lastRun(key) {
@@ -1271,7 +1288,7 @@ var SFBundleBackground = (() => {
         return "";
       }
     }
-    function fire(latest, local) {
+    function fire(latest, local, notifyKey) {
       try {
         const tag = normTag2(latest);
         let cur = normTag2(local);
@@ -1283,7 +1300,8 @@ var SFBundleBackground = (() => {
           }
         }
         if (!tag || cmpVersion2(tag, cur) <= 0) return;
-        storage.sync.get({ [UPDATE_KEY2]: false }, function(s) {
+        const switchKey = notifyKey || UPDATE_KEY2;
+        storage.sync.get({ [switchKey]: false }, function(s) {
           if (!s || s[UPDATE_KEY2] !== true) return;
           storage.local.get({ [NOTIFIED_KEY]: "" }, function(o) {
             if (o && normTag2(o[NOTIFIED_KEY]) === tag) return;
@@ -1312,6 +1330,49 @@ var SFBundleBackground = (() => {
       } catch (e) {
       }
     }
+    function fireStore(local, channel, notifyKey) {
+      try {
+        let cur = normTag2(local);
+        if (!cur) {
+          try {
+            cur = normTag2(manifestVersion());
+          } catch (e) {
+            cur = "";
+          }
+        }
+        if (!cur) return;
+        const switchKey = notifyKey || UPDATE_KEY2;
+        const ch = channel || "store";
+        storage.sync.get({ [switchKey]: false }, function(s) {
+          if (!s || s[switchKey] !== true) return;
+          storage.local.get({ [NOTIFIED_KEY]: "" }, function(o) {
+            const key = "store-" + ch + "-" + cur;
+            if (o && String(o[NOTIFIED_KEY] || "") === key) return;
+            try {
+              if (!(notifications && notifications.create)) return;
+              notifications.create(NID_PREFIX + key, {
+                type: "basic",
+                iconUrl: runtime.getURL("icons/icon128.png"),
+                title: t("SilverFoxBlocker：商店里已有新版本", "SilverFoxBlocker: a newer version is on the store"),
+                message: t(
+                  "当前 v" + cur + "。浏览器的扩展商店会自行下载并安装更新，无需手动操作；也可以点此打开「关于」页查看。",
+                  "You have v" + cur + ". The browser store downloads and installs the update by itself — no action needed. Click to open the About page."
+                ),
+                priority: 1,
+                requireInteraction: false,
+                buttons: [{ title: t("查看更新", "View update") }]
+              }, function() {
+                void runtime.lastError;
+              });
+              storage.local.set({ [NOTIFIED_KEY]: key });
+              log("[SilverFoxBlocker][更新通知] 已弹出商店更新通知：v" + cur);
+            } catch (e) {
+            }
+          });
+        });
+      } catch (e) {
+      }
+    }
     function open(nid) {
       if (!nid || nid.indexOf(NID_PREFIX) !== 0) return;
       try {
@@ -1329,7 +1390,7 @@ var SFBundleBackground = (() => {
         }
       }
     }
-    return { fire, open };
+    return { fire, fireStore, open };
   }
 
   // src/app/autoupdate/check.js
@@ -1348,6 +1409,11 @@ var SFBundleBackground = (() => {
     const cmpVersion2 = p.cmpVersion;
     const badge = p.badge;
     const notify = p.notify;
+    const storeCheck = p.storeCheck || null;
+    const channel = p.channel || function() {
+      return "github";
+    };
+    const notifyKeys = p.notifyKeys || { github: "notifyGithub", edge: "notifyEdge", chrome: "notifyChrome" };
     const log = p.log || function() {
     };
     const warn = p.warn || function() {
@@ -1355,12 +1421,12 @@ var SFBundleBackground = (() => {
     let inFlight = null;
     function readFlag() {
       return new Promise(function(r) {
-        flags.read(function(ver) {
-          r(ver);
+        flags.read(function(f) {
+          r(f || {});
         });
       });
     }
-    function record(latest, local, afterWrite) {
+    function record(latest, local, afterWrite, notifyKey) {
       const tag = normTag2(latest);
       let cur = normTag2(local);
       if (!cur) {
@@ -1382,7 +1448,7 @@ var SFBundleBackground = (() => {
         }
       }
       badge.apply(tag, cur);
-      notify.fire(tag, cur);
+      notify.fire(tag, cur, notifyKey || notifyKeys.github);
       return { tag, cur, newer };
     }
     function manifestVersion() {
@@ -1392,11 +1458,53 @@ var SFBundleBackground = (() => {
         return "";
       }
     }
-    async function once() {
-      const enabled = await readFlag();
-      if (!enabled) {
+    async function onceStore(ch, notifyKey) {
+      let local = "";
+      try {
+        local = String((runtime.getManifest() || {}).version || "");
+      } catch (e) {
+      }
+      let status = "";
+      try {
+        status = await storeCheck.check();
+      } catch (e) {
+        status = "error";
+      }
+      if (status === "update_available") {
+        try {
+          storage.local.set({ [UPDATE_KEY2]: { at: p.now ? p.now() : Date.now(), latest: "", local: normTag2(local), newer: true, channel: ch } });
+        } catch (e) {
+        }
+        flags.markRun(LAST_VER_KEY2);
         badge.restore();
-        return { skipped: "off" };
+        if (typeof notify.fireStore === "function") notify.fireStore(normTag2(local), ch, notifyKey);
+        log("[SilverFoxBlocker][自动检查更新] " + ch + " 商店版：商店已有新版本（当前 v" + local + "）");
+        return { ok: true, store: status, newer: true };
+      }
+      if (status === "no_update") {
+        try {
+          storage.local.set({ [UPDATE_KEY2]: { at: p.now ? p.now() : Date.now(), latest: "", local: normTag2(local), newer: false, channel: ch } });
+        } catch (e) {
+        }
+        flags.markRun(LAST_VER_KEY2);
+        badge.restore();
+        return { ok: true, store: status, newer: false };
+      }
+      warn("[SilverFoxBlocker][自动检查更新] 商店查询未得到结论：", status || "unknown");
+      return { ok: false, store: status || "unknown", error: status || "unknown" };
+    }
+    async function once() {
+      const flagsNow = await readFlag();
+      const ch = channel();
+      const autoVer = (flagsNow.autoVer || {})[ch] === true;
+      if (!autoVer) {
+        badge.restore();
+        return { skipped: "off", channel: ch };
+      }
+      const notifyKey = notifyKeys[ch] || notifyKeys.github;
+      if (ch !== "github") {
+        if (!storeCheck) return { ok: false, channel: ch, error: "no-store-check" };
+        return onceStore(ch, notifyKey);
       }
       let json = null;
       try {
@@ -1414,7 +1522,7 @@ var SFBundleBackground = (() => {
       }
       const rec = record(latest, local, function() {
         flags.markRun(LAST_VER_KEY2);
-      });
+      }, notifyKey);
       log("[SilverFoxBlocker][自动检查更新] 最新 v" + rec.tag + "，当前 v" + rec.cur + (rec.newer ? "（有新版本）" : "（已是最新）"));
       return { ok: true, latest: rec.tag, local: rec.cur, newer: rec.newer };
     }
@@ -1482,8 +1590,8 @@ var SFBundleBackground = (() => {
     }
     function readFlag() {
       return new Promise(function(r) {
-        flags.read(function(_, cloud) {
-          r(cloud);
+        flags.read(function(f) {
+          r(!!(f && f.autoCloud));
         });
       });
     }

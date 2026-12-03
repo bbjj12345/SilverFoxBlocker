@@ -2121,6 +2121,46 @@ const AUTO_NOTIFY = AUTO.createNotify({
 function sfUpdateNotify(latest, local) { return AUTO_NOTIFY.fire(latest, local); }
 function sfUpdateNotifyOpen(nid) { return AUTO_NOTIFY.open(nid); }
 
+/* ===== 5.37：这个扩展是怎么装上的（商店版 / 开发人员模式），只在自动检查里用 =====
+   判据与设置页 updater.js 的 sfInstallEnv 完全一致，三处（这里 / 页面 / 注释）同口径：
+     · manifest 里带 update_url  → 商店安装（浏览器会往它维护的那份 manifest 里注入）；
+     · 扩展 ID 等于商店条目 ID   → 商店安装（开发人员模式加载的 ID 由本地路径哈希得出，撞不上）；
+     · 两条都不中               → 开发人员模式。
+   商店版的自动检查只问浏览器自己的商店（原生 runtime.requestUpdateCheck），
+   不问 GitHub，也不问「另一家」商店 —— 那个 ID 在这台机器上根本不存在。 */
+const SF_STORE_IDS = { edge: 'hckibmmlfmcgpelphibapghnlbcjkmih', chrome: 'dgjofohpfdhhlnflgpkjpjabnnpbbaab' };
+
+function sfInstallEnv() {
+  const env = { fromStore: false, via: 'dev', browser: 'chrome' };
+  try {
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+    env.browser = (/Edg\//.test(ua) || /EdgA\//.test(ua)) ? 'edge' : 'chrome';
+  } catch (e) {}
+  try {
+    const mf = PF.runtime.getManifest() || {};
+    const id = String(PF.runtime.id || '');
+    if (mf.update_url) { env.fromStore = true; env.via = 'update_url'; }
+    else if (id && (id === SF_STORE_IDS.edge || id === SF_STORE_IDS.chrome)) { env.fromStore = true; env.via = 'id'; }
+  } catch (e) {}
+  return env;
+}
+
+// 原生商店更新检查：只回答状态码。无 update_url / 被策略禁用时不回调，所以有超时兜底。
+const AUTO_STORE_CHECK = {
+  isStore: function () { return sfInstallEnv().fromStore; },
+  check: function () {
+    return new Promise(function (resolve) {
+      let done = false;
+      const finish = function (st) { if (done) return; done = true; resolve(String(st || '')); };
+      try {
+        if (!PF.runtime.requestUpdateCheck) { finish('unsupported'); return; }
+        PF.runtime.requestUpdateCheck(function (status) { finish(status || ''); });
+      } catch (e) { finish('unsupported'); }
+      PORT_TIMEOUT(function () { finish('timeout'); }, 8000);
+    });
+  }
+};
+
 // 版本检查编排
 const AUTO_CHECK = AUTO.createCheck({
   flags: AUTO_FLAGS, fetchJson: AUTO_FETCH, releaseApi: AUTO.RELEASE_API,
@@ -2129,6 +2169,11 @@ const AUTO_CHECK = AUTO.createCheck({
   storage: PF.storage, runtime: PF.runtime,
   normTag: BG.AUTO_VERSION.normTag, cmpVersion: BG.AUTO_VERSION.cmpVersion,
   badge: AUTO_BADGE, notify: AUTO_NOTIFY,
+  storeCheck: AUTO_STORE_CHECK,   // 5.37：商店版走浏览器原生更新检查
+  /* 5.38：三组开关按通道分开 —— channel() 回答「这台机器该走哪条」，
+     notifyKeys 是通道 → 通知开关键（三组互不影响）。 */
+  channel: function () { const e = sfInstallEnv(); return e.fromStore ? e.browser : 'github'; },
+  notifyKeys: AUTO.VER_NOTIFY_KEYS,
   verPeriod: SF_AUTO_VER_PERIOD, now: function () { return Date.now(); },
   log: console.log.bind(console), warn: console.warn.bind(console)
 });
