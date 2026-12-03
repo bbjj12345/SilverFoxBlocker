@@ -1,126 +1,214 @@
-/* liststore.js — 自定义域名名单的存储层（2026-11-12）
- *
- * 为什么需要这一层：
- *   自定义白名单 / 黑名单（settings.allowlist / settings.customBadDomains）原先存在
- *   chrome.storage.sync，而 sync 有 QUOTA_BYTES_PER_ITEM = 8192 的**单键**上限
- *   （键名 + JSON 一起算，约 550 个域名）。超出后 sync.set 直接失败，用户看到的是
- *   「点了保存、提示成功、名单却少了后半截」—— 和“通配超上限被丢弃”同一类静默失效。
- *   manifest 已申请 unlimitedStorage，storage.local 实际无上限，因此名单改以 local 为准。
- *
- * 策略：
- *   · 名单（allowlist / customBadDomains）**以 storage.local 为准**；
- *   · 读取：local 有该键就用 local，没有才回落到 sync（兼容老用户 / 新设备 / 回滚版本），
- *     回落成功后顺手写回 local 完成迁移（不删 sync 副本）；
- *   · 写入：先写 local（真正生效的那份），再尽力把小体积名单镜像到 sync 以保留跨设备同步；
- *     单键超过镜像阈值（7000 字节，留出 8192 的包装余量）时**删除** sync 里的旧键，
- *     否则旧的小名单会盖住新的大名单（读取虽以 local 优先，但新设备上就只有旧的那份）。
- *
- * 只处理“名单类”键，其它设置完全不动，故不影响既有 sync 设置的读写路径。
+/*
+ * ⚠️ 本文件是构建产物，请勿直接编辑。
+ *    源码：src/entries/liststore.js（+ src/domain/liststore/**、src/platform/storage.js）
+ *    构建：node build/build.mjs
+ *    版本：2.17.12
+ * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
-(function (root) {
-  'use strict';
-  if (!root) return;
+var SFBundleListStore = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  var LIST_KEYS = ['allowlist', 'customBadDomains'];
-  var MIRROR_MAX = 7000;          // sync 单键上限 8192，留 ~1KB 给键名与 JSON 包装
-  var hasChrome = (typeof chrome !== 'undefined') && chrome && chrome.storage;
+  // src/entries/liststore.js
+  var liststore_exports = {};
+  __export(liststore_exports, {
+    API: () => API
+  });
 
-  function hasSync() { return hasChrome && chrome.storage.sync; }
-  function hasLocal() { return hasChrome && chrome.storage.local; }
-  function runtimeErr() {
-    try { return chrome.runtime && chrome.runtime.lastError; } catch (e) { return null; }
-  }
-  function sizeOf(v) {
-    try { return JSON.stringify(v).length; } catch (e) { return MIRROR_MAX + 1; }
-  }
+  // src/domain/liststore/keys.js
+  var LIST_KEYS = ["allowlist", "customBadDomains", "exceptionDomains"];
+  var MIRROR_MAX = 7e3;
 
-  // 把体积允许的键镜像到 sync；超限的键从 sync 删除（避免旧值遮蔽新值）
-  function mirror(patch) {
-    if (!hasSync()) return;
-    var setObj = {}, del = [];
-    LIST_KEYS.forEach(function (k) {
-      if (!Object.prototype.hasOwnProperty.call(patch, k)) return;
-      if (sizeOf(patch[k]) <= MIRROR_MAX) setObj[k] = patch[k];
-      else del.push(k);
-    });
-    var clear = function (keys) {
-      if (!keys.length) return;
-      try { chrome.storage.sync.remove(keys); } catch (e) {}
-    };
-    if (Object.keys(setObj).length) {
+  // src/domain/liststore/policy.js
+  function createListStore(ports) {
+    const local = ports && ports.local || null;
+    const sync = ports && ports.sync || null;
+    function hasLocal() {
+      return !!(local && local.available());
+    }
+    function hasSync() {
+      return !!(sync && sync.available());
+    }
+    function sizeOf(v) {
       try {
-        chrome.storage.sync.set(setObj, function () {
-          // 镜像失败（多半是总配额满了）：删掉对应键，宁可不同步，也不要留下旧名单
-          if (runtimeErr()) clear(Object.keys(setObj));
+        return JSON.stringify(v).length;
+      } catch (e) {
+        return MIRROR_MAX + 1;
+      }
+    }
+    function mirror(patch) {
+      if (!hasSync()) return;
+      const setObj = {}, del = [];
+      LIST_KEYS.forEach(function(k) {
+        if (!Object.prototype.hasOwnProperty.call(patch, k)) return;
+        if (sizeOf(patch[k]) <= MIRROR_MAX) setObj[k] = patch[k];
+        else del.push(k);
+      });
+      const clear = function(keys) {
+        if (!keys.length) return;
+        sync.remove(keys);
+      };
+      if (Object.keys(setObj).length) {
+        sync.set(setObj, function(err) {
+          if (err) clear(Object.keys(setObj));
         });
-      } catch (e) { clear(Object.keys(setObj)); }
+      }
+      clear(del);
     }
-    clear(del);
-  }
-
-  // 读取名单：回传对象里只含 LIST_KEYS 中“确实存在”的键，缺的交给调用方用 DEFAULTS 兜底
-  function read(cb) {
-    cb = (typeof cb === 'function') ? cb : function () {};
-    if (!hasChrome) return cb({});
-    if (!hasLocal()) {
-      if (!hasSync()) return cb({});
-      try { return chrome.storage.sync.get(LIST_KEYS, function (s) { cb(s || {}); }); } catch (e) { return cb({}); }
-    }
-    var forward = function (localVals, syncVals) {
-      var out = {};
-      LIST_KEYS.forEach(function (k) {
-        if (localVals && Array.isArray(localVals[k])) out[k] = localVals[k];
-        else if (syncVals && Array.isArray(syncVals[k])) out[k] = syncVals[k];
-      });
-      cb(out);
-    };
-    try {
-      chrome.storage.local.get(LIST_KEYS, function (l) {
+    function read(cb) {
+      cb = typeof cb === "function" ? cb : function() {
+      };
+      if (!hasLocal()) {
+        if (!hasSync()) return cb({});
+        return sync.get(LIST_KEYS, function(s) {
+          cb(s || {});
+        });
+      }
+      const forward = function(localVals, syncVals) {
+        const out = {};
+        LIST_KEYS.forEach(function(k) {
+          if (localVals && Array.isArray(localVals[k])) out[k] = localVals[k];
+          else if (syncVals && Array.isArray(syncVals[k])) out[k] = syncVals[k];
+        });
+        cb(out);
+      };
+      local.get(LIST_KEYS, function(l) {
+        if (l === void 0) return cb({});
         l = l || {};
-        var missing = LIST_KEYS.filter(function (k) { return !Array.isArray(l[k]); });
+        const missing = LIST_KEYS.filter(function(k) {
+          return !Array.isArray(l[k]);
+        });
         if (!missing.length || !hasSync()) return forward(l, null);
-        try {
-          chrome.storage.sync.get(missing, function (s) {
-            s = s || {};
-            var migrate = {};
-            missing.forEach(function (k) { if (Array.isArray(s[k])) migrate[k] = s[k]; });
-            // 一次性迁移：把 sync 里的旧名单搬到 local（保留 sync 副本，老设备仍能读）
-            if (Object.keys(migrate).length) { try { chrome.storage.local.set(migrate); } catch (e) {} }
-            forward(l, s);
+        sync.get(missing, function(s) {
+          if (s === void 0) return forward(l, null);
+          s = s || {};
+          const migrate = {};
+          missing.forEach(function(k) {
+            if (Array.isArray(s[k])) migrate[k] = s[k];
           });
-        } catch (e) { forward(l, null); }
+          if (Object.keys(migrate).length) local.set(migrate, function() {
+          });
+          forward(l, s);
+        });
       });
-    } catch (e) { cb({}); }
-  }
-
-  // 写入名单：只接受 LIST_KEYS 里的数组，其它键忽略（避免误把整份设置搬进 local）
-  function write(obj, cb) {
-    cb = (typeof cb === 'function') ? cb : function () {};
-    var patch = {};
-    LIST_KEYS.forEach(function (k) {
-      if (obj && Array.isArray(obj[k])) patch[k] = obj[k];
-    });
-    if (!Object.keys(patch).length) return cb(null);
-    if (!hasLocal()) {              // 无 local（例如纯网页预览）→ 退回 sync
-      if (!hasSync()) return cb(null);
-      try {
-        chrome.storage.sync.set(patch, function () { cb(runtimeErr()); });
-      } catch (e) { cb(e); }
-      return;
     }
-    try {
-      chrome.storage.local.set(patch, function () {
-        var err = runtimeErr();
+    function write(obj, cb) {
+      cb = typeof cb === "function" ? cb : function() {
+      };
+      const patch = {};
+      LIST_KEYS.forEach(function(k) {
+        if (obj && Array.isArray(obj[k])) patch[k] = obj[k];
+      });
+      if (!Object.keys(patch).length) return cb(null);
+      if (!hasLocal()) {
+        if (!hasSync()) return cb(null);
+        sync.set(patch, function(err) {
+          cb(err || null);
+        });
+        return;
+      }
+      local.set(patch, function(err) {
         mirror(patch);
         cb(err || null);
       });
-    } catch (e) { cb(e); }
+    }
+    return {
+      KEYS: LIST_KEYS,
+      isListKey: function(k) {
+        return LIST_KEYS.indexOf(k) !== -1;
+      },
+      read,
+      write
+    };
   }
 
-  root.SFListStore = {
-    KEYS: LIST_KEYS,
-    isListKey: function (k) { return LIST_KEYS.indexOf(k) !== -1; },
-    read: read,
-    write: write
-  };
-})(typeof self !== 'undefined' ? self : this);
+  // src/platform/storage.js
+  function storageArea(name) {
+    try {
+      if (typeof chrome === "undefined" || !chrome || !chrome.storage) return null;
+      return chrome.storage[name] || null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function lastError() {
+    try {
+      return typeof chrome !== "undefined" && chrome && chrome.runtime && chrome.runtime.lastError || null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function makeTier(name) {
+    return {
+      available: function() {
+        return !!storageArea(name);
+      },
+      get: function(keys, cb) {
+        const area = storageArea(name);
+        if (!area) return cb(void 0);
+        try {
+          area.get(keys, function(vals) {
+            void lastError();
+            cb(vals || {});
+          });
+        } catch (e) {
+          cb(void 0);
+        }
+      },
+      set: function(obj, cb) {
+        cb = cb || function() {
+        };
+        const area = storageArea(name);
+        if (!area) return cb(new Error("storage_unavailable"));
+        try {
+          area.set(obj, function() {
+            cb(lastError());
+          });
+        } catch (e) {
+          cb(e);
+        }
+      },
+      remove: function(keys) {
+        const area = storageArea(name);
+        if (!area) return;
+        try {
+          area.remove(keys, function() {
+            void lastError();
+          });
+        } catch (e) {
+        }
+      }
+    };
+  }
+  var LOCAL = makeTier("local");
+  var SYNC = makeTier("sync");
+  function localTier() {
+    return LOCAL;
+  }
+  function syncTier() {
+    return SYNC;
+  }
+
+  // src/entries/liststore.js
+  var API = createListStore({ local: localTier(), sync: syncTier() });
+  return __toCommonJS(liststore_exports);
+})();
+var SFListStore = SFBundleListStore.API;
+if (typeof self !== 'undefined') self.SFListStore = SFListStore;
+if (typeof window !== 'undefined') window.SFListStore = SFListStore;
+if (typeof module !== 'undefined' && module.exports) module.exports = SFListStore;

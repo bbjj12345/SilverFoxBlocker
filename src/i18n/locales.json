@@ -1,0 +1,12 @@
+{
+  "_note": "语言注册表（DEVELOP.md 3.1.1 / D-3）。list 是唯一真源：新增语言 = 加 lang/<code>.json + _locales/<code>/ + 在 list 里加一行，不改任何逻辑代码。legacy 是历史代号 → 规范代号的迁移表：storage.sync.uiLang 里残留的 zh/en 由后台语言层读到后改写并落盘（幂等，只写一次）。",
+  "default": "zh_CN",
+  "list": [
+    "zh_CN",
+    "en_US"
+  ],
+  "legacy": {
+    "zh": "zh_CN",
+    "en": "en_US"
+  }
+}

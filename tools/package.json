@@ -1,0 +1,13 @@
+{
+  "name": "silverfoxblocker-tools",
+  "private": true,
+  "version": "1.17.12",
+  "description": "构建与测试工具链。运行期零依赖：dependencies 必须永远为空（见 docs/ADR-0001 与 DEVELOP.md 4.7 P-1）。注意：本文件**不能**写 type=module —— tools/ 下的 31 个测试是 CommonJS。",
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "scripts": {
+    "build": "node ../build/build.mjs",
+    "test": "node run-baseline.js"
+  }
+}

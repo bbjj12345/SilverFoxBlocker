@@ -50,8 +50,12 @@
     </div>
   </main>
   <!-- 说明页自己做解析：需要内置官网表 + 解析器（两者都是扩展内部脚本，CSP 允许 'self'） -->
+  <!-- ★ 5.16：说明页改成 ESM。语言层由 no-correct-site.js import —— 之前是「i18n.js 挂在
+       DOMContentLoaded 上、比本页脚本晚一拍」，现在反过来：i18n 先于页面脚本执行，
+       页面拼动态文案时 SFI18N.lang 一定已经就位（原来要在 sfIsEn() 里自己读镜像兜底）。
+       下面两个仍是经典脚本：解析器与内置官网表，本页通过全局读到它们。 -->
   <script src="../rules/iocs.js"></script>
   <script src="../rules/analyzer.js"></script>
-  <script src="no-correct-site.js"></script>
+  <script type="module" src="no-correct-site.js"></script>
 </body>
 </html>

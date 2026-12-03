@@ -1,0 +1,244 @@
+﻿# 第二批：设置页正文（检测维度 / 拦截行为 / 规则 / 统计 / 社区名单 / 关于）
+# 行格式：唯一中文片段 <TAB> 英文
+下列每一项都会独立评分并累加风险分。	Every item below is scored separately and adds to the risk total. You can switch off any signal that misfires for you, or use "Adjust weight" to change how much it contributes; press "Save settings" at the bottom to apply.
+分析期间（通常 1–3 秒，最长约 10 秒）本页默认不受信任	While a verdict is pending (usually 1–3 s, at most about 10 s) this page is untrusted by default, and that default denial
+不受「自动拦截下载」开关影响	is not affected by the "automatically block downloads" switch
+：页面顶部会常驻一条提示横幅	: a notice banner stays pinned to the top of the page, download entries are greyed out and clicks on them are intercepted first, and downloads already in the browser are held as well. Once the page is judged safe the banner disappears and the entries are restored, but
+被拦下的下载不会自动重试，需要重新点击一次	blocked downloads are not retried automatically — you have to click once more
+；判定有风险则保持拦截并说明原因。	; if the page is judged risky, the block stays and the reason is shown.
+命中风险时，在页面上弹出美观的警告提示	Show a clear warning overlay on the page when a risk is detected
+命中风险后，禁用页面全部下载与重定向链接（推荐保持开启）	After a hit, disable every download and redirect link on the page (recommended: keep this on)
+拦截「无手势」的自动下载	Block automatic downloads with no user gesture
+没有你的点击、由页面自己开始的下载一律拦下	A download that starts on its own, without your click, is always blocked (high-speed download sites use this to push .exe/.zip files automatically, including meta refresh and direct file delivery where the source is invisible on the page).
+可执行文件/压缩包/网盘类文件不再享受白名单豁免	Executables, archives and cloud-drive files no longer benefit from allowlist exemptions
+即使来自受信任的网站，只要检测不到对应的点击	Even on a trusted site, if no matching click is detected the download is held first and a non-blocking prompt asks you to "continue" or "keep blocking".
+每站第一次下载必须确认（优先级最高）	The first download on each site must be confirmed (highest priority)
+同一站点（按注册域计，www.、dl. 等子域算同一站）在这台电脑上第一次下载可执行/压缩/网盘类文件时	The first time this computer downloads an executable, archive or cloud-drive file from a site (counted by registrable domain, so www. and dl. subdomains are the same site),
+即使检测到你点击了下载按钮	even when your click on the download button is detected,
+，也会先暂停并询问一次	it is paused and asked about once — malicious landing pages rely on a "fake download button" to harvest exactly that one click. After you confirm, the same site is not asked again; the record is kept locally, expires after 180 days, and the question returns then. Choosing "keep blocking" does not record an allowance, so the same site triggers the block again.
+「用户意图」判定：	"User intent" check:
+只认「强手势」	Only a "strong gesture" counts — a click on a link or button within 2.5 s of the download, on the same site as the download source. Scrolling, clicking empty space or working in another tab does not count. If the site routes through a "thanks for downloading" page, a click within 10 s whose link has the same file name or the same site is treated as user intent and released immediately.
+本页确认过一次后，本页后续下载不再重复询问	Once confirmed, later downloads on the same page are not asked again; a reload or navigation invalidates the grant immediately. A new tab opened by the download inherits the parent page's grant when it is on the same site.
+放行轻提示：	Allow notice:
+判定为「用户意图」而放行时	When a download is released as user intent, a non-blocking notice appears in the lower left corner (closing itself after 10 s, or dismiss it with "Got it") so you know the extension saw the download. If it was not your intent, cancel the download in the browser's download list.
+显示「下载器接管」提示（IDM/迅雷）	Show the "taken over by a download manager" notice (IDM / Thunder)
+在“拦截/询问下载”时，若本机安装了 IDM、迅雷等下载器	If IDM, Thunder or a similar download manager is installed, it may hand the link to its own process the moment you click, so the bytes never pass through the browser and this extension can neither block nor cancel it. If that was not your intent, check the download manager and cancel the task there.
+浏览器扩展无法枚举其它扩展或原生进程。	A browser extension cannot enumerate other extensions or native processes. This does not affect any blocking logic; on by default.
+已判定危险、下载入口已被禁用	that has already been judged dangerous and whose download entries are disabled
+不激活的后台标签页	single inactive background tab to re-run
+这类把真实载荷藏在 302 里的地址	such addresses hide the real payload behind a 302 response), to see which domain it finally lands on; a hit is written into the local auto-learned download blocklist. At most two targets per page, 5 s timeout, one probe per address per minute.
+只读请求 URL 与最终落点，不阻断、不改写、不注入请求头	It only reads the request URL and the final landing point; it never blocks, rewrites or injects headers.
+，探测的是该页自己的地址（与手动点击、触发跳转等价）	The probe targets that page's own address (equivalent to clicking it yourself and following the redirect); it adds no third-party request and carries no local data. Switching this off stops the feature completely — no background tab is opened again. The cost is that hidden distribution domains reachable only through runtime link probing will no longer be learned.
+Windows 系统弹窗提醒	Windows system notification
+ICP 备案权威核验	ICP filing verification
+向公开备案查询接口核实域名备案真伪	Check a domain's ICP filing against public query endpoints: a real filing stops the "impersonation" verdict, while a filing number that has no record is treated as a stolen filing. Queries are made only when they add value (the page shows a filing number, a .cn site has no filing mark, or impersonation is already suspected), and only the domain is sent — never page content. When off, only text scanning is performed.
+下列三类规则各自独立成页	These three kinds of rule live on their own pages; click to edit. Changes take effect after pressing "Save settings" at the bottom.
+命中后不拦截；若同一域名同时命中任一黑名单	A hit does not block; if the same domain also matches any blocklist, the blocklist wins.
+页面命中即加风险分	A hit on the page adds risk points
+命中直接判危；同页可设「例外」放行被误伤的站点	A hit is an immediate dangerous verdict; use the exception list on the same page to release a wrongly flagged site
+启用后，扩展实时查询当前域名在第三方威胁情报库的判定	When enabled, the extension queries third-party threat-intelligence sources for the current domain in real time and shows the result in a banner at the top of the page. Off by default and it does not affect any local detection. Available: VirusTotal (own key), URLhaus (no key), NetAPI (no key), Google Safe Browsing (own key) and the FoxAPI Silver Fox trust list (own key).
+不显示横幅	no banner is shown
+，只作为本地评分判据（未收录 +45 分）。	it is used only as a local scoring input (+45 points when the domain is not listed).
+免费额度有限（每分钟约 4 次查询）	The free quota is limited (about 4 queries per minute). The key is stored locally only; the extension talks to virustotal.com directly with no relay. A hit is worded in three tiers by engine credibility: only minor engines (or fewer than three second-tier engines) → "possibly a false positive"; one top-tier engine or at least three second-tier engines → "stay cautious and avoid unknown links"; two or more top-tier engines → "be on your guard".
+如何获取 API？	How do I get an API key?
+创建 VirusTotal 账号	Create a VirusTotal account
+打开浏览器，访问 VirusTotal 官方网站	Open the VirusTotal website in your browser
+点击页面右上角的注册按钮，填写必要的个人信息。	Click the sign-up button at the top right and fill in the required details.
+验证邮箱地址后，完成账号创建。	Verify your e-mail address to finish creating the account.
+查找你的 VirusTotal API 密钥	Find your VirusTotal API key
+成功登录 VirusTotal 账号后，点击页面顶部导航栏中的「API」选项	Once signed in, open "API" in the top navigation bar.
+在 API 页面中，找到「API Key」部分	On the API page, find the "API Key" section.
+复制显示的 64 位字符串，这就是你的 API 密钥。	Copy the 64-character string shown; that is your key.
+回到 SilverFoxBlocker 扩展的设置页，添加 VT API Key	Go back to the SilverFoxBlocker settings page, add the VT API key and save.
+免费用户限额：每分钟 4 次、每日 500 次。	Free-tier limits: 4 per minute, 500 per day.
+注意：请妥善保管你的 API 密钥	Keep your API key safe and do not share it, or the account can be abused.
+无需 API Key，免费查询域名/网址是否被收录为恶意样本投递源。	No key needed. Free lookup of whether a domain or URL is listed as a malware delivery source. A risk is asserted only when there is
+活跃证据	active evidence
+时断言风险：当前网址被收录且状态为 online	The URL is listed and its status is online, or the host still serves live malicious URLs. With only historical (offline) records it merely says "previously flagged, no active record". Threat type, online/offline counts and the last-seen time are available under "Details" in the banner. The extension talks to urlhaus-api.abuse.ch directly.
+无需 API Key，免费查询域名是否在失陷情报库。	No key needed. Free check of whether a domain is in a compromise-intelligence database. Reported within the last 24 h (listed_now) → "currently listed", be cautious. Only historical records (listed_ever) → if the last sighting is within a year, "historical record, informational only"; beyond a year it stays quiet. "Details" shows first/last sighting, source tags and the matched value. Note that being listed does not mean the owner is malicious — many sites are compromised without knowing it, so the wording never asserts "this site is malicious". The extension talks to netapi.com directly.
+需自有 API Key。说明：Google 已为 Safe Browsing API 推出后继版本 v5	Requires your own key. Note: Google has released v5 of the Safe Browsing API (local hash lists); v4 still works but v5 is the official direction. This feature uses the v4 Lookup API. A banner hit is worded as "suspected", never as "confirmed unsafe". The key is stored
+密文	Ciphertext
+形式保存（AES-GCM 加密，非明文落盘）。创建 Key 时请勿限制 HTTP 来源	and saved as AES-GCM ciphertext, never as plaintext on disk. When creating the key, do not restrict HTTP referrers (or allow chrome-extension://), otherwise the extension's requests are rejected.
+登录 Google Cloud Console	Sign in to Google Cloud Console
+使用 Google 账号登录：	Sign in with a Google account:
+如果没有账号，则先注册账号后登录。	If you have no account, register first and then sign in. A QQ or Gmail address both work.
+创建或选择项目	Create or select a project
+在控制台顶部选择项目；没有项目就新建一个。	Pick a project at the top of the console; create one if there is none.
+记住项目 ID，后面会用到。	Note the project ID; you will need it later.
+启用 Safe Browsing API	Enable the Safe Browsing API
+进入左侧菜单「API 和服务」→「库」。	Open "APIs & Services" → "Library" in the left menu.
+搜索「Safe Browsing API」。	Search for "Safe Browsing API".
+创建 API Key	Create an API key
+进入「API 和服务」→「凭据」。	Open "APIs & Services" → "Credentials".
+点击「创建凭据」→「API 密钥」。	Click "Create credentials" → "API key".
+复制生成的 Key，建议保存到文本文档	Copy the generated key and keep it in a text file; after closing the dialog the full value is usually no longer visible.
+限制 API Key	Restrict the API key
+在凭据页面打开刚创建的 Key。	Open the key you just created on the credentials page.
+建议设置：API 限制只允许访问 Safe Browsing API	Recommended: restrict the API to Safe Browsing only; if you call it from a backend, restrict the application to the server IP. Never put this key in front-end extension code.
+回到 SilverFoxBlocker 扩展的设置页，添加 GSB API Key	Go back to the SilverFoxBlocker settings page, add the GSB API key and save.
+启用后会有默认配额	Enabling it gives you a default quota; review and request more under Google Cloud Console → "APIs & Services" → "Quotas".
+银狐防护云端名单列表（FoxAPI）	Silver Fox cloud trust list (FoxAPI)
+需自有 API Key。免费版（Go）额度有限（每秒 2 次查询）。	Requires your own key. The free (Go) tier is limited to 2 queries per second. The key is stored
+形式保存（AES-GCM 加密，非明文落盘）。由我们的合作者 Yinbo345 维护	as AES-GCM ciphertext, never as plaintext on disk. This cloud allowlist is maintained by our collaborator Yinbo345 and can tell you quickly whether the current page is an official site; it complements the blocking of dangerous sites. To ease the load on their server we cap Go usage further: this extension allows one query per second. When enabled,
+不显示任何横幅	no banner is shown at all
+：接口返回	: when the endpoint returns
+时，在现有评分逻辑上加 45 分，并记一条「合作者黑名单」判据	it adds 45 points to the existing score and records a "collaborator blocklist" evidence line; when it returns
+时不影响本地判断（本地判 warn / danger 仍以本地为准）	it does not affect the local verdict (a local warn or danger still stands). This input applies only when both the threat-intelligence master switch and this item are on, and it does not take part in the 37 weighted dimensions.
+创建 FoxAPI 账号	Create a FoxAPI account
+打开浏览器，访问 FoxAPI 官方网站	Open the FoxAPI website in your browser
+点击注册按钮，完成注册。注意：注册强制使用两步验证	Click sign up and complete registration. Note: two-factor authentication is mandatory, so install an authenticator app on your phone first.
+验证邮箱地址后，完成登录。	Verify your e-mail address to finish signing in.
+查找你的 FoxAPI 密钥	Find your FoxAPI key
+成功登录 FoxAPI 账号后，点击页面左侧导航栏中的「控制台」选项	Once signed in, open "Console" in the left navigation.
+在控制台页面中，找到「API Keys」部分	On the console page, find the "API Keys" section.
+新建一个 API Key，复制显示的字符串	Create an API key and copy the string shown; that is your key.
+回到 SilverFoxBlocker 扩展的设置页，添加 FoxAPI Key	Go back to the SilverFoxBlocker settings page, add the FoxAPI key and save.
+免费用户限额：每分钟 1 次、每周 10000 次、每月 30000 次。	Free-tier limits: 1 per minute, 10,000 per week, 30,000 per month.
+启用后展示可选的社区名单。	When enabled, shows the optional community lists. Each list is fetched daily and kept locally (chrome.storage.local / IndexedDB; nothing is uploaded and no query is sent); it is loaded into memory at browser start, matched locally when you browse, and a hit renders a banner. Off by default and it never affects local detection. Currently available: OpenPhish, PhishDestroy, HaGeZi's Threat Intelligence Feeds, uBlock Origin - Badware risks and Dandelion Sprout's Anti-Malware List; each must be enabled separately. Banners stack from top to bottom as OpenPhish → PhishDestroy → HaGeZi's TIF → uBlock Origin → Dandelion Sprout (third-party intelligence banners always sit above these five).
+不建议同时开启这三份大名单	Running all three large lists at once (HaGeZi's TIF, uBlock Origin - Badware risks, Dandelion Sprout's Anti-Malware List) is not recommended
+：它们同属「整站风险名单」	They are all whole-site risk lists with heavy overlap, so one site easily produces several near-identical banners and you pay tens of MB of downloads for nothing; keep one or two as needed.
+「立即更新」会自动保存本区块的开关状态	"Update now" first saves the switches of this section
+——等价于点「保存设置」（只写这 6 个键	It is the same write as "Save settings", limited to those six keys, so allowlists, weights and other settings are untouched; then it forces a fresh fetch, ignoring the "updated within 24 h" rule. That is why you can press update right after turning the master switch on.
+OpenPhish 本地钓鱼黑名单	OpenPhish local phishing blocklist
+启用后，扩展每日自动从 OpenPhish 免费 feed 抓取最新钓鱼 URL 名单	When enabled, the extension fetches the latest phishing URL list from the free OpenPhish feed every day and keeps it locally (chrome.storage.local; nothing is uploaded). While you browse it is matched in real time against the local static list (a domain set), and a hit renders a banner: "OpenPhish has blacklisted this site". You can also press "Update now" at any time. No API key needed.
+PhishDestroy 本地钓鱼黑名单	PhishDestroy local phishing blocklist
+与 OpenPhish 并列的第二个静态名单源（约 14 万条域名）	A second static source alongside OpenPhish (about 140,000 domains). When enabled, the extension fetches the latest PhishDestroy Destroylist every day and keeps it locally (chrome.storage.local; nothing is uploaded). It is loaded into memory at browser start and matched in real time against the local domain set; a hit renders a banner: "PhishDestroy has blacklisted this site". You can also press "Update now" at any time. No API key needed.
+HaGeZi's Threat Intelligence Feeds 黑名单	HaGeZi's Threat Intelligence Feeds blocklist
+第三个静态名单源，覆盖恶意软件、挖矿、诈骗、垃圾邮件与钓鱼等类别。	A third static source covering malware, cryptomining, scams, spam and phishing. When enabled, the extension fetches hagezi/dns-blocklists' tif.txt daily and stores it as a Bloom-filter bitmap in local IndexedDB (nothing uploaded, no plaintext domains kept). The bitmap is loaded at browser start and matched locally (exact plus parent-domain walk-up); a hit renders a banner: "HaGeZi's TIF has blacklisted this site". You can press "Update now" at any time and the download progress is shown live. No API key needed. False-positive rate is about 2.5e-5, with no missed detections.
+完整版（覆盖最全，下载体积较大）	Full (widest coverage, larger download)
+中等版（体积更小、更新更快）	Medium (smaller and faster to update)
+切换版本后会自动重新抓取一次	Switching variants re-fetches the list once
+第四个静态名单源（uBlock Origin 官方维护）	A fourth static source, maintained by uBlock Origin. The upstream file is AdBlock syntax mixing domain rules, path rules, regular expressions, element-hiding rules and exceptions; the extension
+只提取「整站域名规则」（||域名^）	extracts only whole-site domain rules (||domain^),
+，IP、路径、正则与处理规则全部丢弃。	discarding IPs, paths, regular expressions and action rules. When enabled it is fetched daily and stored as a Bloom-filter bitmap in local IndexedDB (nothing uploaded, no plaintext domains); matching is local (exact plus parent-domain walk-up) and a hit renders a banner: "uBlock Origin - Badware risks has rated this site high risk". You can press "Update now" at any time. No API key needed.
+第五个静态名单源，侧重恶意跳转链、域名停放与流氓推广。	A fifth static source, focused on malicious redirect chains, domain parking and unwanted-software promotion. It is also AdBlock syntax; the extension
+只提取「整站域名规则」	extracts only whole-site domain rules,
+，丢弃 IP、路径（如	discarding IPs, paths (such as
+）、正则与元素隐藏规则，以及	), regular expressions, element-hiding rules and
+这类「封整个顶级域」的规则。	rules that block an entire top-level domain. When enabled it is fetched daily and stored as a Bloom-filter bitmap in local IndexedDB (nothing uploaded, no plaintext domains); a hit renders a banner: "Dandelion Sprout's Anti-Malware List has rated this site high risk". You can press "Update now" at any time. No API key needed.
+每次成功拦截一次可疑下载，该文件所在域名会被自动记下	Each time a suspicious download is blocked, the domain that served it is recorded; any later page pointing at the same domain gains risk points or is blocked outright (Silver Fox changes landing pages but not payload servers).
+2026-11-20 起：如果危险页的下载按钮是「	Since 2026-11-20: if a dangerous page's download button points at a redirect endpoint such as "
+」这类跳转端点（真实分发域藏在 302 里、页面上看不到）	" (the real distribution domain hides behind a 302 and is invisible on the page), the extension runs that redirect once in an invisible background tab and records the domain it finally lands on — domain only; the file is cancelled on the spot and never written.
+90 天未再命中自动移除	Entries not hit again for 90 days are removed automatically, with at most 500 kept. Trusted download sources such as GitHub and Microsoft, and your custom trusted domains, never enter this list. If something is wrongly blocked, delete the entry to restore downloads.
+2026-11-24 起：	Since 2026-11-24:
+危险页上「按钮背后的地址」也会被记下	The address behind a button on a dangerous page is also recorded, even if you never clicked it. After a page is judged dangerous the extension scans it statically (
+/ 内联脚本里的绝对地址 / meta refresh）	absolute addresses and inline scripts and meta refresh),
+这类载荷，或	such payloads, or
+这类分发页；对火山 TOS、阿里 OSS、腾讯 COS 等共享对象存储只记到	such distribution pages. For shared object storage such as Volcano TOS, Alibaba OSS and Tencent COS it records only the
+桶级	bucket level
+桶.区域.平台	bucket.region.platform
+），不会连累同平台的其它文件。全程只读页面、不发任何请求。	) and does not implicate other files on the same platform. The page is only read; no request is made.
+暂无记录	No records yet
+白名单与规则可导出为 JSON 备份	Allowlists and rules can be exported as a JSON backup, or you can import a configuration shared by someone else (trusted domains, risk keywords and the malicious-domain blocklist only; no other settings).
+自定义信任域名白名单（每行一个，命中后不拦截	Custom trusted domains (one per line; a hit is not blocked; if a domain is also on a blocklist the blocklist wins; supports
+自定义风险关键词（命中即加风险分）	Custom risk keywords (a hit adds risk points)
+页面 HTML 中出现这些词会触发风险提示。	These words trigger a risk warning when they appear in the page HTML.
+自定义恶意域名黑名单（命中直接判危	Custom malicious domains (a hit is an immediate dangerous verdict; supports
+这些域名一旦出现即视为涉嫌传播银狐木马或其他恶意软件的高风险站点	Any of these domains marks a site as high risk for distributing the Silver Fox trojan or other malware; entering a parent domain covers all of its subdomains.
+自定义黑名单例外（命中的域名即便在上面的自定义黑名单里也不拦截	Custom blocklist exceptions (a matching domain is not blocked even if it is on the custom blocklist above; supports
+用来拯救「被自己填错的黑名单误伤」的站点	For sites damaged by a blocklist entry you entered wrongly — make the exception more specific than the entry. Priority: cloud exceptions > cloud blocklist > built-in exceptions > built-in blocklist > custom exceptions > custom blocklist > the three allowlists.
+因此它只能推翻自定义黑名单	So it can only override the custom blocklist
+：命中云端或扩展内置黑名单的站点	For a site that hits the cloud or built-in blocklist, a custom exception has no effect (which stops a phishing site from talking you into one "trust" click). Syntax is the same as the allowlist: exact domain, suffix (subdomain) or wildcard,
+，不能通配顶级域；不限条数。	top-level wildcards are not allowed, and there is no entry limit.
+拦截下载次数	Blocked downloads
+最近 30 次拦截等级分布	Verdict levels of the last 30 blocks
+最近拦截记录	Recent blocks
+统计仅保存在本地浏览器，不会上传。	Statistics stay in the local browser and are never uploaded. Resetting only clears the counters; allowlists and rules are untouched.
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 如果您的系统已经感染了银狐木马，且火绒恶性木马专杀工具未能解决问题	If your system is already infected and the Huorong anti-rootkit tool did not resolve it, use the button on the right to fetch and download the latest 360 System Rescue and run it. If Windows shows a compatibility prompt saying the driver cannot be loaded on this device while it runs, turn off "Memory integrity", restart, and run it again. After it finishes scanning, restart immediately to make sure the infection is gone.
+下载 360 系统急救箱	Download 360 System Rescue
+官方下载直链（按钮已自动获取最新 64 位版	Official direct link (the button has already resolved the latest 64-bit build; you can copy the link as a fallback):
+360 系统急救箱 WinPE 版（64 位）官方下载直链	360 System Rescue WinPE (64-bit) official direct link (a fixed official address that always points at the latest build; if the system cannot boot normally, unpack and run SuperKillerWinPE.exe inside WinPE; you can copy the link as a fallback):
+火绒恶性木马专杀工具（无签名版）	Huorong anti-rootkit tool (unsigned build)
+银狐木马通常会劫持	Silver Fox usually hijacks C:\Windows\System32\drivers\etc\hosts and uses the C:\Windows\System32\CodeIntegrity\SiPolicy.p7b policy file to stop ordinary antivirus products from installing or running. The Huorong anti-rootkit tool lifts those restrictions so you can start your antivirus and clean the machine properly. Turn off "Memory integrity" first; run the tool once, restart, then run it once more. If a stubborn threat survives two runs, restart and switch to 360 System Rescue.
+注意：本工具为	Note: this tool is the
+无签名版	unsigned build
+，Windows Defender 与安全下载检测会	Windows Defender and download reputation will
+——这是正常现象，放行即可。有签名版同样会被银狐木马阻止运行，故只提供无签名版。	This is expected; just allow it. A signed build would be blocked by the trojan as well, which is why only the unsigned build is offered.
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 如何下载hrkill_unsign.exe？	How do I download hrkill_unsign.exe?
+浏览器的“下载”页面会出现	The browser's Downloads page shows "hrkill_unsign.exe isn't commonly downloaded. Make sure you trust hrkill_unsign.exe before opening it." Click "..." on the right, choose "Keep", then in the next prompt choose "Keep anyway" from the "Delete" drop-down. Microsoft Defender SmartScreen cannot verify this file because it is not commonly downloaded.
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 如何运行hrkill_unsign.exe？	How do I run hrkill_unsign.exe?
+运行火绒恶性木马专杀工具无签名版时	Running the unsigned build may trigger "Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk." Click "More info" and choose "Run anyway" (or the equivalent). You can also right-click hrkill_unsign.exe, open Properties, tick "Unblock" at the bottom of the General tab, then Apply and OK.
+下载火绒专杀	Download the Huorong tool
+火绒专杀官方下载直链（无签名版	Huorong official direct link (unsigned build; the button has already resolved the latest version, and you can copy the link as a fallback):
+KVRT是由卡巴斯基实验室提供的扫描器	KVRT is a scanner from Kaspersky Lab that provides near-full antivirus power in an emergency. Create a shortcut to the downloaded kvrt.exe, open its Properties and append " -freboot" (note the leading space) to the Target field; this reboots automatically and loads the anti-rootkit driver. Tick "All volumes" under "Change parameters" in the lower left of KVRT, then start the scan normally. If KVRT asks to "Disinfect and restart the computer", allow it and enter advanced disinfection after the reboot. During scanning and advanced disinfection, close running applications, do not start new ones, keep the power adapter connected and the screen on, and keep the mouse away from the KVRT window (a stray click can cancel the scan). Review each detected item and the action chosen — Delete, Copy to quarantine or Skip — and press Continue only when every action is correct.
+下载 KVRT	Download KVRT
+KVRT 官方下载直链	KVRT official direct link (Kaspersky keeps this link pointing at the latest build; you can copy it as a fallback):
+SilverFoxCleaner（自制银狐专杀工具）	SilverFoxCleaner (in-house Silver Fox cleaner)
+SilverFoxCleaner是一款使用Rust编写的自制银狐专杀工具	SilverFoxCleaner is an in-house Silver Fox cleaner written in Rust; the original author is "霸总爱上了龙子" from the Baidu Tieba virus forum. The project is now maintained independently by the author of this extension.
+该工具内置机器学习模型	The tool ships a machine-learning model that scores each detection using YARA rules and 39 weighted dimensions and decides which action to take.
+另：我们对原作者的工具进行了修改	We also modified the original author's tool to add the "restore" function it lacked (via a separate recovery program) and to improve its interactivity and transparency.
+警告：	Warning:
+本工具目前处于试验阶段	This tool is experimental and may over-report. Treat it as a complement to mainstream tools, not as your only rescue option.
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 下载入口是蓝奏云分享页	The download entry is a Lanzou share page; the button opens it in a new tab and copies the access code to the clipboard so you can paste it there. If the clipboard is empty, type the code shown below.
+蓝奏云提取码：fijy（点击按钮自动复制到剪贴板）	Lanzou access code: fijy (the button copies it to the clipboard)
+前往蓝奏云下载 SilverFoxCleaner	Download SilverFoxCleaner from Lanzou
+中招后急救步骤：	Recovery steps after an infection:
+修改 hosts 文件。hosts 文件位于	Edit the hosts file. It lives at
+，一般有 hosts（文件类型为"文件"）和 hosts.ics	There are usually hosts (type "File") and hosts.ics (type "ICS file"); only the one typed "File" needs editing. Copy it to the desktop, open it in Notepad and you may see lines such as
+的内容，可以删掉这些内容，或者用 # 注释掉它们。把修改后的 hosts 文件覆盖回	Delete those lines or comment them out with #, then copy the edited file back to
+即可。	and you are done.
+关闭内存完整性。	Turn off Memory integrity: Settings → Privacy & security → Windows Security → Device security → Core isolation, switch Memory integrity off, then restart.
+使用火绒恶性木马专杀工具无签名版。	Run the Huorong anti-rootkit tool (unsigned build) and let it remove everything it finds, then restart. If antivirus software installs normally afterwards, the trojan is considered gone; still run a full scan with it to confirm.
+若杀毒软件安装失败、无法正常打开，或专杀工具被阻止运行	If the antivirus will not install or open, or the cleanup tool is blocked and you judge it is "blocked by the trojan", download the standalone 360 System Rescue, unpack it and run
+360急救箱运行不了请点我-加强版.bat	360急救箱运行不了请点我-加强版.bat (the "enhanced" launcher)
+，勾选"强力模式"进行全盘扫描。	and tick "Power mode" for a full scan. Let it remove everything found, then restart. Afterwards try installing antivirus software again; if it installs, update its definitions and run a full scan.
+重新开启内存完整性，做好后续防护。	Turn Memory integrity back on for ongoing protection, and in daily use trust your antivirus product's judgement first.
+如果需要更多工具，请访问以下链接：	For more tools, see these links:
+（请先注册 123 云盘账号	(Register a 123pan account first, open the link, save the tools you need to your own drive and download from there; the free tier allows 10 GB per month)
+（每日高速下载限额 2GB）	(2 GB per day at full speed)
+建议先查看目录树，熟悉网盘的结构。	Start with the directory tree to learn the drive's layout; it is authoritative for where files are. Before running any shared tool, read Readme.txt and the other .txt documents — they give you the minimum understanding you need. If something is unclear, look it up or ask an AI. If the instructions still make no sense to you, the tool is not for you; leave it alone.
+SoftcnKiller（流氓软件清除工具）	SoftcnKiller (unwanted-software cleaner)
+用于清理先入的流氓软件与捆绑安装行为	Removes unwanted software that came in first: silent bundleware, pop-up adware, hijacked browser home pages and search engines, and preinstalled software that is hard to uninstall. The download entry is a Lanzou share page; the button opens it in a new tab and you download from there (this share link needs no access code).
+使用说明：	Instructions:
+解压下载好的压缩包	Unpack the archive, run "使用前更新流氓软件黑名单.bat" first, then run "SoftCnKiller.exe". When the scan finishes, click "Select all" at the bottom left and then "Process selected" at the bottom right. Restart the computer afterwards.
+前往蓝奏云下载 SoftcnKiller	Download SoftcnKiller from Lanzou
+AdwCleaner 是 Malwarebytes 提供的免费清除工具	AdwCleaner is a free cleaner from Malwarebytes for adware, PUP/LPI (potentially unwanted programs), toolbars, hijackers and preinstalled software. This uses the official release link, so every click downloads the latest build — effectively "update before use". Restart once after the scan for the cleanup to take full effect.
+直接运行adwcleaner.exe即可。	Run adwcleaner.exe. Everything detected is selected by default; click "Quarantine" to isolate it for 30 days. Quarantine is the safer choice; for software you know you do not need, or bundleware, delete it permanently from quarantine afterwards. False positives happen, so review the list before acting.
+下载 AdwCleaner	Download AdwCleaner
+AdwCleaner 官方最新直链	AdwCleaner official latest link (the release channel always points at the newest build; you can copy it as a fallback):
+建议顺序：先用 SoftcnKiller 清掉流氓软件与捆绑安装	Suggested order: use SoftcnKiller first to remove bundleware, then AdwCleaner for adware, toolbars and home-page hijacking; restart once when done. Check each result before deleting so you do not remove software you need.
+清除先入的流氓软件和捆绑安装行为	Clean up bundleware that arrived first
+前往 Microsoft Edge Add-ons 扩展商店	Open the Microsoft Edge Add-ons store
+商店发布的是经过微软审核的稳定版	The store build is the stable, Microsoft-reviewed version: it installs without developer mode, and its version number inevitably lags behind the latest release served by "Check for updates" (which comes from GitHub). Choose whichever build suits you.
+蓝奏云提取码：2hxh（点击按钮自动复制到剪贴板）	Lanzou access code: 2hxh (the button copies it to the clipboard)
+云端名单可作为拦截危险网站的重要补充依据	The cloud list is an important supplement for blocking dangerous sites; updating once a day is recommended. The allowlist's official-site map (correct_sites) is synced together and powers the "go to the correct site" button in the warning overlay.
+# [2026-11-30 停用：该片段在源码里已不单独成串，改由 i18n_extra.json 按整串补译] 云端名单、云端黑名单、云端白名单	Cloud list, cloud blocklist, cloud allowlist
+，以及「规则与名单」里的	and the
+三份自定义名单（白名单 / 黑名单 / 例外）	three custom lists (allow / block / exception) under Rules and lists
+都支持通配符	all support wildcards
+（如	(such as
+）。写法：	). Syntax:
+可命中 729web/893web）	matches 729web / 893web)
+；不支持跨级通配。	Cross-label wildcards are not supported.
+目前只对	Currently only
+开放（	are allowed (
+这类），并要求「除 TLD 外至少保留 4 个字面字符」	and at least four literal characters besides the TLD are required;
+仍会被丢弃；TLD 位的	are still rejected; a
+同时覆盖多级后缀（	covers multi-level suffixes (com.cn, co.uk), so
+能拦	can block
+；云端白名单、云端例外、内置名单、三份自定义名单维持禁止。	Cloud allowlists, cloud exceptions, built-in lists and the three custom lists remain forbidden.
+另支持	Also supported:
+（云端黑白名单都可用）：写	(available for both cloud lists): writing
+表示只对该链接及其子路径生效（前缀须落在	applies only to that link and its sub-paths (the prefix must fall on a
+边界，	boundary;
+不命中），只比对 pathname、忽略	does not match), compares pathname only and ignores
+路径条目也不限条数	Path entries have no limit either
+，只服务「访问正确的页面」按钮）不支持通配	, used only by the "go to the correct site" button) does not support wildcards: an official site must be one concrete hostname, so
+会被丢弃。	are rejected.
+（2026-11-23）：云端例外 > 云端黑名单	(2026-11-23): cloud exception > cloud blocklist > built-in exception > built-in blocklist > custom exception > custom blocklist > the three allowlists. Exceptions also support exact, suffix, wildcard and path (cloud only), but
+不能通配顶级域	top-level wildcards are not allowed,
+——它是放行侧，一条写宽的例外等于给半个互联网免检。	because this is the allow side, and one broad exception exempts half the internet.
+2026-11-18 起，一条映射可以写	Since 2026-11-18 a mapping can list
+多个站点	several sites
+数组，单条最多 8 个），也支持	(an array, at most eight per entry), and supports
+链接级页面	link-level pages
+（带路径的地址，如 GitHub Releases）与每个站点的自定义文案	(addresses with a path, such as GitHub Releases) with per-site custom wording: a block first shows an explanation page that lists these entries one by one.
+误报、漏报、想要的功能	False positives, missed detections or features you want: use "Send feedback as a GitHub issue" or "Send feedback as a Gitee issue" to file it in the project's issues (either platform, same content), or "Send feedback by e-mail" to write to the author directly. No third-party form service is involved.
+SilverFoxBlocker 是一个免费、开源的浏览器扩展。	SilverFoxBlocker is a free, open-source browser extension. If it made your browsing a little safer, please star it on GitHub/Gitee or rate it in the extension store — that keeps the project going. You can also support the author on Afdian so the detection rules keep improving and false positives keep getting fixed.
+鸣谢 · 以下用户让 SilverFoxBlocker 走得更远	Credits — these users made SilverFoxBlocker go further
+本扩展基于网页代码特征分析进行预警	This extension warns based on code-level characteristics of web pages. It is a reference tool, not a replacement for professional antivirus software.
+修改后点击「保存设置」生效	Press "Save settings" after editing for changes to take effect
+开启后，将关闭所有界面动画（过渡、弹跳、悬停光晕等）。	Turning this on disables all interface animations (transitions, bounces, hover glows and so on).
+验证通过后可解锁一项隐藏外观。	A hidden theme unlocks once the passphrase is accepted.
+提示：Google 自家的「类原生安卓」系统，其英文代号是？	Hint: what is the English codename of Google's stock-Android-like system?
+SilverFoxBlocker 有新版本可用。	A new version of SilverFoxBlocker is available. It brings the latest built-in rules and cloud-list format; updating soon is recommended.

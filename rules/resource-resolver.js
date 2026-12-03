@@ -1,99 +1,264 @@
 /*
- * resource-resolver.js — SilverFoxBlocker「下载发现层」BFS 资源解析器
- *
- * 来源：整合原作者（上游）ResourceResolver 框架，ESM → IIFE 适配我们的
- *       importScripts + 双环境导出（content script / service worker / Node 测试）。
- *
- * 职责：把页面当成一棵树，用多种「解析器」递归往下挖，找出我们旧发现层
- *       抓不到的下载入口，弥补「只有指定网址瞬间下载才能拦截」的短板：
- *         - 内联脚本里写死的直链：location= / window.open / fetch / 字符串字面量 .zip
- *         - .txt 文件里的真实地址（含 .txt → .txt → .zip 多级递归）
- *         - meta refresh 自动跳转目标
- *         - iframe 嵌套的直链 / 同域 iframe 内容扫描
- *         - 跳转链探测：对跨域 / 处理器端点（get.php 等）做 HEAD 跟随 3xx
- *
- * 设计原则（与上游一致）：
- *   - 任何解析失败 → 返回中性结果，绝不影响其它模块、绝不抛错。
- *   - 总超时 5s → 超时立即返回已构建的部分结果。
- *   - 同一 URL 整个生命周期最多解析一次（visited set）。
- *   - 受深度(3) / 资源总数(20) / 单资源超时(2s) / 重定向(5) 限制。
- *
- * 与现有打分引擎的衔接（增量增强式）：
- *   本模块只负责「发现」，产出 downloadLinks（与 data.links 同形的 {href,text} 数组），
- *   由 content.js 合并进 data.links，analyzer 现有的 detCrossDomainDownload /
- *   detBrandedExe / detDoubleExt 等检测器照常消费，无需改动。
- *
- * 注意（浏览器 CORS 现实）：跨域重定向的 Location 头在 content script 中常因
- *   CORS 读不到，故「跳转链探测」对同域重定向器最有效；跨域 CDN 重定向为尽力而为。
+ * ⚠️ 本文件是构建产物，请勿直接编辑。
+ *    源码：src/entries/resolver.js（+ src/domain/discovery/**、src/platform/net.js、src/i18n/{message,narrate}）
+ *    构建：node build/build.mjs
+ *    版本：2.17.12
+ * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
+var SFBundleResolver = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-(function () {
-  'use strict';
+  // src/entries/resolver.js
+  var resolver_exports = {};
+  __export(resolver_exports, {
+    API: () => API
+  });
 
-  // ==================== 复用 iocs 的扩展名 / 分类（内容脚本中 window.SF_IOCS 已存在）====================
-  function getIOCS() {
+  // src/domain/discovery/limits.js
+  var LIMITS = {
+    MAX_DEPTH: 3,
+    // 页面本身 depth=0，最多向下 3 层
+    MAX_TOTAL_RESOURCES: 20,
+    // 整个解析最多处理的资源数（含页面本身）
+    MAX_TXT_SIZE: 256 * 1024,
+    // .txt 最大下载 256KB
+    PER_RESOURCE_TIMEOUT: 2e3,
+    // 单资源 fetch 超时
+    TOTAL_TIMEOUT: 5e3,
+    // 整个 Resolver 总超时
+    MAX_REDIRECTS: 5,
+    // HTTP 30x 最长跟随
+    MAX_TXT_RECURSION: 2,
+    // .txt → .txt 递归层数
+    MAX_REDIRECT_PROBES: 10
+    // 跳转链探测最大探针数
+  };
+  var RESOURCE_TYPES = {
+    HTML: "html",
+    SCRIPT_INLINE: "script_inline",
+    META_REFRESH: "meta_refresh",
+    IFRAME: "iframe",
+    TXT: "txt",
+    JSON: "json",
+    ARCHIVE: "archive",
+    EXECUTABLE: "executable",
+    REDIRECT_PROBE: "redirect_probe",
+    REDIRECT: "redirect",
+    UNKNOWN: "unknown"
+  };
+  var SOURCE_TYPES = {
+    PAGE_ROOT: "page_root",
+    A_HREF: "a_href",
+    INLINE_SCRIPT: "inline_script",
+    META_REFRESH: "meta_refresh",
+    IFRAME_SRC: "iframe_src",
+    TXT_CONTENT: "txt_content",
+    REDIRECT: "redirect",
+    STRING_LITERAL: "string_literal",
+    PAGE_TEXT: "html_text",
+    SCRIPT_PROBE: "script_probe"
+  };
+
+  // src/kernel/data-source.js
+  function resolve() {
+    if (typeof window !== "undefined" && window.SF_IOCS) return window.SF_IOCS;
+    if (typeof self !== "undefined" && self.SF_IOCS) return self.SF_IOCS;
+    if (typeof module !== "undefined" && module && typeof module.require === "function") {
+      try {
+        return module.require("./iocs");
+      } catch (e) {
+      }
+    }
+    return {};
+  }
+  var DATA = resolve();
+
+  // src/domain/discovery/ext-lists.js
+  var FALLBACK_EXEC = ["exe", "msi", "scr", "bat", "cmd", "com", "pif", "vbs", "ps1", "jar", "lnk", "cpl", "wsf", "hta", "dll", "sys"];
+  var FALLBACK_ARCHIVE = ["zip", "rar", "7z", "gz", "tar", "iso", "img", "tgz", "bz2", "xz", "z", "cab", "arj", "lzh", "zst", "apk"];
+  var FALLBACK_TXT = ["txt", "text", "log", "csv"];
+  var FALLBACK_JSON = ["json"];
+  var FALLBACK_CLOUD = ["pan.baidu.com", "aliyundrive.com", "lanzou", "quark.cn", "115.com", "ctfile", "cowtransfer", "weiyun", "123pan"];
+  function execExts() {
+    return DATA.EXEC_EXTENSIONS || FALLBACK_EXEC;
+  }
+  function archiveExts() {
+    return DATA.ARCHIVE_EXTENSIONS || FALLBACK_ARCHIVE;
+  }
+  function txtExts() {
+    return DATA.TEXT_EXTENSIONS || FALLBACK_TXT;
+  }
+  function jsonExts() {
+    return DATA.JSON_EXTENSIONS || FALLBACK_JSON;
+  }
+  function fallbackClassify(href) {
+    if (!href || typeof href !== "string") return "other";
+    const h = href.toLowerCase().split(/[?#]/)[0];
+    for (const e of execExts()) if (h.endsWith("." + e)) return "exec";
+    for (const e of archiveExts()) if (h.endsWith("." + e)) return "archive";
+    for (const c of FALLBACK_CLOUD) if (h.indexOf(c) !== -1) return "cloud";
+    if (/download|down|\u4e0b\u8f7d/i.test(href)) return "download";
+    return "other";
+  }
+  function classifyLink(href) {
+    const fn = DATA.classifyLink;
+    return typeof fn === "function" ? fn(href) : fallbackClassify(href);
+  }
+  function isDownloadLink(href) {
+    const c = classifyLink(href);
+    return c === "exec" || c === "archive" || c === "cloud" || c === "download";
+  }
+
+  // src/domain/discovery/url-tools.js
+  function normalizeKey(url) {
     try {
-      if (typeof window !== 'undefined' && window.SF_IOCS) return window.SF_IOCS;
-      if (typeof self !== 'undefined' && self.SF_IOCS) return self.SF_IOCS;
-      if (typeof global !== 'undefined' && global.SF_IOCS) return global.SF_IOCS;
-    } catch (e) {}
-    return null;
+      const u = new URL(url);
+      u.hash = "";
+      return u.href.toLowerCase();
+    } catch (e) {
+      return (url || "").replace(/#.*$/, "").toLowerCase();
+    }
+  }
+  function extractExt(url) {
+    try {
+      const p = new URL(url).pathname.toLowerCase();
+      if (p.endsWith(".tar.gz")) return ".tar.gz";
+      if (p.endsWith(".tar.bz2")) return ".tar.bz2";
+      if (p.endsWith(".tar.xz")) return ".tar.xz";
+      const m = p.match(/\.([a-z0-9]+)$/i);
+      return m ? "." + m[1].toLowerCase() : "";
+    } catch (e) {
+      return "";
+    }
+  }
+  function isCrossDomain(u1, u2) {
+    try {
+      return new URL(u1).hostname !== new URL(u2).hostname;
+    } catch (e) {
+      return true;
+    }
+  }
+  function resolveUrl(rawUrl, baseUrl) {
+    if (!rawUrl || typeof rawUrl !== "string") return null;
+    const t = rawUrl.trim();
+    if (!t) return null;
+    if (/^(javascript|data|mailto|tel|file|vbscript):/i.test(t)) return null;
+    if (/^#/.test(t)) return null;
+    try {
+      const r = new URL(t, baseUrl);
+      if (r.protocol !== "http:" && r.protocol !== "https:") return null;
+      return r.href;
+    } catch (e) {
+      return null;
+    }
+  }
+  function extKind(url) {
+    const ext = extractExt(url).replace(/^\./, "");
+    const a = archiveExts(), e = execExts(), t = txtExts(), j = jsonExts();
+    if (a.indexOf(ext) !== -1) return "archive";
+    if (e.indexOf(ext) !== -1) return "exec";
+    if (t.indexOf(ext) !== -1) return "txt";
+    if (j.indexOf(ext) !== -1) return "json";
+    return "none";
+  }
+  function execAll(re, str) {
+    const out = [];
+    if (!str) return out;
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(str)) !== null) {
+      out.push(m);
+      if (m.index === re.lastIndex) re.lastIndex++;
+    }
+    return out;
   }
 
-  // 兜底内联常量（与 iocs.js 保持一致；仅在 SF_IOCS 不可用时启用）
-  const FALLBACK_EXEC = ['exe', 'msi', 'scr', 'bat', 'cmd', 'com', 'pif', 'vbs', 'ps1', 'jar', 'lnk', 'cpl', 'wsf', 'hta', 'dll', 'sys'];
-  const FALLBACK_ARCHIVE = ['zip', 'rar', '7z', 'gz', 'tar', 'iso', 'img', 'tgz', 'bz2', 'xz', 'z', 'cab', 'arj', 'lzh', 'zst', 'apk'];
-  const FALLBACK_TXT = ['txt', 'text', 'log', 'csv'];
-  const FALLBACK_JSON = ['json'];
-  const FALLBACK_CLOUD = ['pan.baidu.com', 'aliyundrive.com', 'lanzou', 'quark.cn', '115.com', 'ctfile', 'cowtransfer', 'weiyun', '123pan'];
-
-  function execExts() { const i = getIOCS(); return (i && i.EXEC_EXTENSIONS) || FALLBACK_EXEC; }
-  function archiveExts() { const i = getIOCS(); return (i && i.ARCHIVE_EXTENSIONS) || FALLBACK_ARCHIVE; }
-  function txtExts() { const i = getIOCS(); return (i && i.TEXT_EXTENSIONS) || FALLBACK_TXT; }
-  function jsonExts() { const i = getIOCS(); return (i && i.JSON_EXTENSIONS) || FALLBACK_JSON; }
-  function classifyLinkFn() {
-    const i = getIOCS();
-    if (i && i.classifyLink) return i.classifyLink;
-    // 兜底分类（与 iocs.classifyLink 逻辑一致）
-    return function (href) {
-      if (!href || typeof href !== 'string') return 'other';
-      const h = href.toLowerCase().split(/[?#]/)[0];
-      for (const e of execExts()) if (h.endsWith('.' + e)) return 'exec';
-      for (const e of archiveExts()) if (h.endsWith('.' + e)) return 'archive';
-      for (const c of FALLBACK_CLOUD) if (h.indexOf(c) !== -1) return 'cloud';
-      if (/download|down|下载/i.test(href)) return 'download';
-      return 'other';
+  // src/domain/discovery/graph.js
+  function ResourceGraph(pageUrl) {
+    this.pageUrl = (function() {
+      try {
+        return new URL(pageUrl).href;
+      } catch (e) {
+        return pageUrl;
+      }
+    })();
+    try {
+      this.pageDomain = new URL(pageUrl).hostname;
+    } catch (e) {
+      this.pageDomain = "";
+    }
+    this.nodes = {};
+    this.downloadLinks = [];
+    this.redirectChain = [];
+    this.allUrls = [];
+    this.totalResources = 0;
+    this.maxDepth = 0;
+    this._downloadSeen = /* @__PURE__ */ new Set();
+  }
+  ResourceGraph.prototype.addNode = function(node) {
+    const key = normalizeKey(node.url);
+    if (this.nodes[key]) return this.nodes[key];
+    this.nodes[key] = node;
+    this.totalResources = Object.keys(this.nodes).length;
+    this.maxDepth = Math.max(this.maxDepth, node.depth || 0);
+    this.allUrls.push(node.url);
+    const kind = node.type;
+    const isDl = kind === RESOURCE_TYPES.ARCHIVE || kind === RESOURCE_TYPES.EXECUTABLE || isDownloadLink(node.url);
+    if (isDl && !this._downloadSeen.has(key)) {
+      this._downloadSeen.add(key);
+      this.downloadLinks.push({
+        href: node.url,
+        text: "",
+        // 由入口层按 source 渲染（ADR-2）
+        source: node.sourceType,
+        depth: node.depth || 0,
+        ext: node.metadata && node.metadata.ext || extractExt(node.url),
+        crossDomain: !!(node.metadata && node.metadata.isCrossDomain)
+      });
+    }
+    return node;
+  };
+  ResourceGraph.prototype.addRedirect = function(from, to, statusCode) {
+    this.redirectChain.push({ from, to, statusCode });
+  };
+  ResourceGraph.prototype.getSummary = function() {
+    return {
+      pageUrl: this.pageUrl,
+      totalResources: this.totalResources,
+      maxDepth: this.maxDepth,
+      downloadLinks: this.downloadLinks.length,
+      redirectCount: this.redirectChain.length,
+      archiveUrls: this.downloadLinks.filter(function(d) {
+        return /\.(zip|rar|7z|gz|tar|iso|img|tgz|bz2|xz|cab|apk)(\?|#|$)/i.test(d.href);
+      }).map(function(d) {
+        return d.href;
+      }),
+      executableUrls: this.downloadLinks.filter(function(d) {
+        return /\.(exe|msi|scr|bat|cmd|com|pif|vbs|ps1|jar|lnk|cpl|wsf|hta|dll|sys)(\?|#|$)/i.test(d.href);
+      }).map(function(d) {
+        return d.href;
+      })
     };
-  }
-
-  // ==================== 递归 / 限额常量 ====================
-  const LIMITS = {
-    MAX_DEPTH: 3,                 // 页面本身 depth=0，最多向下 3 层
-    MAX_TOTAL_RESOURCES: 20,      // 整个解析最多处理的资源数（含页面本身）
-    MAX_TXT_SIZE: 256 * 1024,     // .txt 最大下载 256KB
-    PER_RESOURCE_TIMEOUT: 2000,   // 单资源 fetch 超时
-    TOTAL_TIMEOUT: 5000,          // 整个 Resolver 总超时
-    MAX_REDIRECTS: 5,             // HTTP 30x 最长跟随
-    MAX_TXT_RECURSION: 2,         // .txt → .txt 递归层数
-    MAX_REDIRECT_PROBES: 10       // 跳转链探测最大探针数
   };
 
-  // ==================== 资源类型 / 来源类型枚举 ====================
-  const RESOURCE_TYPES = {
-    HTML: 'html', SCRIPT_INLINE: 'script_inline', META_REFRESH: 'meta_refresh',
-    IFRAME: 'iframe', TXT: 'txt', JSON: 'json',
-    ARCHIVE: 'archive', EXECUTABLE: 'executable',
-    REDIRECT_PROBE: 'redirect_probe', REDIRECT: 'redirect', UNKNOWN: 'unknown'
-  };
-  const SOURCE_TYPES = {
-    PAGE_ROOT: 'page_root', A_HREF: 'a_href', INLINE_SCRIPT: 'inline_script',
-    META_REFRESH: 'meta_refresh', IFRAME_SRC: 'iframe_src', TXT_CONTENT: 'txt_content',
-    REDIRECT: 'redirect', STRING_LITERAL: 'string_literal', PAGE_TEXT: 'html_text',
-    SCRIPT_PROBE: 'script_probe'
-  };
-
-  // ==================== URL 提取正则（带 g 标志，exec 前须重置 lastIndex）====================
-  const LOCATION_PATTERNS = [
+  // src/domain/discovery/patterns.js
+  var LOCATION_PATTERNS = [
     /window\.location\s*=\s*["'`]([^"'`]+)["'`]/gi,
     /location\.href\s*=\s*["'`]([^"'`]+)["'`]/gi,
     /location\.assign\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/gi,
@@ -103,478 +268,344 @@
     /top\.location\s*=\s*["'`]([^"'`]+)["'`]/gi,
     /parent\.location\s*=\s*["'`]([^"'`]+)["'`]/gi
   ];
-  const WINDOW_OPEN_PATTERN = /window\.open\s*\(\s*["'`]([^"'`]+)["'`]/gi;
-  const FETCH_PATTERNS = [
+  var WINDOW_OPEN_PATTERN = /window\.open\s*\(\s*["'`]([^"'`]+)["'`]/gi;
+  var FETCH_PATTERNS = [
     /fetch\s*\(\s*["'`]([^"'`]+)["'`]/gi,
     /axios\s*\(\s*["'`]([^"'`]+)["'`]/gi,
     /axios\.get\s*\(\s*["'`]([^"'`]+)["'`]/gi,
     /axios\.post\s*\(\s*["'`]([^"'`]+)["'`]/gi
   ];
-  const DOWNLOAD_ATTR_PATTERN = /download\s*=\s*["'`]([^"'`]*)["'`]/gi;
-  const NEW_URL_PATTERN = /new\s+URL\s*\(\s*["'`]([^"'`]+)["'`]/gi;
-  const URL_PATTERN = /https?:\/\/[^\s<>"'`{}[\]|\\^`一-鿿]+/gi;
-
-  // 字符串字面量中的归档/可执行 URL（由扩展名并集生成，后缀边界锚定）
-  const AE_EXTS = (function () {
-    try { return [].concat(archiveExts(), execExts()); } catch (e) { return FALLBACK_ARCHIVE.concat(FALLBACK_EXEC); }
-  })();
-  const STRING_URL_PATTERN = (function () {
-    const exts = AE_EXTS.map(function (e) { return e.replace(/^\./, ''); }).join('|');
-    return new RegExp("['\"](https?://[^'\"]*\\.(" + exts + ")(?:[\\?&#]|$))['\"]", 'gi');
-  })();
-  // 兜底归档 URL 提取（用于 pageText / .txt 正文）
-  const ARCHIVE_URL_PATTERN = (function () {
-    const exts = AE_EXTS.map(function (e) { return e.replace(/^\./, ''); }).join('|');
-    return new RegExp("https?:\\/\\/[^\\s<>\"]*\\.(" + exts + ")(?:[\\?&#>\"'<]|\\s|$)", 'gi');
-  })();
-
-  // ==================== 工具函数 ====================
-  function normalizeKey(url) {
+  var DOWNLOAD_ATTR_PATTERN = /download\s*=\s*["'`]([^"'`]*)["'`]/gi;
+  var NEW_URL_PATTERN = /new\s+URL\s*\(\s*["'`]([^"'`]+)["'`]/gi;
+  var URL_PATTERN = /https?:\/\/[^\s<>"'`{}[\]|\\^\u4e00-\u9fff]+/gi;
+  var AE_EXTS = (function() {
     try {
-      const u = new URL(url);
-      u.hash = '';
-      return u.href.toLowerCase();
+      return [].concat(archiveExts(), execExts());
     } catch (e) {
-      return (url || '').replace(/#.*$/, '').toLowerCase();
+      return [];
     }
-  }
-
-  function extractExt(url) {
-    try {
-      const p = new URL(url).pathname.toLowerCase();
-      if (p.endsWith('.tar.gz')) return '.tar.gz';
-      if (p.endsWith('.tar.bz2')) return '.tar.bz2';
-      if (p.endsWith('.tar.xz')) return '.tar.xz';
-      const m = p.match(/\.([a-z0-9]+)$/i);
-      return m ? '.' + m[1].toLowerCase() : '';
-    } catch (e) { return ''; }
-  }
-
-  function isCrossDomain(u1, u2) {
-    try { return new URL(u1).hostname !== new URL(u2).hostname; } catch (e) { return true; }
-  }
-
-  // 跳过 js:/data:/mailto:/# 等非 http 协议；只接受 http/https 绝对化结果
-  function resolveUrl(rawUrl, baseUrl) {
-    if (!rawUrl || typeof rawUrl !== 'string') return null;
-    const t = rawUrl.trim();
-    if (!t) return null;
-    if (/^(javascript|data|mailto|tel|file|vbscript):/i.test(t)) return null;
-    if (/^#/.test(t)) return null;
-    try {
-      const r = new URL(t, baseUrl);
-      if (r.protocol !== 'http:' && r.protocol !== 'https:') return null;
-      return r.href;
-    } catch (e) { return null; }
-  }
-
-  // 按扩展名给出资源类型（用于 BFS 节点分类与递归决策）
-  // 注意：extractExt 返回带点的扩展名（如 '.zip'），而扩展名列表不带点（'zip'），
-  // 故比较前统一去掉点，避免大小写/点号不一致导致判定失效。
-  function extKind(url) {
-    const ext = extractExt(url).replace(/^\./, '');
-    const a = archiveExts(), e = execExts(), t = txtExts(), j = jsonExts();
-    if (a.indexOf(ext) !== -1) return 'archive';
-    if (e.indexOf(ext) !== -1) return 'exec';
-    if (t.indexOf(ext) !== -1) return 'txt';
-    if (j.indexOf(ext) !== -1) return 'json';
-    return 'none';
-  }
-
-  // 把 classifyLink 结果映射为「是否下载链接」
-  function isDownloadLink(href) {
-    const c = classifyLinkFn()(href);
-    return c === 'exec' || c === 'archive' || c === 'cloud' || c === 'download';
-  }
-
-  // 安全 exec：重置 lastIndex 后循环，避免共享正则 lastIndex 串扰
-  function execAll(re, str) {
-    const out = [];
-    if (!str) return out;
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(str)) !== null) {
-      out.push(m);
-      if (m.index === re.lastIndex) re.lastIndex++; // 防零宽死循环
-    }
-    return out;
-  }
-
-  // ==================== ResourceGraph（轻量，仅保留我们消费的数据）====================
-  function ResourceGraph(pageUrl) {
-    this.pageUrl = (function () { try { return new URL(pageUrl).href; } catch (e) { return pageUrl; } })();
-    try { this.pageDomain = new URL(pageUrl).hostname; } catch (e) { this.pageDomain = ''; }
-    this.nodes = {};                 // key(normalized) → node
-    this.downloadLinks = [];         // 合并进 data.links 的 {href,text,source,depth,crossDomain}
-    this.redirectChain = [];         // [{from,to,statusCode}]
-    this.allUrls = [];               // 全部发现的资源（含非下载，调试用）
-    this.totalResources = 0;
-    this.maxDepth = 0;
-    this._downloadSeen = new Set();
-  }
-  ResourceGraph.prototype.addNode = function (node) {
-    const key = normalizeKey(node.url);
-    if (this.nodes[key]) return this.nodes[key];
-    this.nodes[key] = node;
-    this.totalResources = Object.keys(this.nodes).length;
-    this.maxDepth = Math.max(this.maxDepth, node.depth || 0);
-    this.allUrls.push(node.url);
-    // 下载链接收集（去重）
-    const kind = node.type;
-    const isDl = (kind === RESOURCE_TYPES.ARCHIVE || kind === RESOURCE_TYPES.EXECUTABLE ||
-      isDownloadLink(node.url));
-    if (isDl && !this._downloadSeen.has(key)) {
-      this._downloadSeen.add(key);
-      this.downloadLinks.push({
-        href: node.url,
-        text: node.text || sourceLabel(node.sourceType),
-        source: node.sourceType,
-        depth: node.depth || 0,
-        ext: (node.metadata && node.metadata.ext) || extractExt(node.url),
-        crossDomain: !!(node.metadata && node.metadata.isCrossDomain)
-      });
-    }
-    return node;
-  };
-  ResourceGraph.prototype.addRedirect = function (from, to, statusCode) {
-    this.redirectChain.push({ from: from, to: to, statusCode: statusCode });
-  };
-  ResourceGraph.prototype.getSummary = function () {
-    return {
-      pageUrl: this.pageUrl, totalResources: this.totalResources, maxDepth: this.maxDepth,
-      downloadLinks: this.downloadLinks.length, redirectCount: this.redirectChain.length,
-      archiveUrls: this.downloadLinks.filter(function (d) { return /\.(zip|rar|7z|gz|tar|iso|img|tgz|bz2|xz|cab|apk)(\?|#|$)/i.test(d.href); }).map(function (d) { return d.href; }),
-      executableUrls: this.downloadLinks.filter(function (d) { return /\.(exe|msi|scr|bat|cmd|com|pif|vbs|ps1|jar|lnk|cpl|wsf|hta|dll|sys)(\?|#|$)/i.test(d.href); }).map(function (d) { return d.href; })
-    };
-  };
-
-  function sourceLabel(st) {
-    switch (st) {
-      case SOURCE_TYPES.INLINE_SCRIPT: return '(脚本内直链)';
-      case SOURCE_TYPES.STRING_LITERAL: return '(脚本字符串直链)';
-      case SOURCE_TYPES.META_REFRESH: return '(meta刷新跳转)';
-      case SOURCE_TYPES.IFRAME_SRC: return '(iframe嵌套)';
-      case SOURCE_TYPES.TXT_CONTENT: return '(.txt内嵌)';
-      case SOURCE_TYPES.REDIRECT: return '(重定向终点)';
-      case SOURCE_TYPES.PAGE_TEXT: return '(页面文本)';
-      case SOURCE_TYPES.SCRIPT_PROBE: return '(跳转探测)';
-      default: return '(页面发现)';
-    }
-  }
-
-  // ==================== 解析器实现 ====================
-  // 每个解析器：canHandle(node) + resolve(node, ctx) → child 描述数组
-
-  // —— 内联脚本：静态分析（不执行），提取各类 URL ——
-  function resolveScript(node, ctx) {
-    const out = [];
-    const scriptText = node.metadata && node.metadata.scriptText || '';
-    if (!scriptText || scriptText.length < 3) return out;
-    const pageUrl = node.parentUrl || ctx.pageUrl;
-    const found = new Set();
-
-    function add(u) { const a = resolveUrl(u, pageUrl); if (a) found.add(a); }
-
-    LOCATION_PATTERNS.forEach(function (p) { execAll(p, scriptText).forEach(function (m) { add(m[1]); }); });
-    execAll(WINDOW_OPEN_PATTERN, scriptText).forEach(function (m) { add(m[1]); });
-    FETCH_PATTERNS.forEach(function (p) { execAll(p, scriptText).forEach(function (m) { add(m[1]); }); });
-    execAll(DOWNLOAD_ATTR_PATTERN, scriptText).forEach(function (m) {
-      if (m[1] && m[1].indexOf('/') !== -1) add(m[1]);
-    });
-    execAll(NEW_URL_PATTERN, scriptText).forEach(function (m) { add(m[1]); });
-    execAll(STRING_URL_PATTERN, scriptText).forEach(function (m) { add(m[1]); });
-    // 通用字符串字面量（提取其中的 URL）
-    extractStringLiterals(scriptText).forEach(function (lit) {
-      execAll(URL_PATTERN, lit).forEach(function (m) { add(m[0]); });
-    });
-
-    found.forEach(function (url) { out.push(makeChild(url, RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.INLINE_SCRIPT, node, ctx)); });
-    return out;
-  }
-
-  // 提取 JS 字符串字面量（最短 5 字符，过滤噪音）
+  })();
+  var EXT_ALT = AE_EXTS.map(function(e) {
+    return e.replace(/^\./, "");
+  }).join("|");
+  var STRING_URL_PATTERN = new RegExp(
+    `['"](https?://[^'"]*\\.(` + EXT_ALT + `)(?:[\\?&#]|$))['"]`,
+    "gi"
+  );
+  var ARCHIVE_URL_PATTERN = new RegExp(
+    'https?:\\/\\/[^\\s<>"]*\\.(' + EXT_ALT + `)(?:[\\?&#>"'<]|\\s|$)`,
+    "gi"
+  );
   function extractStringLiterals(code) {
     const lits = [];
     const MIN = 5;
     const patterns = [/'([^'\\]*(?:\\.[^'\\]*)*)'/g, /"([^"\\]*(?:\\.[^"\\]*)*)"/g, /`([^`\\]*(?:\\.[^`\\]*)*)`/g];
-    patterns.forEach(function (p) {
-      execAll(p, code).forEach(function (m) { if (m[1].length > MIN) lits.push(m[1]); });
+    patterns.forEach(function(p) {
+      execAll(p, code).forEach(function(m) {
+        if (m[1].length > MIN) lits.push(m[1]);
+      });
     });
     return lits;
   }
 
-  // —— .txt 文件：fetch 内容，提取 URL（含 .txt → .txt 递归）——
+  // src/domain/discovery/resolvers.js
+  function makeChild(url, forcedType, sourceType, parent, ctx) {
+    let kind = forcedType || RESOURCE_TYPES.UNKNOWN;
+    const ext = extractExt(url);
+    const xdom = isCrossDomain(url, ctx.pageUrl);
+    if (kind === RESOURCE_TYPES.UNKNOWN) {
+      const k = extKind(url);
+      if (k === "txt") kind = RESOURCE_TYPES.TXT;
+      else if (k === "json") kind = RESOURCE_TYPES.JSON;
+      else if (k === "archive") kind = RESOURCE_TYPES.ARCHIVE;
+      else if (k === "exec") kind = RESOURCE_TYPES.EXECUTABLE;
+    }
+    return {
+      url,
+      parentUrl: parent.url,
+      depth: (parent.depth || 0) + 1,
+      type: kind,
+      sourceType,
+      metadata: { ext, isCrossDomain: xdom }
+    };
+  }
+  function resolveScript(node, ctx) {
+    const out = [];
+    const scriptText = node.metadata && node.metadata.scriptText || "";
+    if (!scriptText || scriptText.length < 3) return out;
+    const pageUrl = node.parentUrl || ctx.pageUrl;
+    const found = /* @__PURE__ */ new Set();
+    function add(u) {
+      const a = resolveUrl(u, pageUrl);
+      if (a) found.add(a);
+    }
+    LOCATION_PATTERNS.forEach(function(p) {
+      execAll(p, scriptText).forEach(function(m) {
+        add(m[1]);
+      });
+    });
+    execAll(WINDOW_OPEN_PATTERN, scriptText).forEach(function(m) {
+      add(m[1]);
+    });
+    FETCH_PATTERNS.forEach(function(p) {
+      execAll(p, scriptText).forEach(function(m) {
+        add(m[1]);
+      });
+    });
+    execAll(DOWNLOAD_ATTR_PATTERN, scriptText).forEach(function(m) {
+      if (m[1] && m[1].indexOf("/") !== -1) add(m[1]);
+    });
+    execAll(NEW_URL_PATTERN, scriptText).forEach(function(m) {
+      add(m[1]);
+    });
+    execAll(STRING_URL_PATTERN, scriptText).forEach(function(m) {
+      add(m[1]);
+    });
+    extractStringLiterals(scriptText).forEach(function(lit) {
+      execAll(URL_PATTERN, lit).forEach(function(m) {
+        add(m[0]);
+      });
+    });
+    found.forEach(function(url) {
+      out.push(makeChild(url, RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.INLINE_SCRIPT, node, ctx));
+    });
+    return out;
+  }
   async function resolveTxt(node, ctx) {
     const out = [];
-    // 用 txtHop（递归跳数）而非绝对 depth 限制，避免被页面深度计数提前截断
     if ((node.metadata && node.metadata.txtHop || 0) >= ctx.cfg.maxTxtRecursion) return out;
     let content;
     try {
-      const r = await ctx.fetchFn(node.url, { sizeLimit: LIMITS.MAX_TXT_SIZE, method: 'GET' });
+      const r = await ctx.fetchFn(node.url, { sizeLimit: LIMITS.MAX_TXT_SIZE, method: "GET" });
       content = await r.text();
-    } catch (e) { return out; }
+    } catch (e) {
+      return out;
+    }
     if (!content) return out;
     const pageUrl = node.parentUrl || ctx.pageUrl;
-    const found = new Set();
-    execAll(ARCHIVE_URL_PATTERN, content).forEach(function (m) { const a = resolveUrl(m[0], pageUrl); if (a) found.add(a); });
-    execAll(URL_PATTERN, content).forEach(function (m) { const a = resolveUrl(m[0], pageUrl); if (a) found.add(a); });
-    found.forEach(function (url) {
+    const found = /* @__PURE__ */ new Set();
+    execAll(ARCHIVE_URL_PATTERN, content).forEach(function(m) {
+      const a = resolveUrl(m[0], pageUrl);
+      if (a) found.add(a);
+    });
+    execAll(URL_PATTERN, content).forEach(function(m) {
+      const a = resolveUrl(m[0], pageUrl);
+      if (a) found.add(a);
+    });
+    found.forEach(function(url) {
       const ch = makeChild(url, RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.TXT_CONTENT, node, ctx);
-      if (extKind(url) === 'txt') ch.metadata.txtHop = (node.metadata && node.metadata.txtHop || 0) + 1; // 下一级 .txt 累加跳数
+      if (extKind(url) === "txt") ch.metadata.txtHop = (node.metadata && node.metadata.txtHop || 0) + 1;
       out.push(ch);
     });
     return out;
   }
-
-  // —— meta refresh：把跳转目标作为子节点 ——
   function resolveMeta(node, ctx) {
     const out = [];
-    const metas = (node.metadata && node.metadata.metaUrls) || [];
-    metas.forEach(function (m) {
+    const metas = node.metadata && node.metadata.metaUrls || [];
+    metas.forEach(function(m) {
       const a = resolveUrl(m.url, node.parentUrl || ctx.pageUrl);
       if (!a) return;
       out.push(makeChild(a, RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.META_REFRESH, node, ctx));
     });
     return out;
   }
-
-  // —— iframe：直链直接收；同域则 fetch 内容扫描；跨域尽力 ——
   async function resolveIframe(node, ctx) {
     const out = [];
     const url = node.url;
     const kind = extKind(url);
-    if (kind === 'archive' || kind === 'exec' || kind === 'txt' || kind === 'json') {
-      // 直链型：直接作为子节点产出（makeChild 已收下载链接）
-      out.push(makeChild(url, kind === 'txt' ? RESOURCE_TYPES.TXT : (kind === 'json' ? RESOURCE_TYPES.JSON : RESOURCE_TYPES.UNKNOWN), SOURCE_TYPES.IFRAME_SRC, node, ctx));
+    if (kind === "archive" || kind === "exec" || kind === "txt" || kind === "json") {
+      out.push(makeChild(url, kind === "txt" ? RESOURCE_TYPES.TXT : kind === "json" ? RESOURCE_TYPES.JSON : RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.IFRAME_SRC, node, ctx));
       return out;
     }
-    // 同域 iframe → fetch 内容扫描其中 URL（跨域会被 CORS 拦，静默失败）
     if (!isCrossDomain(url, ctx.pageUrl)) {
       try {
-        const r = await ctx.fetchFn(url, { sizeLimit: LIMITS.MAX_TXT_SIZE, method: 'GET' });
+        const r = await ctx.fetchFn(url, { sizeLimit: LIMITS.MAX_TXT_SIZE, method: "GET" });
         const html = await r.text();
-        const found = new Set();
-        execAll(ARCHIVE_URL_PATTERN, html).forEach(function (m) { const a = resolveUrl(m[0], url); if (a) found.add(a); });
-        execAll(URL_PATTERN, html).forEach(function (m) { const a = resolveUrl(m[0], url); if (a) found.add(a); });
-        found.forEach(function (u) { out.push(makeChild(u, RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.IFRAME_SRC, node, ctx)); });
-      } catch (e) { /* 跨域 / 失败 → 跳过 */ }
+        const found = /* @__PURE__ */ new Set();
+        execAll(ARCHIVE_URL_PATTERN, html).forEach(function(m) {
+          const a = resolveUrl(m[0], url);
+          if (a) found.add(a);
+        });
+        execAll(URL_PATTERN, html).forEach(function(m) {
+          const a = resolveUrl(m[0], url);
+          if (a) found.add(a);
+        });
+        found.forEach(function(u) {
+          out.push(makeChild(u, RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.IFRAME_SRC, node, ctx));
+        });
+      } catch (e) {
+      }
     }
     return out;
   }
-
-  // —— 跳转链探测：HEAD 跟随 3xx ——
-  // 浏览器中跨域 3xx 的 Location 头因 CORS 不可读（opaqueredirect），故用 redirect:'follow'
-  // 跟随到终点后比较 response.url 是否变化——response.url 跨域也始终可读（CORS 安全），
-  // 从而「跳转到的归档包」在跨域场景也能被发现；同域则仍逐跳读 Location 记录完整链路。
   async function resolveRedirect(node, ctx) {
     const out = [];
     if (node.depth >= ctx.cfg.maxDepth) return out;
     let current = node.url;
-    const chainSeen = new Set();
+    const chainSeen = /* @__PURE__ */ new Set();
     for (let i = 0; i < ctx.cfg.maxRedirects; i++) {
       if (chainSeen.has(current)) break;
       chainSeen.add(current);
       try {
-        const r = await ctx.fetchFn(current, { method: 'HEAD', followRedirects: true });
+        const r = await ctx.fetchFn(current, { method: "HEAD", followRedirects: true });
         const status = r.status || 0;
-        const finalUrl = (r.url && r.url !== current) ? r.url : null;
-        // 情况 A：明确 3xx + 可读 Location（同域）→ 逐跳记录
+        const finalUrl = r.url && r.url !== current ? r.url : null;
         if (status >= 300 && status < 400 && r.headers) {
-          const loc = getHeader(r, 'location');
+          const loc = getHeader(r, "location");
           if (loc) {
             const next = resolveUrl(loc, current);
             if (next && next !== current) {
               ctx.graph.addRedirect(current, next, status);
               const kind = extKind(next);
               current = next;
-              if (i === ctx.cfg.maxRedirects - 1 || kind === 'archive' || kind === 'exec' || kind === 'txt' || kind === 'json') {
-                out.push(makeChild(next, kind === 'txt' ? RESOURCE_TYPES.TXT : (kind === 'json' ? RESOURCE_TYPES.JSON : RESOURCE_TYPES.UNKNOWN), SOURCE_TYPES.REDIRECT, node, ctx));
+              if (i === ctx.cfg.maxRedirects - 1 || kind === "archive" || kind === "exec" || kind === "txt" || kind === "json") {
+                out.push(makeChild(next, kind === "txt" ? RESOURCE_TYPES.TXT : kind === "json" ? RESOURCE_TYPES.JSON : RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.REDIRECT, node, ctx));
               }
               continue;
             }
           }
         }
-        // 情况 B（浏览器跨域）：跟随到终点，response.url 与请求不同 → 发生了跳转
         if (finalUrl) {
           ctx.graph.addRedirect(current, finalUrl, status);
           const kind = extKind(finalUrl);
-          out.push(makeChild(finalUrl, kind === 'txt' ? RESOURCE_TYPES.TXT : (kind === 'json' ? RESOURCE_TYPES.JSON : RESOURCE_TYPES.UNKNOWN), SOURCE_TYPES.REDIRECT, node, ctx));
+          out.push(makeChild(finalUrl, kind === "txt" ? RESOURCE_TYPES.TXT : kind === "json" ? RESOURCE_TYPES.JSON : RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.REDIRECT, node, ctx));
         }
         break;
-      } catch (e) { break; }
+      } catch (e) {
+        break;
+      }
     }
     return out;
   }
-
   function getHeader(r, name) {
     if (!r || !r.headers) return null;
-    if (typeof r.headers.get === 'function') return r.headers.get(name) || r.headers.get(name.toLowerCase());
-    return (r.headers[name] || r.headers[name.toLowerCase()] || null);
+    if (typeof r.headers.get === "function") return r.headers.get(name) || r.headers.get(name.toLowerCase());
+    return r.headers[name] || r.headers[name.toLowerCase()] || null;
   }
-
-  // —— JSON 文件：fetch 后扫描字符串值中的 URL ——
   async function resolveJson(node, ctx) {
     const out = [];
     let content;
     try {
-      const r = await ctx.fetchFn(node.url, { sizeLimit: LIMITS.MAX_TXT_SIZE, method: 'GET' });
+      const r = await ctx.fetchFn(node.url, { sizeLimit: LIMITS.MAX_TXT_SIZE, method: "GET" });
       content = await r.text();
-    } catch (e) { return out; }
+    } catch (e) {
+      return out;
+    }
     if (!content) return out;
-    const found = new Set();
-    execAll(URL_PATTERN, content).forEach(function (m) { const a = resolveUrl(m[0], node.parentUrl || ctx.pageUrl); if (a) found.add(a); });
-    found.forEach(function (url) { out.push(makeChild(url, RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.TXT_CONTENT, node, ctx)); });
+    const found = /* @__PURE__ */ new Set();
+    execAll(URL_PATTERN, content).forEach(function(m) {
+      const a = resolveUrl(m[0], node.parentUrl || ctx.pageUrl);
+      if (a) found.add(a);
+    });
+    found.forEach(function(url) {
+      out.push(makeChild(url, RESOURCE_TYPES.UNKNOWN, SOURCE_TYPES.TXT_CONTENT, node, ctx));
+    });
     return out;
   }
-
-  // ==================== 子节点工厂 ====================
-  function makeChild(url, forcedType, sourceType, parent, ctx) {
-    let kind = forcedType || RESOURCE_TYPES.UNKNOWN;
-    const ext = extractExt(url);
-    const xdom = isCrossDomain(url, ctx.pageUrl);
-    // 未强制类型时按扩展名自动归类，确保 .txt/.json 走对应解析器（被 fetch 解析）
-    if (kind === RESOURCE_TYPES.UNKNOWN) {
-      const k = extKind(url);
-      if (k === 'txt') kind = RESOURCE_TYPES.TXT;
-      else if (k === 'json') kind = RESOURCE_TYPES.JSON;
-      else if (k === 'archive') kind = RESOURCE_TYPES.ARCHIVE;
-      else if (k === 'exec') kind = RESOURCE_TYPES.EXECUTABLE;
-    }
-    return {
-      url: url,
-      parentUrl: parent.url,
-      depth: (parent.depth || 0) + 1,
-      type: kind,
-      sourceType: sourceType,
-      text: sourceLabel(sourceType),
-      metadata: { ext: ext, isCrossDomain: xdom }
-    };
-  }
-
-  // ==================== 解析器分发 ====================
-  const RESOLVERS = [
-    { can: function (n) { return n.type === RESOURCE_TYPES.SCRIPT_INLINE; }, run: resolveScript },
-    { can: function (n) { return n.type === RESOURCE_TYPES.META_REFRESH; }, run: resolveMeta },
-    { can: function (n) { return n.type === RESOURCE_TYPES.TXT; }, run: resolveTxt },
-    { can: function (n) { return n.type === RESOURCE_TYPES.IFRAME; }, run: resolveIframe },
-    { can: function (n) { return n.type === RESOURCE_TYPES.JSON; }, run: resolveJson },
-    { can: function (n) { return n.type === RESOURCE_TYPES.REDIRECT_PROBE || (n.type || '').indexOf('redirect') === 0; }, run: resolveRedirect }
+  var RESOLVERS = [
+    { can: function(n) {
+      return n.type === RESOURCE_TYPES.SCRIPT_INLINE;
+    }, run: resolveScript },
+    { can: function(n) {
+      return n.type === RESOURCE_TYPES.META_REFRESH;
+    }, run: resolveMeta },
+    { can: function(n) {
+      return n.type === RESOURCE_TYPES.TXT;
+    }, run: resolveTxt },
+    { can: function(n) {
+      return n.type === RESOURCE_TYPES.IFRAME;
+    }, run: resolveIframe },
+    { can: function(n) {
+      return n.type === RESOURCE_TYPES.JSON;
+    }, run: resolveJson },
+    { can: function(n) {
+      return n.type === RESOURCE_TYPES.REDIRECT_PROBE || (n.type || "").indexOf(SOURCE_TYPES.REDIRECT) === 0;
+    }, run: resolveRedirect }
   ];
-
   async function resolveNode(node, ctx) {
     for (const r of RESOLVERS) {
       if (r.can(node)) {
         try {
           const res = await Promise.race([
             r.run(node, ctx),
-            new Promise(function (_, rej) { setTimeout(function () { rej(new Error('per_resource_timeout')); }, ctx.cfg.perResourceTimeout); })
+            new Promise(function(_, rej) {
+              setTimeout(function() {
+                rej(new Error("per_resource_timeout"));
+              }, ctx.cfg.perResourceTimeout);
+            })
           ]);
           return res || [];
-        } catch (e) { return []; }
+        } catch (e) {
+          return [];
+        }
       }
     }
     return [];
   }
 
-  // ==================== 初始种子入队 ====================
-  function enqueueInitial(queue, initialData, pageUrl, graph, ctx) {
+  // src/domain/discovery/bfs.js
+  var NO_NETWORK = {
+    ok: false,
+    status: 0,
+    skipped: true,
+    headers: null,
+    text: async function() {
+      return "";
+    }
+  };
+  async function noFetch() {
+    return NO_NETWORK;
+  }
+  function enqueueInitial(queue, initialData, pageUrl) {
     initialData = initialData || {};
-    // 1) 内联脚本
-    (initialData.inlineScripts || []).forEach(function (s, i) {
-      const text = (s && s.text) || '';
+    (initialData.inlineScripts || []).forEach(function(s, i) {
+      const text = s && s.text || "";
       if (!text || text.length < 3) return;
-      // 用 ? 而非 # 作虚拟节点后缀：normalizeKey 去的是 hash，会保留 query，
-      // 这样虚拟节点 key 不会和页面根节点（pageUrl 本身）撞车被误判「已访问」。
-      queue.push({ url: pageUrl + '?__inline_script_' + i, parentUrl: pageUrl, depth: 1, type: RESOURCE_TYPES.SCRIPT_INLINE, sourceType: SOURCE_TYPES.INLINE_SCRIPT, text: '(脚本内直链)', metadata: { scriptText: text, isExternal: false } });
+      queue.push({ url: pageUrl + "?__inline_script_" + i, parentUrl: pageUrl, depth: 1, type: RESOURCE_TYPES.SCRIPT_INLINE, sourceType: SOURCE_TYPES.INLINE_SCRIPT, metadata: { scriptText: text, isExternal: false } });
     });
-    // 2) meta refresh
-    (initialData.metaRefreshUrls || []).forEach(function (m, i) {
+    (initialData.metaRefreshUrls || []).forEach(function(m, i) {
       const u = m && m.url;
       if (!u) return;
-      queue.push({ url: pageUrl + '?__meta_refresh_' + i, parentUrl: pageUrl, depth: 1, type: RESOURCE_TYPES.META_REFRESH, sourceType: SOURCE_TYPES.META_REFRESH, text: '(meta刷新跳转)', metadata: { metaUrls: [{ url: u, delay: m.delay || 0, originalContent: m.originalContent || '' }] } });
+      queue.push({ url: pageUrl + "?__meta_refresh_" + i, parentUrl: pageUrl, depth: 1, type: RESOURCE_TYPES.META_REFRESH, sourceType: SOURCE_TYPES.META_REFRESH, metadata: { metaUrls: [{ url: u, delay: m.delay || 0, originalContent: m.originalContent || "" }] } });
     });
-    // 3) iframe
-    (initialData.iframeSrcs || []).forEach(function (src) {
+    (initialData.iframeSrcs || []).forEach(function(src) {
       if (!src) return;
       const a = resolveUrl(src, pageUrl);
       if (!a) return;
-      queue.push({ url: a, parentUrl: pageUrl, depth: 1, type: RESOURCE_TYPES.IFRAME, sourceType: SOURCE_TYPES.IFRAME_SRC, text: '(iframe嵌套)', metadata: { ext: extractExt(a), isCrossDomain: isCrossDomain(a, pageUrl) } });
+      queue.push({ url: a, parentUrl: pageUrl, depth: 1, type: RESOURCE_TYPES.IFRAME, sourceType: SOURCE_TYPES.IFRAME_SRC, metadata: { ext: extractExt(a), isCrossDomain: isCrossDomain(a, pageUrl) } });
     });
-    // 4) 跳转链探针：从现有页面链接中挑「处理器端点 / 跨域非下载」候选（限量）
     let probes = 0;
-    (initialData.links || []).forEach(function (l) {
+    (initialData.links || []).forEach(function(l) {
       if (probes >= LIMITS.MAX_REDIRECT_PROBES) return;
-      const href = (l && l.href) || '';
+      const href = l && l.href || "";
       if (!href) return;
-      if (!/^https?:\/\//i.test(href)) return; // 跳过 javascript:/#/mailto:/tel: 等非导航链接，避免对其发起 fetch
-      const cl = classifyLinkFn()(href);
-      if (cl === 'cloud' || cl === 'archive' || cl === 'exec') return;
+      if (!/^https?:\/\//i.test(href)) return;
+      const cl = classifyLink(href);
+      if (cl === "cloud" || cl === "archive" || cl === "exec") return;
       const ek = extKind(href);
-      if (ek === 'txt' || ek === 'json') return;
+      if (ek === "txt" || ek === "json") return;
       const cross = isCrossDomain(href, pageUrl);
       const handler = /\.(php|asp|aspx|jsp|do|action|cgi|html?)(?:[?#]|$)/i.test(href) || /\?/.test(href);
       if (!cross && !handler) return;
       probes++;
-      queue.push({ url: href, parentUrl: pageUrl, depth: 1, type: RESOURCE_TYPES.REDIRECT_PROBE, sourceType: SOURCE_TYPES.SCRIPT_PROBE, text: '(跳转探测)', metadata: { ext: extractExt(href), isCrossDomain: cross } });
+      queue.push({ url: href, parentUrl: pageUrl, depth: 1, type: RESOURCE_TYPES.REDIRECT_PROBE, sourceType: SOURCE_TYPES.SCRIPT_PROBE, metadata: { ext: extractExt(href), isCrossDomain: cross } });
     });
   }
-
-  // pageText 兜底：提取归档 URL（与 DLINK_URL_RE 互补，覆盖脚本被挖掉后遗漏的直链）
   function extractFromPageText(graph, pageText, pageUrl, visited, cfg) {
-    const found = new Set();
-    execAll(ARCHIVE_URL_PATTERN, pageText).forEach(function (m) {
+    const found = /* @__PURE__ */ new Set();
+    execAll(ARCHIVE_URL_PATTERN, pageText).forEach(function(m) {
       try {
         const a = new URL(m[0], pageUrl).href;
         if (!visited.has(normalizeKey(a))) found.add(a);
-      } catch (e) {}
-    });
-    found.forEach(function (url) {
-      if (graph.totalResources >= cfg.maxTotalResources) return;
-      graph.addNode({ url: url, parentUrl: pageUrl, depth: 1, type: RESOURCE_TYPES.ARCHIVE, sourceType: SOURCE_TYPES.PAGE_TEXT, text: '(页面文本)', metadata: { ext: extractExt(url), isCrossDomain: isCrossDomain(url, pageUrl) } });
-    });
-  }
-
-  // ==================== 默认 fetch 封装（内容脚本用全局 fetch；Node 测试注入 mock）====================
-  async function defaultFetch(url, opts) {
-    opts = opts || {};
-    // 只处理 http(s) 协议：javascript:/data:/mailto:/tel:/# 等非导航链接不应发起网络请求
-    if (!/^https?:\/\//i.test(String(url || ''))) {
-      return { ok: false, status: 0, skipped: true, headers: null, text: async function () { return ''; } };
-    }
-    // 避免 HTTPS 页面下的 Mixed Content 拦截：把 http:// 升级为 https://
-    // （现代站点普遍支持 https；升级后请求仍在安全上下文，不再触发浏览器硬拦与控制台红字；
-    //  即使目标不支持 https 也仅是 fetch 失败被下方 catch 静默跳过，不影响其它逻辑）
-    let finalUrl = String(url);
-    try {
-      if (typeof location !== 'undefined' && location.protocol === 'https:' &&
-          /^http:\/\//i.test(finalUrl)) {
-        finalUrl = 'https://' + finalUrl.slice(7);
+      } catch (e) {
       }
-    } catch (e) {}
-    const ctrl = new AbortController();
-    const tid = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, LIMITS.PER_RESOURCE_TIMEOUT);
-    try {
-      const r = await fetch(finalUrl, {
-        method: opts.method || 'GET',
-        signal: ctrl.signal,
-        redirect: opts.followRedirects === false ? 'manual' : 'follow',
-        cache: 'no-store'
-      });
-      return {
-        ok: r.ok, status: r.status, headers: r.headers,
-        text: async function () {
-          const cl = (r.headers && r.headers.get) ? r.headers.get('content-length') : null;
-          if (cl && parseInt(cl, 10) > (opts.sizeLimit || LIMITS.MAX_TXT_SIZE)) throw new Error('size_exceeded');
-          const t = await r.text();
-          if (t.length > (opts.sizeLimit || LIMITS.MAX_TXT_SIZE)) throw new Error('size_exceeded');
-          return t;
-        }
-      };
-    } finally { clearTimeout(tid); }
+    });
+    found.forEach(function(url) {
+      if (graph.totalResources >= cfg.maxTotalResources) return;
+      graph.addNode({ url, parentUrl: pageUrl, depth: 1, type: RESOURCE_TYPES.ARCHIVE, sourceType: SOURCE_TYPES.PAGE_TEXT, metadata: { ext: extractExt(url), isCrossDomain: isCrossDomain(url, pageUrl) } });
+    });
   }
-
-  // ==================== 主入口 ====================
-  async function resolve(pageUrl, initialData, options) {
+  async function resolve2(pageUrl, initialData, options) {
     options = options || {};
     const cfg = {
       maxDepth: options.maxDepth || LIMITS.MAX_DEPTH,
@@ -585,48 +616,192 @@
       maxRedirects: options.maxRedirects || LIMITS.MAX_REDIRECTS,
       maxTxtRecursion: options.maxTxtRecursion || LIMITS.MAX_TXT_RECURSION
     };
-    const fetchFn = options.fetchFn || defaultFetch;
+    const fetchFn = options.fetchFn || noFetch;
     const graph = new ResourceGraph(pageUrl);
-    const visited = new Set();
+    const visited = /* @__PURE__ */ new Set();
     visited.add(normalizeKey(pageUrl));
-    const ctx = { graph: graph, cfg: cfg, pageUrl: pageUrl, fetchFn: fetchFn, startTime: Date.now() };
+    const ctx = { graph, cfg, pageUrl, fetchFn, startTime: Date.now() };
     const queue = [];
-    enqueueInitial(queue, initialData, pageUrl, graph, ctx);
-
+    enqueueInitial(queue, initialData, pageUrl);
     while (queue.length > 0 && graph.totalResources < cfg.maxTotalResources) {
       if (Date.now() - ctx.startTime > cfg.totalTimeout) break;
       const cur = queue.shift();
       const key = normalizeKey(cur.url);
       if (visited.has(key)) continue;
       visited.add(key);
-      // 先记录该节点（即便超过 maxDepth 也要收集其下载链接，如深层 .txt 递归出的归档包）
       graph.addNode(cur);
-      if ((cur.depth || 0) > cfg.maxDepth) continue; // 超深：仅记录，不再继续下挖子资源
+      if ((cur.depth || 0) > cfg.maxDepth) continue;
       const children = await resolveNode(cur, ctx);
       for (const ch of children) {
         if (!visited.has(normalizeKey(ch.url))) queue.push(ch);
         if (graph.totalResources >= cfg.maxTotalResources) break;
       }
     }
-
     if (initialData && initialData.pageText && graph.totalResources < cfg.maxTotalResources) {
       extractFromPageText(graph, initialData.pageText, pageUrl, visited, cfg);
     }
     return graph;
   }
 
-  // ==================== 导出（双环境）====================
-  const API = {
-    resolve: resolve,
-    extractExt: extractExt,
-    classifyLink: classifyLinkFn(),
-    LIMITS: LIMITS,
-    RESOURCE_TYPES: RESOURCE_TYPES,
-    SOURCE_TYPES: SOURCE_TYPES,
-    isDownloadLink: isDownloadLink,
-    _internal: { normalizeKey: normalizeKey, resolveUrl: resolveUrl, extKind: extKind }
+  // src/platform/net.js
+  async function defaultFetch(url, opts) {
+    opts = opts || {};
+    if (!/^https?:\/\//i.test(String(url || ""))) {
+      return { ok: false, status: 0, skipped: true, headers: null, text: async function() {
+        return "";
+      } };
+    }
+    let finalUrl = String(url);
+    try {
+      if (typeof location !== "undefined" && location.protocol === "https:" && /^http:\/\//i.test(finalUrl)) {
+        finalUrl = "https://" + finalUrl.slice(7);
+      }
+    } catch (e) {
+    }
+    const ctrl = new AbortController();
+    const tid = setTimeout(function() {
+      try {
+        ctrl.abort();
+      } catch (e) {
+      }
+    }, LIMITS.PER_RESOURCE_TIMEOUT);
+    try {
+      const r = await fetch(finalUrl, {
+        method: opts.method || "GET",
+        signal: ctrl.signal,
+        redirect: opts.followRedirects === false ? "manual" : "follow",
+        cache: "no-store"
+      });
+      return {
+        ok: r.ok,
+        status: r.status,
+        headers: r.headers,
+        text: async function() {
+          const cl = r.headers && r.headers.get ? r.headers.get("content-length") : null;
+          if (cl && parseInt(cl, 10) > (opts.sizeLimit || LIMITS.MAX_TXT_SIZE)) throw new Error("size_exceeded");
+          const t = await r.text();
+          if (t.length > (opts.sizeLimit || LIMITS.MAX_TXT_SIZE)) throw new Error("size_exceeded");
+          return t;
+        }
+      };
+    } finally {
+      clearTimeout(tid);
+    }
+  }
+
+  // src/i18n/message.js
+  function M(code, params) {
+    return { $m: 1, code: String(code), params: params || {} };
+  }
+
+  // src/i18n/lang.js
+  var LANG_ZH = "zh_CN";
+  var LANG_EN = "en_US";
+  var DEFAULT_LANG = LANG_ZH;
+  function normalizeLang(v) {
+    const s = String(v == null ? "" : v).trim().toLowerCase().replace(/-/g, "_");
+    if (!s) return DEFAULT_LANG;
+    const head = s.split("_")[0];
+    if (head === "en") return LANG_EN;
+    if (head === "zh") return LANG_ZH;
+    return DEFAULT_LANG;
+  }
+  function isEnglish(v) {
+    return normalizeLang(v) === LANG_EN;
+  }
+  function currentLang() {
+    try {
+      if (typeof window !== "undefined" && typeof window.__sfLang === "function") {
+        const l = window.__sfLang();
+        if (l) return normalizeLang(l);
+      }
+      if (typeof self !== "undefined" && self.SFBG && self.SFBG.lang) return normalizeLang(self.SFBG.lang);
+    } catch (e) {
+    }
+    return DEFAULT_LANG;
+  }
+
+  // src/i18n/narrate.js
+  var MISSING = (code) => "[" + code + "]";
+  function narrate(node, lang, table) {
+    const L = lang || currentLang();
+    const T = table || {};
+    if (node == null) return "";
+    if (typeof node === "string") return node;
+    if (typeof node === "number" || typeof node === "boolean") return String(node);
+    if (Array.isArray(node)) return node.map((n) => narrate(n, L, T)).join("");
+    if (!node || node.$m !== 1) return String(node);
+    if (node.code === "@pick") {
+      const pz = node.params || {};
+      const v = isEnglish(L) ? pz.en : pz.zh;
+      return v == null ? "" : String(v);
+    }
+    if (node.code === "@join") {
+      const sep = narrate(node.params.sep, L, T);
+      const parts = node.params.parts || [];
+      return parts.map((p) => narrate(p, L, T)).filter((s) => s !== "").join(sep);
+    }
+    const entry = T[node.code];
+    if (!entry) return MISSING(node.code);
+    const tpl = entry[L] != null ? entry[L] : entry[DEFAULT_LANG];
+    if (tpl == null) return MISSING(node.code);
+    if (typeof tpl === "function") {
+      const p = {};
+      const raw = node.params || {};
+      for (const k of Object.keys(raw)) p[k] = narrate(raw[k], L, T);
+      return String(tpl(p, raw, L));
+    }
+    return String(tpl);
+  }
+
+  // src/i18n/catalog/src-labels.js
+  var SRC_LABELS = {
+    LBL_SRC_INLINE_SCRIPT: { zh_CN: "(脚本内直链)", en_US: "(direct link in inline script)" },
+    LBL_SRC_STRING_LITERAL: { zh_CN: "(脚本字符串直链)", en_US: "(direct link in script string)" },
+    LBL_SRC_META_REFRESH: { zh_CN: "(meta刷新跳转)", en_US: "(meta-refresh redirect)" },
+    LBL_SRC_IFRAME: { zh_CN: "(iframe嵌套)", en_US: "(nested iframe)" },
+    LBL_SRC_TXT: { zh_CN: "(.txt内嵌)", en_US: "(embedded in .txt)" },
+    LBL_SRC_REDIRECT: { zh_CN: "(重定向终点)", en_US: "(redirect destination)" },
+    LBL_SRC_PAGE_TEXT: { zh_CN: "(页面文本)", en_US: "(page text)" },
+    LBL_SRC_PROBE: { zh_CN: "(跳转探测)", en_US: "(redirect probe)" },
+    LBL_SRC_DEFAULT: { zh_CN: "(页面发现)", en_US: "(found on page)" }
   };
-  if (typeof window !== 'undefined') window.SF_RESOLVER = API;
-  if (typeof self !== 'undefined') self.SF_RESOLVER = API;
-  if (typeof module !== 'undefined' && module.exports) module.exports = API;
+
+  // src/entries/resolver.js
+  var SRC_LABEL = {
+    [SOURCE_TYPES.INLINE_SCRIPT]: M("LBL_SRC_INLINE_SCRIPT"),
+    [SOURCE_TYPES.STRING_LITERAL]: M("LBL_SRC_STRING_LITERAL"),
+    [SOURCE_TYPES.META_REFRESH]: M("LBL_SRC_META_REFRESH"),
+    [SOURCE_TYPES.IFRAME_SRC]: M("LBL_SRC_IFRAME"),
+    [SOURCE_TYPES.TXT_CONTENT]: M("LBL_SRC_TXT"),
+    [SOURCE_TYPES.REDIRECT]: M("LBL_SRC_REDIRECT"),
+    [SOURCE_TYPES.PAGE_TEXT]: M("LBL_SRC_PAGE_TEXT"),
+    [SOURCE_TYPES.SCRIPT_PROBE]: M("LBL_SRC_PROBE")
+  };
+  var SRC_LABEL_FALLBACK = M("LBL_SRC_DEFAULT");
+  function labelOf(source) {
+    return narrate(SRC_LABEL[source] || SRC_LABEL_FALLBACK, void 0, SRC_LABELS);
+  }
+  async function resolve3(pageUrl, initialData, options) {
+    const opts = Object.assign({}, options);
+    if (!opts.fetchFn) opts.fetchFn = defaultFetch;
+    const graph = await resolve2(pageUrl, initialData, opts);
+    for (const d of graph.downloadLinks || []) d.text = labelOf(d.source);
+    return graph;
+  }
+  var API = {
+    resolve: resolve3,
+    extractExt,
+    classifyLink,
+    LIMITS,
+    RESOURCE_TYPES,
+    SOURCE_TYPES,
+    isDownloadLink,
+    _internal: { normalizeKey, resolveUrl, extKind }
+  };
+  return __toCommonJS(resolver_exports);
 })();
+var SF_RESOLVER = SFBundleResolver.API;
+if (typeof self !== 'undefined') self.SF_RESOLVER = SF_RESOLVER;
+if (typeof window !== 'undefined') window.SF_RESOLVER = SF_RESOLVER;
+if (typeof module !== 'undefined' && module.exports) module.exports = SF_RESOLVER;

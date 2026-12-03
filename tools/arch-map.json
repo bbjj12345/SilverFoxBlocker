@@ -1,0 +1,130 @@
+{
+ "version": 1,
+ "note": "路径 -> 架构层 的映射表。规则写在 tools/test-arch.js 里，本文件只是数据（改规则进测试，改归属进这里）。P0 期用 legacy 段描述现状；P4 落地 src/ 后追加 src/* 段；P6 删除 legacy 段。新增目录必须在这里登记，否则会被报 UNMAPPED（防止新代码绕过边界检查）。 P1 第 1 步起 rules/analyzer.js 是构建产物（由 src/ 生成），列在 generated 里不参与扫描；真正被检查的是 src/**。 P1 第 2 步起 rules/iocs.js 也是构建产物（src/data/** + src/domain/lists/** 生成），同样排除扫描；data 层只放字面量，允许中文。",
+ "layers": {
+  "domain": [
+   "rules/analyzer.js",
+   "src/domain/**"
+  ],
+  "data": [
+   "rules/iocs.js",
+   "src/data/**"
+  ],
+  "platform": [
+   "src/platform/**"
+  ],
+  "kernel": [
+   "crypto-helper.js",
+   "src/kernel/**"
+  ],
+  "app": [
+   "src/app/**"
+  ],
+  "ui": [
+   "ui/**",
+   "src/ui/**"
+  ],
+  "entries": [
+   "background.js",
+   "background-i18n.js",
+   "content/content.js",
+   "src/content/**",
+   "src/entries/**"
+  ],
+  "i18n": [
+   "content/i18n-content*.js",
+   "ui/i18n.js",
+   "ui/i18n-en.js",
+   "src/i18n/**"
+  ]
+ },
+ "greenAt": {
+  "R-1": "P1（已完成）",
+  "R-2a": "P1（已完成）",
+  "R-2b": "P4（已完成）",
+  "R-3": "P4",
+  "R-7": "P4",
+  "R-10": "P4",
+  "R-11": "P4",
+  "R-12": "P1（已完成）"
+ },
+ "notes": {
+  "R-1": "领域层只产事实码，不产句子（ADR-1）。data 层（内置名单/品牌词）允许中文，它是数据不是逻辑。 contractDocs 里的文件是**数据契约表**（字段清单 + 开发者说明，永远不会被渲染），允许中文；这是唯一豁免，新增必须在这里登记并写明理由。",
+  "R-2a": "core/domain 内出现 chrome./window./document./self. 即违规——领域层必须能在 Node 里裸跑单测。",
+  "R-2b": "chrome./browser. 只允许出现在 platform 层。三条线的收口方式不同：background.js、content/content.js、content/i18n-content-engine.js 都是构建产物（源码里经 src/platform/browser.js）；ui/ 下的 ESM 页面脚本经 ESM 门面产物 ui/host.js。5.27 起全库零裸调用；产物列在 generated 里不参与扫描。",
+  "R-3": "domain 不得 import app/ui/platform/entries（依赖单向，只能向下）。legacy 文件不是 ESM，此项在 src/ 出现前为 N/A。",
+  "R-7": "禁止 globalThis.SF*/window.SF*/self.SF* 挂载。ESM 的 import 是唯一允许的依赖通路。",
+  "R-10": "同层兄弟模块不得互相 import（MoFI, 4.8）。同一最小功能目录内部的相对 import 不算兄弟；**已声明的单向依赖边**（dependencyEdges，带理由）放行，但反向成环即失败。ui 层的 kit 是共用小件（不是并列功能），组件→kit 的边必须逐条声明：这样新增一个 kit 消费者时，作者被迫想一遍方向对不对。i18n 内部：narrate（渲染器）→ catalog（词条数据）是单向读取，词条表不 import 任何模块。",
+  "R-11": "每个最小功能目录只有一个入口导出（index.js），**模块外**的文件只能 import 该 index.js；模块**内部**的实现文件可以互相 import（否则多文件模块无法成立），但内部 import 不得成环——成环会让「改 A 必须改 B」复活。",
+  "R-12": "数据层（src/data/**）只放字面量：不得 import、不得声明函数、不得做计算。数据一旦能计算，它就不再是数据，也就无法被别的语言/工具安全复用。派生逻辑请放 src/domain/lists/。"
+ },
+ "scanRoots": [
+  "rules",
+  "content",
+  "ui",
+  "background.js",
+  "background-i18n.js",
+  "crypto-helper.js",
+  "bg",
+  "src"
+ ],
+ "ignore": [
+  ".bak/",
+  ".git/",
+  ".workbuddy/",
+  "tools/",
+  "worker/",
+  "docs/",
+  "build/",
+  "dist/",
+  "node_modules/",
+  "_locales/",
+  "Cloud/",
+  "fonts/",
+  "icons/"
+ ],
+ "generated": [
+  "rules/analyzer.js",
+  "rules/iocs.js",
+  "rules/resource-resolver.js",
+  "rules/liststore.js",
+  "content/collect.js",
+  "content/ui.js",
+  "rules/platform.js",
+  "bg/background-main.js",
+  "dist/**",
+  "ui/host.js",
+  "content/i18n-content-engine.js",
+  "ui/lang.js"
+ ],
+ "dependencyEdges": [
+  {
+   "from": "src/domain/download",
+   "to": "src/domain/net",
+   "reason": "net 是纯取值口（hostOf / stripWww / registrableDomain），下载域单向读取主机名与注册域；net 不 import 任何业务模块，不可能反向成环。删掉下载域时 net 一行不改，反之亦然。"
+  },
+  {
+   "from": "src/domain/engine",
+   "to": "src/domain/lists",
+   "reason": "评分必须查名单（单向、无环）。反向依赖已被 kernel/cache-slots.js 的缓存槽位切断：名单注入时清缓存，不经回调调 engine。"
+  },
+  {
+   "from": "src/i18n",
+   "to": "src/i18n/catalog",
+   "reason": "渲染器读取词条表，单向。词条表是纯数据（只有字面量与模板函数），不 import 任何模块，不可能反向成环。"
+  },
+  {
+   "from": "src/ui/components/overlay-warning",
+   "to": "src/ui/kit",
+   "reason": "kit 是 ui 层的**共用小件**（图标等），不是并列的兄弟功能：多个组件单向读取它，它自己不 import 任何组件，不可能成环。删掉某个组件时 kit 一行不改，反之亦然。"
+  },
+  {
+   "from": "src/ui/components/overlay-download",
+   "to": "src/ui/kit",
+   "reason": "同 overlay-warning：盾牌图标被两个弹窗共用。若让下载弹窗 import 拦截浮层，就等于让两个独立功能互相依赖，删一个另一个编译不过。"
+  }
+ ],
+ "contractDocs": [
+  "src/domain/model/**"
+ ]
+}

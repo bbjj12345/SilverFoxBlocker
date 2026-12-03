@@ -9,7 +9,128 @@
  */
 'use strict';
 
-importScripts('rules/iocs.js', 'rules/analyzer.js', 'rules/liststore.js', 'crypto-helper.js');
+// 5.17：background-i18n.js 已并入 bg/background-main.js（src/app/bg-i18n/），
+//   不再作为经典脚本加载 —— 语言层从此和后台其余代码同一张 ESM 图。
+importScripts('rules/platform.js', 'rules/iocs.js', 'rules/analyzer.js', 'rules/liststore.js', 'crypto-helper.js', 'bg/background-main.js');
+
+// ===== 第 5 步：后台域模型 + 消息路由（bg/background-main.js 是 importScripts 最后一项）=====
+// 它必须排在 rules/*.js 之后：那些是运行期全局数据源（190 KB 特征库不能打进 bundle），
+// 本 bundle 的模块顶层不读任何 self.*，所以加载顺序风险为零。
+const BG = self.SF_BG || {};
+if (!BG.createDownloadPolicy) {
+  try { console.error('[SilverFoxBlocker] 后台域模块 bg/background-main.js 未加载：下载授权与消息路由不可用，请检查打包清单。'); } catch (e) {}
+}
+const DL = BG.createDownloadPolicy();
+const _G = DL.gesture, _A = DL.auth, _S = DL.site;
+const URLX = BG.url, LIM = BG.limits;
+// 5.4：标签页域工厂 + 4.2 闸门状态机工厂（装配点见本文件 414 行、860 行附近、5768 行）
+const TABS = BG.TABS;
+// 5.6：拦截「决策」。只给判决，不动手 —— 取消/暂停/发消息/记账仍在本文件。
+const GUARD = BG.GUARD;
+// 5.7：拦截「动作」。只动手，不判该不该拦；七个工厂在 _gate 装配之后接线。
+const DLACT = BG.DLACT;
+const createAnalysisGate = BG.createAnalysisGate;
+const GESTURE_FRESH_MS = LIM.GESTURE_FRESH_MS;
+const GESTURE_ANALYSIS_MS = LIM.GESTURE_ANALYSIS_MS;
+let _authReady = Promise.resolve();
+let _siteReady = Promise.resolve();
+let _lastAuthReason = '';
+// 5.2：整张消息表只在这一个路由器里登记，最后只挂一个 runtime.onMessage 监听器。
+const MSG = BG.MSG;
+/* ===== 5.30：定时器端口一律「包一层」再注入 =====
+   消费方都是按属性调用的（`env.setTimeout(...)` / `e.clearTimeout(...)`），此时 this 就是那个
+   端口对象；Chrome 的 setTimeout 挂在 WindowOrWorkerGlobalScope 上，收到普通对象当 this 会抛
+   **TypeError: Illegal invocation**。5.30 之前五个本地名单全源失败就是这一条。
+   包一层之后，无论按属性调用、还是先取出来再调用，this 都不会被改写。 */
+const PORT_TIMEOUT = function (fn, ms) { return setTimeout(fn, ms); };
+const PORT_CLEAR_TIMEOUT = function (id) { clearTimeout(id); };
+const PORT_INTERVAL = function (fn, ms) { return setInterval(fn, ms); };
+const PORT_CLEAR_INTERVAL = function (id) { clearInterval(id); };
+const MSG_ROUTER = BG.createMessageRouter();
+
+// ===== 宿主命名空间（P2 第 5 步：chrome.* 只允许出现在 src/platform/**）=====
+// PF 就是 chrome（同一对象引用），不是包装层：包装会切断 runtime.lastError 的实时读取，
+// 也会让 onMessage / onInstalled 这些事件对象失去原生语义。
+// 之所以还要绕一层：让「换浏览器要改哪儿」只有一个答案（见 src/platform/browser.js 文件头）。
+const PF = self.SF_PLATFORM || {};
+// 平台层是整个后台唯一的宿主入口，它缺失时所有 API 都会是 undefined ——
+// 那时后台会「安静地什么都不做」（不拦下载、不响应消息），排查起来毫无线索。
+// 这里显式打一条 error：正常运行时永远不会出现，一旦出现就是打包漏了 rules/platform.js。
+if (!PF.runtime) {
+  try { console.error('[SilverFoxBlocker] 平台层 rules/platform.js 未加载：所有宿主 API 不可用，请检查打包清单。'); } catch (e) {}
+}
+
+// ★ 2026-11-30：通知文案的语言层兜底。
+// ★ 5.17（2026-12-02）：语言层从经典脚本 background-i18n.js 并进了 bundle
+//   （src/app/bg-i18n/index.js，端口注入 storage.sync + onChanged）。
+//   importScripts 里那一项已删除，旧文件只留档（不再被加载）。
+//   下面的 SFBG 名字保持不变：本文件有 100+ 处 SFBG.t(...) 调用点，
+//   名字是既有事实，换实现不必换调用点。
+const BGI18N = BG.createBgI18n
+  ? BG.createBgI18n({
+    storage: PF.storage && PF.storage.sync,
+    onChanged: PF.storage && PF.storage.onChanged
+  })
+  : null;
+// 兜底：万一 bg/background-main.js 缺这项（打包漏文件），退化成「只返回中文」，
+// 通知照常弹，不会因为一个未定义变量整段抛错。
+const SFBG = BGI18N || { t: function (zh) { return zh; }, lang: 'zh' };
+// ★ 2026-11-30：名单更新失败原因会原样显示在设置页，必须跟随界面语言。
+//   包一层是为了 SFBG.t 万一缺失时不至于把整段更新流程抛崩。
+function sfErrText(zh, en) {
+  try { return SFBG.t(zh, en); } catch (e) { return zh; }
+}
+
+// ===== 5.4 闹钟域：名字 → 处理器登记表 + 幂等调度 =====
+// 下沉前 background.js 挂了 5 个 alarms.onAlarm 监听器，各自 if/else 认名字；
+// 现在只有这一个，按名字查表分派。名字的统一真源是下面的 ALARM_NAMES：
+// 建闹钟（ensurePeriodic / fireOnce）与接闹钟（define）都从这里取，改名字只改一行。
+const ALARM_NAMES = {
+  opDaily: 'sfOpenPhishDaily',     opManual: 'sfOpenPhishManual',
+  pdDaily: 'sfPhishDestroyDaily',  pdManual: 'sfPhishDestroyManual',
+  hgDaily: 'sfHaGeZiDaily',        hgManual: 'sfHaGeZiManual',
+  adlDaily: 'sfAdlDaily',          adlManualPrefix: 'sfAdlManual_'
+};
+const ALARM_REG = BG.ALARMS.createAlarmRegistry();
+const ALARM_SCHED = BG.ALARMS.createAlarmScheduler({ alarms: PF.alarms, now: function () { return Date.now(); } });
+// 同步顶层注册（MV3 要求监听器在第一轮事件循环里挂好）；名字在后续同一轮同步执行里
+// 登记完毕，而闹钟事件只可能在脚本跑完之后到达 —— 分派时表一定已填满。
+if (PF.alarms && PF.alarms.onAlarm) {
+  PF.alarms.onAlarm.addListener(function (alarm) { return ALARM_REG.dispatch(alarm); });
+}
+
+// ===== 5.4 通知域：创建 / 动作 / 路由，三者彼此零 import =====
+// 三个 id 前缀只在这里出现一次，作为参数注入各工厂 —— 避免上次 SF_AUTO_DUE_RATIO
+// 那种「为了满足文本断言而复制出第二份真源」的错。
+const NOTIFY_NS = { EXE: 'sf-exe-', UPDATE: 'sf-upd-', DANGER: 'sf-' };
+const NOTIFY = BG.NOTIFY.createDesktopNotifier({
+  notifications: PF.notifications, runtime: PF.runtime,
+  t: function (zh, en) { return SFBG.t(zh, en); },
+  now: function () { return Date.now(); },
+  setTimeout: PORT_TIMEOUT, clearTimeout: PORT_CLEAR_TIMEOUT,
+  EXE_PREFIX: NOTIFY_NS.EXE, DANGER_PREFIX: NOTIFY_NS.DANGER
+});
+const NOTIFY_ACTIONS = BG.NOTIFY.createExeNotificationActions({
+  EXE_PREFIX: NOTIFY_NS.EXE,
+  clear: function (nid, readLastError) { NOTIFY.clear(nid, readLastError); },
+  resume: function (id, cb) { _resumeDownload(id, cb); },
+  cancel: function (id) { _cancelAndErase(id); }
+});
+const NOTIFY_ROUTER = BG.NOTIFY.createNotificationRouter();
+// 事件 × 前缀 → 处理器。下沉前是 3 个监听器（1 个 onClicked + 2 个 onButtonClicked）
+// 各认各的前缀；现在每个事件只挂一个监听器，路由规则集中在这里。
+NOTIFY_ROUTER.onClicked(NOTIFY_NS.UPDATE, function (nid) { sfUpdateNotifyOpen(nid); });
+NOTIFY_ROUTER.onButton(NOTIFY_NS.EXE, function (nid, btnIndex) { NOTIFY_ACTIONS.button(nid, btnIndex); });
+NOTIFY_ROUTER.onButton(NOTIFY_NS.UPDATE, function (nid, btnIndex) {
+  if (btnIndex !== 0) return;
+  sfUpdateNotifyOpen(nid);
+});
+if (PF.notifications && PF.notifications.onClicked) {
+  PF.notifications.onClicked.addListener(function (nid) { NOTIFY_ROUTER.clicked(nid); });
+}
+if (PF.notifications && PF.notifications.onButtonClicked) {
+  PF.notifications.onButtonClicked.addListener(function (nid, btnIndex) { NOTIFY_ROUTER.button(nid, btnIndex); });
+}
 
 // 兼容 service worker（self，无 window）与内容脚本（window 隔离世界）两种上下文：
 // iocs.js / analyzer.js 已同时挂到 self 与 window。兜底 stub 防止依赖缺失时崩溃。
@@ -33,6 +154,11 @@ function applyCloudLists(o) {
     if (SF.registerCloudBad) {
       SF.registerCloudBad((o && Array.isArray(o.sfCloudBlack)) ? o.sfCloudBlack : [], { replace: true });
     }
+    // ★ 2026-11-23：云端「例外」（whitelist.json 的 exceptions）——优先级最高的放行层。
+    //   与黑白名单同源同批同步，同样整体覆盖；空数组＝云端没有例外规则。
+    if (SF.registerCloudException) {
+      SF.registerCloudException((o && Array.isArray(o.sfCloudException)) ? o.sfCloudException : [], { replace: true });
+    }
     // ★ 2026-11-12：云端「品牌词 → 正确官网」补录（whitelist.json 的 correct_sites）。
     //   仅服务拦截弹窗的「访问正确的页面」按钮，不参与放行/拦截判定；
     //   与上面两份名单的 replace 语义无关（内置表始终保留，云端只补空缺）。
@@ -50,7 +176,7 @@ let _cloudReady = Promise.resolve();
 function reloadCloudLists() {
   try {
     _cloudReady = new Promise(function (resolve) {
-      chrome.storage.local.get({ sfCloudWhite: [], sfCloudBlack: [], sfCloudCorrect: [] }, function (o) {
+      PF.storage.local.get({ sfCloudWhite: [], sfCloudBlack: [], sfCloudCorrect: [], sfCloudException: [] }, function (o) {
         applyCloudLists(o);
         resolve();
       });
@@ -61,21 +187,425 @@ function reloadCloudLists() {
 function cloudReady() { return _cloudReady; }
 reloadCloudLists();
 try {
-  chrome.storage.onChanged.addListener(function (ch, area) {
-    if (area === 'local' && (ch.sfCloudWhite || ch.sfCloudBlack || ch.sfCloudCorrect)) reloadCloudLists();
+  PF.storage.onChanged.addListener(function (ch, area) {
+    if (area === 'local' && (ch.sfCloudWhite || ch.sfCloudBlack || ch.sfCloudCorrect || ch.sfCloudException)) {
+      reloadCloudLists();
+      // ★ 2026-11-22：名单落地后广播给所有标签页 —— 已打开的页面需要「云端名单已更新，建议重判」提示
+      //   （内容脚本的名单副本是页面加载时灌进去的，不广播的话用户只能靠手动刷新）。
+      notifyCloudListsUpdated();
+    }
   });
 } catch (e) {}
 
+// ★ 2026-11-22：云端名单变更 → 通知标签页（内容脚本据此挂「建议重判」横幅）。
+//   为什么要防抖：一次同步会写 sfCloudWhite / sfCloudBlack / sfCloudCorrect 三个键，
+//   onChanged 可能回调多次，合并成一条广播，避免同一页面上叠出多条一模一样的横幅。
+//   为什么在后台读条数：横幅副行要写「黑 N / 白 M」，后台读一次比让每个页面各读一次便宜。
+//   ★ 2026-11-22（四）：投递范围从「全部标签页」收窄为「焦点窗口的活跃标签页」。见下方说明。
+// 5.1：广播去抖统一走 src/app/background/router.js（300ms 窗口语义不变）
+const _cloudNotify = BG.createDebouncedBroadcast(function () {
+    try {
+      PF.storage.local.get({ sfCloudBlack: [], sfCloudWhite: [], sfCloudListMeta: null }, function (o) {
+        void PF.runtime.lastError;
+        const nb = (o && Array.isArray(o.sfCloudBlack)) ? o.sfCloudBlack.length : 0;
+        const nw = (o && Array.isArray(o.sfCloudWhite)) ? o.sfCloudWhite.length : 0;
+        // 名单版本号（= 设置页落盘的 meta.black.updated，Date.now() 数字）。
+        // 内容脚本切到前台时会拿它和「自己当初注入的那份名单」比对，比这里旧才提示重判。
+        const upd = (o && o.sfCloudListMeta && o.sfCloudListMeta.black && o.sfCloudListMeta.black.updated) || 0;
+        try {
+          // ★ 2026-11-22（四）：只通知「用户当前正在看的那个标签页」，不再全量广播。
+          //   起因：标签页一多，一次同步会让几十个页面同时挂横幅、同时倒计时重判，
+          //   后台与渲染进程排队跑 analyze → 卡顿甚至无响应。
+          //   口径（用户指定）：只有「焦点窗口里的活跃标签页」算当前页面；打开了但没在看的
+          //   标签页不在这里发消息 —— 它们由内容脚本自己的 visibilitychange / focus 惰性检查
+          //   （installCloudUpdateLazyWatch）在被切到前台的那一刻再决定是否提示，
+          //   从而做到「100% 只对正在看的页面付费」。
+          //   为什么用 lastFocusedWindow 而不是 currentWindow：service worker 里没有「当前窗口」
+          //   的概念，currentWindow 在后台上下文里不可靠；lastFocusedWindow 才是明确的语义。
+          //   为什么必须吞 lastError：活跃标签页可能是 edge://newtab、扩展商店、PDF 阅读器等
+          //   没有注入内容脚本的页面，sendMessage 会抛 "Receiving end does not exist"。
+          PF.tabs.query({ active: true, lastFocusedWindow: true }, function (tabs) {
+            void PF.runtime.lastError;
+            (tabs || []).forEach(function (t) {
+              if (t && t.id != null) {
+                safeTabMsg(t.id, { type: 'sf-cloud-lists-updated', black: nb, white: nw, updated: upd });
+              }
+            });
+          });
+        } catch (e) {}
+      });
+    } catch (e) {}
+}, 300);
+function notifyCloudListsUpdated() { _cloudNotify({}); }
+
 // 用户在当前会话里「仍要下载」明确放行的下载 URL（避免重复拦截；SW 重启后清空，会重新询问，安全）
-const allowedDownloads = new Set();
-function addAllowedDownload(url) { if (url) allowedDownloads.add(url); }
+// ★★ 2026-11-27（四·A）：键与生命周期都收紧了。旧实现（保留备查）：
+//   const allowedDownloads = new Set();
+//   function addAllowedDownload(url) { if (url) allowedDownloads.add(url); }
+//   三个问题（实测 2026-11-27 两个只差 Signature 的直链正好暴露了前两条）：
+//     ① 键是**完整 URL** —— 对象存储直链每次都带新的 Signature / Expires，下次放行又变成新键（记不住）；
+//        而同一个 URL 一旦放行，整会话内连硬黑名单都绕过（忘不掉）；
+//     ② 没有时效 —— 放过一次就永久免检；
+//     ③ 不区分标签页 —— A 页（正规站）放行的 URL，在 B 页（危险站）再触发也照样放过。
+//   新实现：键归一为 `host + path`（丢查询串）、10 分钟 TTL、记账时绑定当时的标签页。
+// ===== 5.19：「刚放行过」的短时记账 → src/app/download/allowed.js =====
+// 旧实现是本文件里一个 Map + 四个函数（键归一 / 清理 / 增 / 查），约 35 行。
+// 现在整段下沉为工厂：host+path 归一、10 分钟 TTL、标签页绑定、200 条上限都在模块内，
+// 可以脱离 background 单测。名字保留（addAllowedDownload / isAllowedDownload），
+// 调用点与三处测试锚点零改动。
+// 旧实现见 .bak/20261202_2315_step5_19_shells/background.js 的 242-276 行。
+const ALLOWED_BOOK = BG.DLACT.createAllowedBook({
+  ttlMs: 10 * 60 * 1000,
+  maxEntries: 200,
+  now: function () { return Date.now(); }
+});
+const _allowedDlKey = ALLOWED_BOOK.keyOf;
+const addAllowedDownload = ALLOWED_BOOK.add;
+const isAllowedDownload = ALLOWED_BOOK.has;
 // 安全地向内容脚本发消息：显式消费 chrome.runtime.lastError，避免「Receiving end does not exist」/
 // 「上下文不全」等未捕获异步错误在 Edge/Chrome 控制台刷屏（try/catch 无法捕获异步 lastError）。
-function safeTabMsg(tabId, msg) {
-  if (tabId == null) return;
-  try { chrome.tabs.sendMessage(tabId, msg, function () { void chrome.runtime.lastError; }); } catch (e) {}
+// 5.7：实现下沉 src/app/download/notify.js（消息形状集中在那里），此处只转发。
+// ★ 5.19：这一层**不能**改成 `const safeTabMsg = _dlActions 的 tabMsg` ——
+//   _dlActions 表在本文件后半段才装配（719 行附近的四段装配），顶层立即取值会撞 TDZ。
+//   凡是指向 _dlActions / _gate 的壳都必须保持函数包装（调用时才求值），
+//   指向 _A / _G / _S / URLX 的壳才可以退化成别名。这条已写进 tools/shell-map.js 的判据。
+function safeTabMsg(tabId, msg) { return _dlActions.tabMsg(tabId, msg); }
+
+// ===== 用户手势（User Gesture）追踪 + 自动下载拦截（2026-11-23，2026-11-24 重写）=====
+// 旧实现（2026-11-23，保留在下面注释里备查）只记一个**全局时间戳**，任何 pointerdown /
+//   Enter / Space 都算「用户主动」，由此留下三个口子：
+//   ① 「滚动背书」：用户只是滚了一下页面 / 点了下空白处，随后 4s 内页面自己的静默下载就被判成
+//      「用户主动」，直接放行；
+//   ② 「跨标签污染」：时间戳全局共享，在 A 标签页点两下，也能给 B 标签页的静默下载背书；
+//   ③ 「白名单豁免」：可信下载源 / 官方域名 / 自定义白名单直接跳过判定 —— 而灰产恰恰在滥用
+//      「整站信任」：华军软件园这类大站本身在信任名单里，页面挂机十几秒（远超分析窗口）后
+//      静默推 360 安全卫士安装包，旧规则一律放行。
+// 新实现（对应截图里的「强手势 / 白名单降级」策略）：
+//   · 手势分两级：strong（点击落在 <a>/<button>/[role=button]/[download]/文件后缀链接上，
+//     带上该链接的绝对 URL 与主机名）与 weak（其余点击、普通按键）。**只有 strong 能为高危
+//     文件背书**；weak 只用于非高危文件的旧规则，不再给任何自动下载开绿灯；
+//   · 强手势按「指向的链接」与下载 URL / 主机 / 文件名做关联，而不是只看时间差：
+//     同主机或同文件 10s 内有效，任意强手势 2.5s 内视为该次点击的直接后果；
+//   · 高危文件（exec / archive / cloud）**不再享受任何白名单豁免**：拿不到强手势证据就
+//     「暂停 + 询问」（confirmHighRiskDownload），与主机是否可信无关。
+// 强手势为什么仍保留一个「全局」维度：点「下载」后新开标签再落盘是常见合规范式，新标签天然
+//   没有手势；但那个窗口被压到 2.5s，且必须真的点在链接/按钮上，靠滚页面拿不到。
+// ===== 4.2 用户手势模型 → src/domain/download/gesture.js =====
+// 旧实现（手势分两级的原因、2026-11-23 的三条实测、2026-11-24 重写记录）完整保留在
+//   .bak/20261201_1415_step5_split/background.js 的 193~266 行；此处只做转发。
+// 领域模型不写存储、不打日志：note() 之后要不要落盘，由编排层（_authPersist）决定。
+function _fileOfUrl(u) { return URLX.fileOfUrl(u); }
+function noteUserGesture(strength, info, tabId) {
+  if (_G.note(strength, info, tabId)) _authPersist();
 }
-function isAllowedDownload(url) { return !!(url && allowedDownloads.has(url)); }
+function _hasGesture(winMs) { return _G.hasWeak(winMs); }
+function _hasStrongGesture(winMs) { return _G.hasStrong(winMs); }
+function _strongEvidence(item) { return _G.evidence(item.url); }
+
+// ===== 下载授权模型（2026-11-23「最终最终方案」）=====
+// 目标：高危下载**每页第一次必须有人工意图**，不能靠「主机在不在白名单」来猜。
+// 四条规则（按优先级，见 _authDecide）：
+//   ① 本页已授权（用户在本页点过「继续下载」/ 之前确认过）→ 直接放行；
+//   ② 强手势匹配：存在未消费的强手势，且其 origin 与 item.initiator 完全一致（2.5s 内）
+//      → 放行并把该手势标记 consumed（一次性，避免「一次点击连环下载」）；
+//      分卷压缩包的补偿：消费后 500ms 内、同 origin 的后续下载最多再放行 3 个；
+//   ③ 子标签继承：新标签（openerTabId）的父标签有授权，且子页 origin 与父页一致
+//      （或子页还是 about:blank）→ 继承授权；
+//   ④ 其余（静默下载 / 来源为空 / 无手势 / 无授权）→ cancel + 弹确认条，用户点「允许」才重下。
+// 存储：浏览器重启/后台休眠会清空内存，故权威副本放 chrome.storage.session（关浏览器即失效），
+//   内存里只做同步镜像（downloads.onCreated 需要同步判断，不能等异步回读）。
+// 生命周期：页面导航（tabs.onUpdated → loading）立刻撤销该 tab 的授权 = 「刷新即失忆」。
+// ===== 4.2 下载授权模型 → src/domain/download/auth-model.js =====
+// 四条优先规则（本页授权 / 强手势 / 跳转意图 / 子标签继承）全在领域层，编排层只负责
+//   「消费手势、打日志、落盘」。旧实现完整保留在备份的 268~377 行。
+// ===== 5.19：授权 + 手势的会话持久化 → src/app/download/auth-store.js =====
+// _authHydrate / _authPersist / _authGrant / _authRevoke 与两个 timer 全部搬走；
+// storage.session 的读写、120ms 防抖、三个存储键名现在只有模块里一份。
+// 判定仍在 domain（_A / _G），这里只提供「动作 + 落盘」——所以调用点与测试锚点不改名。
+const _originOfUrl = URLX.originOfUrl;
+const AUTH_STORE = BG.DLACT.createAuthStore({
+  session: PF.storage && PF.storage.session,
+  auth: _A,
+  gesture: _G,
+  limits: LIM,
+  setTimeout: PORT_TIMEOUT
+});
+const _authHydrate = AUTH_STORE.hydrate;
+const _authPersist = AUTH_STORE.persist;
+const _authGrant = AUTH_STORE.grant;
+const _authRevoke = AUTH_STORE.revoke;
+function _markAuthPass(item) { AUTH_STORE.markPass(item.id); }
+// ===== 「每站首次确认」（2026-11-23）=====
+// 为什么需要它：上面 ②～③ 这些「用户意图」规则证明的只是「用户确实点了页面上的某个东西」，
+//   而流氓站（高速下载站 / 假下载按钮）正是靠伪造一个「下载」样式的按钮骗取这一次点击，
+//   点击之后静默下发 exe，规则②会把它当成用户主动下载直接放行 —— 实测四个杀软官网与
+//   「点一下就开始下」的钓鱼站，在这条链路上无法区分。
+// 做法：按「站点注册域」记一份「已确认下载可执行文件」的名单（chrome.storage.local，跨会话保留）。
+//   某站**第一次**下载高危文件时，无论有没有点击、是不是同一标签，都先暂停并询问一次；
+//   用户点「继续下载」后该站入名单，此后回到原有规则（不再重复询问）。
+// 优先级：高于 ①②②b②c②d③ 全部「用户意图」放行规则（否则等于没生效），
+//   但**低于**硬黑名单（黑名单命中直接拦，不给「是否允许」的选择）。
+// ===== 4.2 每站首次确认 → src/domain/download/site-first.js =====
+// 注册表只回答「这个站点键见过没有」；键怎么算（来源页注册域 / 标签地址表）留在编排层，
+// 因为那三样输入属于别的域。旧实现完整保留在备份的 378~461 行。
+function _siteKeyOfHost(host) {
+  const h = String(host || '').toLowerCase().trim();
+  if (!h) return '';
+  try { const r = _regDomain(h); if (r) return r; } catch (e) {}
+  return h;
+}
+function _siteKeyOfItem(item) {
+  // ① 来源页（initiator / referrer / 本标签的顶级导航）优先 —— 那才是「用户所在的站」
+  let h = '';
+  try { h = downloadSourceHost(item) || ''; } catch (e) {}
+  // ② 拿不到时退回「该下载归到的标签页」当前地址
+  if (!h) {
+    try {
+      const t = _dlUiTab(item);
+      if (t != null && t >= 0 && lastTopUrl[t]) h = parseHost(lastTopUrl[t]);
+    } catch (e) {}
+  }
+  // ★★ 2026-11-27（二）：**不再**退回载荷主机。来源拿不到就返回空 → 不记账 → 每次问一次。
+  if (!h) return '';
+  return _siteKeyOfHost(h);
+}
+// ===== 5.19：每站首次确认的持久化 → src/app/download/site-first-store.js =====
+// 键名（sfSiteFirstSeen）、storage.local 读写、300ms 防抖搬进模块；
+// 「站点键怎么算」仍留在上面（_siteKeyOfItem 要跨域取来源页，属编排，不是存储）。
+// 与授权（storage.session）的区别：这是「这台机器确认过」，要跨浏览器重启保留。
+const SITE_FIRST = BG.DLACT.createSiteFirstStore({
+  local: PF.storage && PF.storage.local,
+  siteFirst: _S,
+  setTimeout: PORT_TIMEOUT
+});
+const _siteSeen = SITE_FIRST.seen;
+const _siteMark = SITE_FIRST.mark;
+const _siteHydrate = SITE_FIRST.hydrate;
+try { _siteReady = _siteHydrate(); } catch (e) { }
+
+// ===== 4.2 授权判定编排（判定本身在 auth-model.js）=====
+// 领域层只回报「该消费第几个手势 / 命中原因」，三件副作用全在这里做，
+//   不散落到两个模块里：consume、日志、落盘。
+function _authDecide(item, tabId) {
+  const r = _A.decide({
+    tid: tabId,
+    initiator: item.initiator,
+    referrer: item.referrer,
+    url: item.url,
+    pageUrl: lastTopUrl[(tabId != null && tabId >= 0) ? tabId : -1] || '',
+    gestures: _G.list()
+  });
+  if (r.consumeIndex >= 0) {
+    _G.consume(r.consumeIndex);
+    _authPersist();
+  }
+  if (r.reason === 'navlink') {
+    console.log('[auto-dl] 跳转携带意图放行（' + (r.evidence === 'host' ? 'host' : 'url') + '）：' + item.url);
+  }
+  if (r.reason === 'navintent') {
+    console.log('[auto-dl] 跳转下载意图放行：' + item.url);
+  }
+  // 原 ②c 对每次「只有文件名命中」都留一条痕；领域层只计数，这里按次数回放。
+  const hits = _A.takeFileOnlyHits();
+  for (let i = 0; i < hits.count; i++) {
+    console.log('[auto-dl] 仅文件名命中，不足以放行：' + hits.file + ' / ' + item.url);
+  }
+  // ③ 子标签继承在领域层内部调了 grant()，旧实现那里会落盘，补齐这一下。
+  if (r.reason === 'opener') _authPersist();
+  _lastAuthReason = r.reason;
+  return r.verdict;
+}
+// 高危下载的「硬黑名单」判定：命中就必须硬拦，不能给用户「是否允许」的选择
+function _isHardBadDownload(item, settings) {
+  try {
+    const host = parseHost(item.url);
+    const srcHost = downloadSourceHost(item);
+    // 旧（2026-11-09 定版）：任意黑名单命中即硬拦，没有「例外」这一层。
+    /*
+    if (isCloudBadHost(host) || isCloudBadUrl(item.url)) return true;
+    if (srcHost && (isCloudBadHost(srcHost) || isCloudBadUrl(downloadSourceUrl(item)))) return true;
+    if (isBuiltinBadHost(host)) return true;
+    if (srcHost && isBuiltinBadHost(srcHost)) return true;
+    if (settings && hostMatch(host, settings.customBadDomains)) return true;
+    if (settings && srcHost && hostMatch(srcHost, settings.customBadDomains)) return true;
+    */
+    // 新（2026-11-23）：逐主机按「例外优先矩阵」判定 —— 命中例外的那一侧直接跳过黑名单，
+    //   另一侧仍独立判定（例外不该连带豁免另一个主机名）。
+    const srcUrl = downloadSourceUrl(item);
+    if (_dlListTier(host, item.url, settings) === 'bad') return true;
+    if (srcHost && _dlListTier(srcHost, srcUrl, settings) === 'bad') return true;
+    if (isKnownBadFilename(item.filename) || isKnownBadFilename(item.url)) return true;
+    if (dlBlacklistHas(host)) return true;
+  } catch (e) {}
+  return false;
+}
+// 后台启动即预热（downloads.onCreated 里同步判断要用）
+try { _authReady = _authHydrate(); } catch (e) { }
+
+// ===== 5.4 授权生命周期 → src/app/tabs/auth-lifecycle.js =====
+// 三个监听器（onUpdated 撤销 / onRemoved 清空+落盘 / onCreated 记 opener）由 app 工厂注册；
+// 判定全在 _A（领域层 auth-model），本处不写任何授权规则。旧实现完整保留在
+// .bak/20261201_1456_step5_4_download_tabs/background.js 的 414-439 行。
+TABS.createAuthLifecycle({
+  PF: PF,
+  onNavigate: _authRevoke,                       // 撤销授权（_authRevoke 内含「有变更才落盘」）
+  onClose: function (tabId) {
+    try { _A.forgetTab(tabId); } catch (e) {}
+    _authPersist();
+  },
+  onOpen: function (t) {
+    if (t && t.id != null && t.openerTabId != null) _A.setOpener(t.id, t.openerTabId);
+  }
+}).install();
+// 4.2：闸门状态机 → src/domain/download/analysis-gate.js（旧实现见备份 440-445 行）
+function _anyAnalyzingTab() { return _gate.anyAnalyzingTab(); }
+// ★ 2026-11-23：取消 + 稍后擦除。
+//   两个坑：
+//   ① chrome.downloads.erase 的签名是 erase(DownloadQuery) —— 直接传数字 id 会同步抛
+//      「No matching signature」TypeError（老代码那种写法一直在静默失败，所以下载栏总留
+//      「已中断」残影）。必须传 { id: n }。
+//   ② 条目还在取消中时 erase 会报 Invalid download state，故延迟 + 失败重试。
+function _cancelAndErase(id) { return _dlActions.cancelAndErase(id); }
+// ★★ 2026-11-26：把「取消 + 重下」改成「暂停 + 继续」
+//   旧做法：命中闸门就 cancel + erase；用户点「继续下载」时由后台 chrome.downloads.download()
+//   重新发一次请求。实测三个问题（对照本机 IDM Integration Module 6.43.18 源码）：
+//     ① 重新发起的是「扩展发起的下载」，没有 mousedown→mouseup→click 这一串页面事件。
+//        IDM 的内容脚本挂在 window 捕获阶段，只把这串事件上报给原生进程；它的
+//        downloads.onCreated 兜底又被「开关 + 2~4 小时节流」双重限制。
+//        ⇒ IDM 两头都收不到信号，浏览器自己下完，IDM 全程无反应。
+//     ② 重新发起丢掉原请求的 Referer / Cookie，需要站内鉴权的直链直接 403。
+//     ③ 我们先 cancel + erase，IDM 若已 pause 住同一条，接管会静默失败（它手里的记录指向已消失的条目）。
+//   新做法：downloads.pause() 挂住**同一条**下载（条目保留在下载栏，显示「已暂停」），
+//   用户点「继续下载」→ downloads.resume() 让同一个请求继续跑：不新建请求、不丢鉴权上下文，
+//   也不会和 IDM 的 pause→cancel 流程互相破坏。
+//   失败回落：pause 只对「进行中且未暂停」的下载有效。失败时先**看状态**再决定 ——
+//   若它已经被暂停（很可能是 IDM 刚 pause 住、正准备交给原生接管），绝不能 cancel，
+//   否则就又回到「毁掉下载器接管」的老问题上；只有「仍在下载却停不住」才强制取消。
+// ★ 2026-11-26（二）：暂停失败后的「要不要强停」逻辑已并入 _pauseDownload 的状态判定，
+//   本函数目前没有调用点（保留备回滚）。
+function _forceStopIfRunning(id) {
+  try {
+    PF.downloads.search({ id: id }, function (items) {
+      const it = items && items[0];
+      if (!it) return;
+      if (it.paused || it.state !== 'in_progress') return;   // 已暂停 / 已中断 / 已完成：不动
+      _cancelAndErase(id);
+    });
+  } catch (e) {}
+}
+// ★ 2026-11-26（二）：改为回调式 —— cb(ok) 里的 ok 表示「这条下载现在确实处在暂停态」。
+//   为什么需要这个结果：别的下载器（NDM/FDM/迅雷/BitComet/Ghost/ABDM）在 onCreated 里直接
+//   cancel+erase 就把下载接走了，我们的 pause 会失败、条目也没了。旧代码不管结果一律弹
+//   「已暂停，继续下载 / 保持拦截」——用户点「继续下载」时 resume 找不到条目，只能按 URL 重放，
+//   于是和下载器里那份撞成**重复下载**。现在把结果交给调用方，条目没了就不弹确认条。
+function _pauseDownload(id, cb) { return _dlActions.pause(id, cb); }
+// 继续一条被我们暂停的下载。回调 ok=true 表示「现在它已经在跑」或「本来就是跑着的」；
+// 找不到 / 已 complete / 已被 cancel（例如 IDM 接管后又取消）→ ok=false，调用方走兜底。
+function _resumeDownload(id, cb) { return _dlActions.resume(id, cb); }
+// 计一次「拦截下载」（三个拦截路径共用）
+function _bumpBlockStatOnce() { return _dlActions.bumpBlockStatOnce(); }
+// 解析「这条下载该在哪个标签页里提示」
+//   onCreated 的 tabId 常为 -1（meta refresh、服务端强推、window.open），此时依次用
+//   来源页反查 → referrer/initiator 主机名反查 → 最近顶级导航主机名反查。
+function _dlUiTab(item) {
+  if (item.tabId != null && item.tabId >= 0) return item.tabId;
+  try { const t = _analyzingTabBySource(item); if (t != null && t >= 0) return t; } catch (e) {}
+  const h = downloadSourceHost(item);
+  if (h) {
+    for (const id in lastTopUrl) {
+      try { if (parseHost(lastTopUrl[id]) === h) return Number(id); } catch (e) {}
+    }
+  }
+  return null;
+}
+// 拦截一次自动下载：取消 + 擦除（不留「已取消」残影）+ 告知页面 + 计一次「拦截下载」
+function blockAutoDownload(item, tabId, reason) { return _dlActions.blockAutoDownload(item, tabId, reason); }
+// ★ 2026-11-24：高危文件「暂停 + 询问」。
+//   与 blockAutoDownload 的区别：不是一刀切拦死，而是「暂停本次下载 + 在页面上挂一条
+//   **非阻塞**确认条」（来自[域名]的[文件]已暂停，继续下载 / 保持拦截）。
+//   ★ 2026-11-26：由「取消」改为「暂停」—— 用户点「继续下载」时 resume 同一条下载，
+//     而不是由后台用 URL 重新发一次请求（理由见 _pauseDownload 注释）。
+//   为什么要给出口：华军软件园这类大站本身在信任名单里，用户也可能是真的要下某个软件；
+//   一味静默拦截会把正常下载也误杀。但「高危文件必须过一次人工确认」这条，
+//   对任何主机都成立 —— 灰产利用的正是「整站信任」，所以这里刻意不看白名单。
+function confirmHighRiskDownload(item, tabId, reason, siteKey) {
+  return _dlActions.confirmHighRiskDownload(item, tabId, reason, siteKey);
+}
+// ★ 2026-11-26：系统通知按钮 → 恢复 / 取消那条被暂停的下载（通知兜底路径的出口）。
+// 5.4：id 解析 + resume/cancel 下沉 src/app/notify/actions.js，路由注册在文件顶部的
+//   NOTIFY_ROUTER（onButton(NOTIFY_NS.EXE)）—— 编解码共用同一个前缀，改格式只改一处。
+// 返回 true 表示已经拦截（调用方直接 return）
+function checkAutoDownload(item, settings, tabId) {
+  // ===== 5.6 拦截决策 → src/domain/download/auto-guard.js =====
+  // 这里只做三件事：算事实、拿判决、执行判决。判定顺序（其它扩展 / 非高危 / 硬黑名单 /
+  //   首站确认 / 授权 / 每页首次）全在领域层，是一张可单测的表。
+  // 旧实现完整保留在 .bak/20261202_0000_step5_6_guard/background.js 的 712-790 行。
+  try {
+    // 页面 JS 触发的下载在 onCreated 里 tabId 常常是 undefined、initiator 也是空
+    //   （实测 a.click() / 动态 <a> 都是这样）。若只认 item.tabId，「本页已授权」永远查不到，
+    //   用户确认过一次还会被反复询问。这里退化为：分析态反查 → 来源主机反查最近标签页。
+    let dlTab = (tabId != null && tabId >= 0) ? tabId : _analyzingTabBySource(item);
+    if (dlTab == null || dlTab < 0) dlTab = _dlUiTab(item);
+    const analyzing = (dlTab != null && dlTab >= 0)
+      ? (analysisState[dlTab] === 'analyzing')
+      : (settings.enabledGlobal && !!_anyAnalyzingTab());
+
+    // 采事实：全部是内存查表，无副作用，所以可以一次算齐
+    const facts = {
+      // 其它扩展（迅雷 / IDM 等）发起的下载交给 onCreated 里专门的分支，这里不抢判定
+      byExtensionOther: !!item.byExtensionId && item.byExtensionId !== PF.runtime.id,
+      // ★ 2026-11-27（四·F）：把 item 传进去 —— blob:/data: 下载只能靠 mime / 文件名判类型
+      highRisk: isHighRiskFile(item.url, item),
+      enabledGlobal: !!settings.enabledGlobal,
+      autoDownloadGuard: !!settings.autoDownloadGuard,
+      analyzing: analyzing,
+      strongGesture: _hasStrongGesture(GESTURE_ANALYSIS_MS),
+      gesture: _hasGesture(GESTURE_FRESH_MS),
+      blProtected: _dlBlProtected(parseHost(item.url), settings),
+      hardBad: _isHardBadDownload(item, settings),
+      siteKey: _siteKeyOfItem(item),
+      siteSeen: false
+    };
+    facts.siteSeen = facts.siteKey ? _siteSeen(facts.siteKey) : false;
+
+    let v = GUARD.judgeAutoDownload(facts);
+    // 授权判定有副作用（消费手势 / 落盘 / 记 lastReason），只有真走到这一步才算 ——
+    //   所以领域层先回报 needAuth，由这里补上事实再判一次（与主链的 defer 同一套做法）。
+    if (v.action === GUARD.AUTO_ACTION.NEED_AUTH) {
+      facts.authVerdict = _authDecide(item, dlTab);
+      v = GUARD.judgeAutoDownload(facts);
+    }
+
+    if (v.action === GUARD.AUTO_ACTION.BLOCK) {
+      blockAutoDownload(item, (dlTab != null ? dlTab : _anyAnalyzingTab()), v.reason);
+      return true;
+    }
+    if (v.action === GUARD.AUTO_ACTION.CONFIRM) {
+      // 首站确认在 reason 上分不出来（analyzing 时也是 analysis），用判决里的标记
+      if (v.siteFirst) {
+        console.log('[auto-dl] 该站首次下载可执行文件，先确认一次：' + v.siteKey + ' / ' + item.url);
+      }
+      confirmHighRiskDownload(item, (dlTab != null ? dlTab : _dlUiTab(item)), v.reason, v.siteKey);
+      return true;
+    }
+    if (v.action === GUARD.AUTO_ACTION.AUTH_ALLOW) {
+      console.log('[auto-dl] 授权放行高危下载（' + (_lastAuthReason || '') + '）：' + item.url);
+      _markAuthPass(item);   // 让后面的「分析闸门」不要再次静默取消它
+      // ★ 2026-11-23（放行轻提示）：只告知、不拦截。页面已授权（lastReason='page'）时不弹，
+      //   避免「确认过一次后每次下载都弹一条」。
+      _notifyAuthAllow(item, dlTab, _lastAuthReason);
+      return false;
+    }
+    return false;
+  } catch (e) {}
+  return false;
+}
+
+// 「放行轻提示」（2026-11-23）：判定为「用户意图」而**放行**时，给页面一条只告知、不拦截的提示。
+// 目的：让用户知道「扩展看见了这次下载、认为是你点的」，而不是 silently 放进去了 —— 这样
+//   一旦放行是误判（流氓站骗到一次点击），用户至少有机会发现并去下载器里取消。
+// 不弹的情况：lastReason 为空 / 'page'（本页已由用户确认过，逐条弹会变成骚扰）。
+function _notifyAuthAllow(item, tabId, reason) { return _dlActions.notifyAuthAllow(item, tabId, reason); }
 
 // 临时放行某标签页的全部下载（秒级窗口）。用于内容脚本无法提取到具体下载 URL 的
 // 场景（如 JS 触发 / 表单提交下载）：用户点了「仍要下载」但不知道会下到哪个 URL，
@@ -97,6 +627,11 @@ const lastTopUrl = {};
 const prevTopUrl = {};
 // 记录每次顶级导航「提交完成」的时间戳，用于识别「点进即下载 / 服务端强制下载」的自动下载竞速
 const navCommitTime = {};
+// ★ 2026-11-27（三·C）：每个标签页最后一次判定等级（safe / warn / danger）。
+//   为什么要单独记：`dangerTabs` 只记 danger，`analysisState` 把 warn 和 safe 都归成 'safe'，
+//   于是「判 warn 的页 + 共享对象存储上的高危载荷」这种组合在后台完全看不见 —— 正是它的盲区。
+//   只做内存映射，不落盘（判定本来就随页面生命周期作废）。
+const lastVerdictLevel = {};
 // 自动下载判定窗口：页面提交后该时间窗内发起的高危文件下载，视为「自动下载」而非用户手动点击
 const AUTO_WINDOW_MS = 1500;
 
@@ -128,1266 +663,198 @@ const analysisTimers = {};      // tabId -> 超时兜底句柄
 //   始终比内容侧多 1s，保证「判定先到、失效开放后到」，两侧不会互相抢跑。
 const ANALYSIS_TIMEOUT_MS = 11000;
 
+// ===== 4.2 闸门状态机装配（single source 状态对象在 851-854，注入工厂）=====
+// 状态对象与 lastTopUrl 仍由编排层持有；副作用（消息/入库/暂停/恢复/取消/重下/timer）
+// 全部端口注入。删掉 domain/analysis-gate.js，本处只是少这一次 createAnalysisGate 调用。
+const _gate = createAnalysisGate({
+  state: { analysisState: analysisState, heldDownloads: heldDownloads,
+           reissuedUrls: reissuedUrls, analysisTimers: analysisTimers },
+  lastTopUrl: lastTopUrl,
+  parseHost: parseHost,
+  safeTabMsg: safeTabMsg,
+  dlLearn: _dlLearn,
+  pauseDownload: _pauseDownload,
+  resumeDownload: _resumeDownload,
+  cancelAndErase: _cancelAndErase,
+  download: function (o) { PF.downloads.download(o); },
+  setTimeout: PORT_TIMEOUT,
+  clearTimeout: PORT_CLEAR_TIMEOUT,
+  timeoutMs: ANALYSIS_TIMEOUT_MS
+});
+
+// ===== 5.7 拦截「动作」装配（判定在 src/domain/download/，这里只负责动手）=====
+// 八个工厂彼此零 import（R-10），全靠端口组合。装配按职责分四段，段间依赖是单向的：
+//
+//   base     拦截计数 + 页面消息        无依赖（叶子）
+//   entry    取消擦除 / 暂停 / 继续     只依赖宿主（downloads）
+//   guard    静默拦截 + 高危确认        依赖 base + entry
+//   release  用户取消（带学习）/ 放行轻提示  依赖 base
+//
+// 为什么要分段：原来八个工厂挤在一个 IIFE 里，`confirmer` 的端口表和 `canceller` 的端口表
+//   只隔十几行 —— 改确认流程要在相似 key 里找半天，删一个工厂也很容易顺手碰到另一个。
+//   分段后每段是一张独立的端口表，段与段之间只经过 3~4 个具名入口。
+//
+// 顺序有硬约束，不能随便挪：guard 用 entry 的 cancelAndErase / pause，release 用 base 的
+//   notify。倒过来写就是 TDZ（const 不提升），装配期直接抛，且只在这一处崩 —— 表现为
+//   「整个 service worker 起不来」，排查时很难指到这一行。
+//
+// 为什么把 lastTopUrl 这类「值」也注入：confirm 要把 origin 写进待确认队列，
+//   而它是本文件后面的 const —— 只能在这里（已初始化之后）传引用。
+//
+// 段落用 // >>> dl-actions: <段名> 标记切分：tools/test-dl-actions-e2e.js 按标记整体抽出
+//   真实装配块去跑（不再靠「第一个 })(); 在哪」猜结尾），改段落结构不会把那份测试挤坏。
+// >>> dl-actions: base
+const _dlBase = (function () {
+  const log = function () { console.log.apply(console, arguments); };
+  return {
+    log: log,
+    // 三条拦截路径共用同一个计数出口（storage.local 的 blocks）
+    stat: DLACT.createBlockStat({ storage: PF.storage }),
+    // 页面消息的唯一形状来源（8 种消息形状都在 notify.js 里）
+    notify: DLACT.createDlNotifier({ tabs: PF.tabs, runtime: PF.runtime })
+  };
+})();
+
+// >>> dl-actions: entry
+// 只碰下载条目本身：取消+擦除（不留「已中断」残影）、暂停、继续。
+//   erase 的签名是 erase({id}) —— 传裸数字会静默失败（旧实现的老坑，见 5.7 差分）。
+const _dlEntry = (function () {
+  const eraser = DLACT.createEraser({
+    downloads: PF.downloads, runtime: PF.runtime, setTimeout: PORT_TIMEOUT
+  });
+  const pauser = DLACT.createPauser({
+    downloads: PF.downloads, runtime: PF.runtime, cancelAndErase: eraser.cancelAndErase
+  });
+  return {
+    cancelAndErase: eraser.cancelAndErase,
+    pause: pauser.pause,
+    resume: pauser.resume
+  };
+})();
+
+// >>> dl-actions: guard
+// 「拦下来」的两条路：静默拦截（不弹确认条）/ 暂停+确认条（高危文件过一次人工确认）。
+const _dlGuard = (function () {
+  const blocker = DLACT.createAutoBlocker({
+    cancelAndErase: _dlEntry.cancelAndErase, notify: _dlBase.notify, stat: _dlBase.stat,
+    hostOf: parseHost, log: _dlBase.log
+  });
+  const confirmer = DLACT.createConfirmFlow({
+    pauseDownload: _dlEntry.pause, notify: _dlBase.notify, auth: _A,
+    authPersist: _authPersist, stat: _dlBase.stat,
+    hostOf: parseHost, fileOfUrl: _fileOfUrl, originOfUrl: _originOfUrl,
+    siteKeyOfItem: _siteKeyOfItem, dlUiTab: _dlUiTab,
+    lastTopUrl: lastTopUrl,
+    // 归不到标签页时退回系统通知（5.4 的通知域），文案与 id 前缀都在那边
+    desktopPaused: function (o) { NOTIFY.exePaused(o); },
+    now: function () { return Date.now(); },
+    log: _dlBase.log
+  });
+  return { block: blocker.block, confirm: confirmer.confirm };
+})();
+
+// >>> dl-actions: release
+// 「放过去」的两条路：用户点了保持拦截（顺带进学习黑名单）/ 判定为用户意图后的轻提示。
+const _dlRelease = (function () {
+  const canceller = DLACT.createCanceller({
+    downloads: PF.downloads, runtime: PF.runtime, storage: PF.storage,
+    // _dlLearn 属于「自动学习的下载黑名单」域（5.8 已搬），这里以端口注入
+    notify: _dlBase.notify, learn: _dlLearn, log: _dlBase.log
+  });
+  const allow = DLACT.createAllowNotifier({
+    notify: _dlBase.notify, hostOf: parseHost, fileOfUrl: _fileOfUrl, dlUiTab: _dlUiTab
+  });
+  return {
+    cancelDownload: canceller.cancelDownload,
+    notifyAuthAllow: allow.notifyAuthAllow
+  };
+})();
+
+// >>> dl-actions: exports
+// 出口表只做改名，不构造任何东西 —— 它永远是「哪一段提供哪个入口」的一张对照表。
+//   本文件里那 9 个一行薄壳只认这张表，不认识上面四段；反过来删掉某一段时，
+//   编译期就会在表里报「_dlXxx is not defined」，不会拖到运行期。
+const _dlActions = {
+  tabMsg: _dlBase.notify.tabMsg,
+  cancelAndErase: _dlEntry.cancelAndErase,
+  pause: _dlEntry.pause,
+  resume: _dlEntry.resume,
+  bumpBlockStatOnce: _dlBase.stat.bumpOnce,
+  blockAutoDownload: _dlGuard.block,
+  confirmHighRiskDownload: _dlGuard.confirm,
+  cancelDownload: _dlRelease.cancelDownload,
+  notifyAuthAllow: _dlRelease.notifyAuthAllow
+};
+// <<< dl-actions: end
+
 // 性能优化：模块级复用正则，避免重复编译
-const WWW_RE = /^www\./;
+// 5.13：WWW_RE 已并入 src/domain/net/host.js 的 stripWww（这里不再保留第二份正则）。
 
-const DEFAULTS = {
-  enabledGlobal: true, showWarning: true, autoBlockDownloads: true, notify: true,
-  // 敏感度：设置页已无对应控件（2026-11-11），恒为 'medium'；引擎侧依赖此值给阈值与组合升级分档
-  sensitivity: 'medium',
-  aiPersona: 'balanced',   // AI 助手性格档：'balanced' 均衡 | 'efficient' 高效 | 'gentle' 温柔 | 'pro' 严谨 | 'humorous' 幽默
-  remindMode: 'normal',    // 扩展整体报毒识别/提醒偏好：'normal' 正常（危险告警 + 适度主动提示）| 'quiet' 安静（仅危险告警，不弹软提示/主动建议）
-  // ICP 备案权威核验总开关：关闭后完全不向第三方备案接口发起任何请求，
-  // 备案判定退回「仅扫描页面文本」的旧行为（判定更保守，但零外部请求）。
-  icpApiVerify: true,
-  enabled: {
-    knownIoc: true, vmDetection: true, domainImpersonation: true, execDownload: true,
-    cloudDiskDist: true, obfuscatedJs: true, fakeOfficial: true,
-    socialEngineering: true, domainStructure: true, redirectIframe: true
+// 5.11：默认值数据搬到 src/data/settings-defaults.js（纯字面量，允许中文注释）。
+// 本文件仍用这个名字：装配时作为 defaults 注入 store，onInstalled 由 ensureDefaults 补齐。
+const DEFAULTS = BG.SETTINGS_PURE.DEFAULTS;
+
+// ===== 5.18 威胁情报 provider 域 → src/app/intel-threat/ =====
+// 原先这里是 690 行：base64url 编码 / VT 三档引擎名单与分级 / 字段中文化表 /
+// 日期规整 / 四个 provider 的 query 实现，全部平铺在 background.js 里。
+// 现在按「判定与文案分开」拆成两层：
+//   · src/domain/intel-threat/ —— 引擎分档（level + 各档计数）、时间串规整、VT 的 URL id。
+//     零 CJK、零宿主调用，Node 里可裸跑。
+//   · src/app/intel-threat/    —— 四个源各一个文件（彼此零 import）+ fields.js（双语标签）。
+//     请求编排与句子都在这一层，语言由注入的 t(zh, en) 决定。
+// 本文件只做一件事：把宿主能力注入进去，拿回一个数组。
+// 数组顺序 = 设置页展示顺序：VT（有评分）→ URLhaus(1) → NetAPI(2) → GSB(3)。
+// 旧实现原文见 .bak/20261202_2305_step5_18_next/background.js（831–1521 行）。
+const THREAT_INTEL_PROVIDERS = BG.INTEL_THREAT.createProviders({
+  fetch: fetch,
+  t: function (zh, en) { return SFBG.t(zh, en); },
+  /* btoa 在 service worker 里可用；万一环境缺失，传一个返回空串的实现 ——
+     urlIdOf 内部 catch 后返回 null，VT 退化成「只查域名端点」，不影响其它源。 */
+  urlIdOf: function (u) {
+    return BG.INTEL_THREAT_PURE.urlIdOf(u, typeof btoa === 'function' ? btoa : function () { return ''; });
   },
-  allowlist: [], customKeywords: [], customBadDomains: [],
-  // 威胁情报 API（可选）：默认关闭；启用后扩展用用户自有 Key 实时查询当前域名在第三方情报库的判定。
-  // 框架化设计：providers 下可动态增加更多情报源；VT / GSB 两个需 Key 的源均以密文存储。
-  threatIntel: {
-    enabled: false,
-    providers: {
-      // 两个 Key 都只以 AES-GCM 密文落盘（crypto-helper 加解密），明文仅在后台 SW 内短暂存在。
-      // 兼容：旧版明文 VT Key 由 handler 直接使用，设置页打开时自动迁移为密文。
-      virustotal: { enabled: false, apiKey: '' },
-      googlesafebrowsing: { enabled: false, apiKey: '' },
-      // 银狐防护云端名单（FoxAPI）：合作者维护的云端官网/信任名单。
-      // 与其它情报源不同，它**不渲染横幅**，只作为本地评分的一个补充判据（见 content.js）。
-      // Key 同样以 AES-GCM 密文落盘，且仅在后台 SW 内解密使用。
-      foxapi: { enabled: false, apiKey: '' }
-    }
-  },
-  // 社区维护的本地黑名单总开关（默认关闭）：关闭时三个名单既不加载、不自动更新，也不参与比对。
-  // 开启后各名单再按自己的 enabled 开关决定是否参与。后续新增名单沿用同一结构即可。
-  communityLists: { enabled: false },
-  // OpenPhish 本地钓鱼黑名单：免费 feed.txt（无需 API Key），默认每天自动更新一次，
-  // 名单保存在 chrome.storage.local；访问网站时与本地静态名单（域名集合）比对，命中即渲染横幅。
-  openphish: { enabled: false, lastUpdated: 0 },
-  // PhishDestroy 本地钓鱼黑名单：与 OpenPhish 并列的第二个静态名单源（约 14 万条裸域名），
-  // 同样是「每日自动更新 + 手动更新 → 落盘 storage.local → 启动即载入内存常驻」。
-  phishdestroy: { enabled: false, lastUpdated: 0 },
-  // HaGeZi's Threat Intelligence Feeds（TIF）：AdBlock 语法，量级最大，机制同上但改用布隆位图
-  hagezi: { enabled: false, lastUpdated: 0, variant: 'full' },
-  // 2026-11-11 新增：两份「社区 AdBlock 风险名单」，结构同 TIF（布隆位图 + IndexedDB），
-  // 但从 AdBlock 语法里**只提取整站域名规则** ||host^，IP / 路径 / 正则 / 例外 / TLD 规则全部丢弃。
-  // badware = uBlock Origin - Badware risks；dsam = Dandelion Sprout's Anti-Malware List
-  badware: { enabled: false, lastUpdated: 0 },
-  dsam: { enabled: false, lastUpdated: 0 }
-};
-
-// ===== 威胁情报 API 注册表（框架化）=====
-// 每个 provider 描述一个第三方情报源；只需在下方数组追加一项即可动态接入新情报源，
-// 其余逻辑（启用判定 / 并行查询 / 仅返回恶意结果 / 缓存）完全复用，无需改动调用方。
-// query(domain, apiKey, pageUrl) → 返回 { malicious:true, score, scoreMax, detail }（有评分源）
-//   或 { malicious:true, detail }（无评分源，如 URLhaus 仅给出"检出/未检出"）
-//   或 { malicious:false }（未检出）或 { error:true }（查询失败，视为未检出，不阻断页面）
-// 注意：VirusTotal 对「域名」与「网址(URL)」分开统计；许多钓鱼站只在 URL 端点被引擎标红，
-// 因此 VirusTotal provider 会同时查询两个端点，任一被标红即判恶意。
-
-// 将字符串按 RFC 4648 做 base64url 编码（VT 的 /api/v3/urls/{id} 中 id 即 URL 的 base64url）
-function base64urlEncode(str) {
-  try {
-    const bytes = new TextEncoder().encode(String(str));
-    let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  } catch (e) { return null; }
-}
-
-// ===== VirusTotal 引擎分级（顶级 / 二级 / 小众）=====
-// 名单由用户提供；比对前做归一化（小写，去掉空格/点/下划线/连字符/括号），
-// 以兼容 VT 引擎名的写法差异（例如 "Google Safe Browsing" 与 "Google Safebrowsing"）。
-// 归类优先级：顶级 > 小众 > 二级（二级与小众名单有重叠引擎时按更弱的「小众」计，
-// 这样「三检查出」不会被不可信引擎凑数）。
-function vtNormEngine(s) {
-  return String(s || '').toLowerCase().replace(/[\s._\-()（）]/g, '');
-}
-
-const VT_TOP_NAMES = [
-  'BitDefender',
-  'Kaspersky',
-  'ESET',
-  'Fortinet',
-  'Sophos',
-  'Google Safe Browsing',
-  'Dr.Web',
-  'Emsisoft',
-  'G-Data',
-  'VIPRE',
-  'Webroot',
-  'Quick Heal',
-  'Yandex Safebrowsing',
-  'AlienVault',
-  'Juniper Networks',
-  'LevelBlue',
-  'EmergingThreats',
-  'URLhaus',
-  'Phishtank',
-  'OpenPhish'
-];
-
-const VT_SECOND_NAMES = [
-  'alphaMountain.ai',
-  'Cluster25',
-  'CRDF',
-  'CyRadar',
-  'Forcepoint ThreatSeeker',
-  'Lionic',
-  'Rising',
-  'Seclookup',
-  'SOCRadar',
-  'URLQuery',
-  'DNS8',
-  'Gridinsoft',
-  'Abusix',
-  'Acronis',
-  'ADMINUSLabs',
-  'AILabs (MONITORAPP)',
-  'Antiy-AVL',
-  'BlockList',
-  'Blueliv',
-  'Certego',
-  'Chong Lua Dao',
-  'CINS Army',
-  'CTX AI',
-  'Cyble',
-  'desenmascara.me',
-  'ESTsecurity',
-  'GreenSnow',
-  'Heimdal Security',
-  'IPsum',
-  'Malwared',
-  'MalwarePatrol',
-  'Phishing Database',
-  'PREBYTES',
-  'Quttera',
-  'Sangfor',
-  'Scantitan',
-  'SCUMWARE.org',
-  'StopForumSpam',
-  'Sucuri SiteCheck',
-  'ThreatHive',
-  'Viettel Threat Intelligence',
-  'ViriBack',
-  'VX Vault',
-  'ZeroCERT',
-  '0xSI_f33d',
-  'AlphaSOC',
-  'ArcSight Threat Intelligence',
-  'AutoShun',
-  'Bfore.Ai PreCrime',
-  'ChainPatrol',
-  'Criminal IP',
-  'CSIS Security Group',
-  'Cyan',
-  'Ermes',
-  'Fortra',
-  'GCP Abuse Intelligence',
-  'GreyNoise',
-  'Guardpot',
-  'Hunt.io Intelligence',
-  'K7AntiVirus',
-  'Lumu',
-  'MalwareURL',
-  'Mimecast',
-  'Netcraft',
-  'Orcapot',
-  'PhishFort',
-  'PrecisionSec',
-  'SafeToOpen',
-  'Sansec eComscan',
-  'Snort IP sample list',
-  'Synthient',
-  'Xcitium Verdict Cloud',
-  'ZeroFox'
-];
-
-const VT_NICHE_NAMES = [
-  'Bkav',
-  'Blueliv',
-  'CINS Army',
-  'IPsum',
-  'Malwared',
-  'SCUMWARE.org',
-  'StopForumSpam',
-  'ViriBack',
-  'VX Vault',
-  '0xSI_f33d',
-  'AutoShun',
-  'Guardpot',
-  'Orcapot',
-  'Snort IP sample list',
-  'Synthient'
-];
-
-const VT_TOP_SET = new Set(VT_TOP_NAMES.map(vtNormEngine));
-const VT_SECOND_SET = new Set(VT_SECOND_NAMES.map(vtNormEngine));
-const VT_NICHE_SET = new Set(VT_NICHE_NAMES.map(vtNormEngine));
-
-// 按「检出引擎落在哪一档」给出三档结论：
-//   顶级 >= 2              → alert   请提高警惕
-//   顶级 == 1 或 二级 >= 3 → caution 请保持谨慎，不要点击来路不明的链接
-//   其余（仅小众/二级<3）  → fp      可能是误报
-// 仅统计 category 为 malicious / suspicious 的引擎（harmless / undetected / timeout 不算检出）。
-function vtClassifyEngines(lastResults) {
-  if (!lastResults || typeof lastResults !== 'object') return null;
-  const hits = { top: [], second: [], niche: [], other: [] };
-  // 逐引擎明细：供内容脚本「详情」按钮展开显示（引擎名 + 等级 + 检出类别）。
-  // 用短键 n/t/r/c 压缩体积（一次最多几十条，随消息传给内容脚本）。
-  const engines = [];
-  const seen = new Set();   // 域名端点与 URL 端点可能返回同一引擎，按归一化名称去重
-  Object.keys(lastResults).forEach(function (k) {
-    const v = lastResults[k] || {};
-    const cat = String(v.category || '').toLowerCase();
-    if (cat !== 'malicious' && cat !== 'suspicious') return;
-    const name = String(v.engine_name || k || '').trim();
-    if (!name) return;
-    const n = vtNormEngine(name);
-    if (seen.has(n)) return;
-    seen.add(n);
-    let tier = 'other';
-    if (VT_TOP_SET.has(n)) { hits.top.push(name); tier = 'top'; }
-    else if (VT_NICHE_SET.has(n)) { hits.niche.push(name); tier = 'niche'; }
-    else if (VT_SECOND_SET.has(n)) { hits.second.push(name); tier = 'second'; }
-    else hits.other.push(name);
-    engines.push({ n: name, t: tier, r: String(v.result || '').trim(), c: cat });
-  });
-  // 明细按「顶级 → 二级 → 小众 → 未分级」排序，同级按引擎名字母序，与横幅结论的严重度顺序一致
-  const TIER_RANK = { top: 0, second: 1, niche: 2, other: 3 };
-  engines.sort(function (a, b) {
-    const d = (TIER_RANK[a.t] || 0) - (TIER_RANK[b.t] || 0);
-    return d !== 0 ? d : String(a.n).localeCompare(String(b.n));
-  });
-  const fmt = function (a) {
-    if (!a.length) return '';
-    const head = a.slice(0, 4).join('、');
-    return a.length > 4 ? (head + ' 等 ' + a.length + ' 个') : head;
-  };
-  const topHits = hits.top, secHits = hits.second, nicheHits = hits.niche, otherHits = hits.other;
-  let level = 'fp', text = '';
-  if (topHits.length >= 2) {
-    level = 'alert';
-    text = 'VirusTotal：请提高警惕（顶级引擎 ' + topHits.length + ' 个检出：' + fmt(topHits) + '）';
-  } else if (topHits.length === 1 || secHits.length >= 3) {
-    level = 'caution';
-    const why = [];
-    if (topHits.length === 1) why.push('顶级引擎检出：' + topHits[0]);
-    if (secHits.length) {
-      why.push('二级引擎 ' + secHits.length + ' 个检出' + (secHits.length <= 4 ? '：' + fmt(secHits) : ''));
-    }
-    text = 'VirusTotal：请保持谨慎，不要点击来路不明的链接（' + why.join('；') + '）';
-  } else if (nicheHits.length) {
-    text = 'VirusTotal：可能是误报（仅 ' + nicheHits.length + ' 个小众引擎检出：' + fmt(nicheHits) + '）';
-  } else if (secHits.length) {
-    text = 'VirusTotal：可能是误报（仅 ' + secHits.length + ' 个二级引擎检出：' + fmt(secHits) + '）';
-  } else if (otherHits.length) {
-    text = 'VirusTotal：可能是误报（仅 ' + otherHits.length + ' 个未分级引擎检出：' + fmt(otherHits) + '）';
-  } else {
-    text = 'VirusTotal：可能是误报（检出引擎均不在分级名单内）';
-  }
-  return { level: level, text: text, top: topHits, second: secHits, niche: nicheHits, other: otherHits, engines: engines };
-}
-
-// ===== 情报源字段中文化 / 日期规整（URLhaus、NetAPI 共用）=====
-// URLhaus 的 threat 标签是英文机器值（malware_download 等），直接展示对普通用户不可读，
-// 这里做中文映射；未收录的标签原样显示，保证新增类型不会丢信息。
-const URLHAUS_THREAT_LABELS = {
-  malware_download: '恶意软件下载',
-  malware_upload: '恶意软件上传',
-  malware: '恶意软件',
-  malware_distribution: '恶意软件分发',
-  phishing: '钓鱼站点',
-  botnet_cc: '僵尸网络 C2',
-  botnet: '僵尸网络',
-  c2: 'C2 服务器',
-  ransomware: '勒索软件',
-  loader: '加载器',
-  dropper: '释放器',
-  exploit: '漏洞利用',
-  'exploit kit': '漏洞利用套件',
-  scam: '诈骗',
-  spam: '垃圾邮件',
-  ddos: 'DDoS 攻击源',
-  'malicious url': '恶意网址'
-};
-function urlhausThreatLabel(t) {
-  const raw = String(t || '').trim();
-  if (!raw) return '';
-  return URLHAUS_THREAT_LABELS[raw.toLowerCase()] || raw;
-}
-
-// NetAPI 的 block_reason 同样返回英文来源标签，映射成中文并保留原值对照
-const NETAPI_REASON_LABELS = {
-  phishing: '钓鱼',
-  malware: '恶意软件',
-  malware_distribution: '恶意软件分发',
-  c2: '命令与控制服务器',
-  botnet: '僵尸网络',
-  ransomware: '勒索软件',
-  exploit: '漏洞利用',
-  spam: '垃圾邮件',
-  scam: '诈骗',
-  brute_force: '暴力破解',
-  scanning: '扫描探测',
-  compromised: '站点失陷'
-};
-function netapiReasonLabel(r) {
-  const raw = String(r || '').trim();
-  if (!raw) return '';
-  return NETAPI_REASON_LABELS[raw.toLowerCase()] || raw;
-}
-
-// 把接口返回的时间串统一成 YYYY-MM-DD（无法识别时截断原值，避免超长打乱横幅布局）
-function fmtIntelDate(v) {
-  const s = String(v || '').trim();
-  if (!s) return '';
-  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (m) return m[1];
-  const t = Date.parse(s);
-  if (isFinite(t)) {
-    try { return new Date(t).toISOString().slice(0, 10); } catch (e) {}
-  }
-  return s.slice(0, 20);
-}
-
-const THREAT_INTEL_PROVIDERS = [
-  {
-    id: 'virustotal',
-    name: 'VirusTotal',
-    hasScore: true,
-    encryptsKey: true,        // Key 以 AES-GCM 密文落盘，查询前由 handler 解密（明文不出后台）
-    async query(domain, apiKey, pageUrl) {
-      if (!apiKey) return { error: true, reason: 'no_key' };
-      const key = String(apiKey).trim();   // 去除复制粘贴可能带入的首尾空格
-      if (!key) return { error: true, reason: 'no_key' };
-      const headers = { 'x-apikey': key };
-
-      // 并行查询「域名端点」与「网址(URL)端点」——VT 对二者分开统计，
-      // 钓鱼站常在 URL 端点被标红而域名端点仍为空，必须两者都查。
-      const tasks = [
-        fetch('https://www.virustotal.com/api/v3/domains/' + encodeURIComponent(domain), { headers })
-      ];
-      let urlId = null;
-      if (pageUrl && /^https?:\/\//i.test(pageUrl)) {
-        try { urlId = base64urlEncode(pageUrl); } catch (e) { urlId = null; }
-      }
-      if (urlId) {
-        tasks.push(fetch('https://www.virustotal.com/api/v3/urls/' + encodeURIComponent(urlId), { headers }));
-      }
-
-      const settled = await Promise.allSettled(tasks);
-      const domRes = settled[0];
-      const urlRes = settled[1];
-
-      // 解析域名端点（attributes 里同时含 last_analysis_stats 与 last_analysis_results，
-      // 后者是逐引擎判定，用于按「顶级/二级/小众引擎」分级——只留 stats 就无法分级）
-      let domAttr = null, domErr = null;
-      if (domRes && domRes.status === 'fulfilled') {
-        const r = domRes.value;
-        if (r.status === 401 || r.status === 403) return { error: true, status: r.status, reason: 'auth', detail: 'API Key 无效或权限不足' };
-        if (!r.ok) domErr = { status: r.status };
-        else { const j = await r.json().catch(() => null); domAttr = (j && j.data && j.data.attributes) || null; }
-      } else { domErr = { status: 0, reason: 'network' }; }
-
-      // 解析网址端点
-      let urlAttr = null, urlErr = null;
-      if (urlId && urlRes && urlRes.status === 'fulfilled') {
-        const r = urlRes.value;
-        if (r.status === 401 || r.status === 403) return { error: true, status: r.status, reason: 'auth', detail: 'API Key 无效或权限不足' };
-        if (!r.ok) urlErr = { status: r.status };
-        else { const j = await r.json().catch(() => null); urlAttr = (j && j.data && j.data.attributes) || null; }
-      }
-      const domStats = (domAttr && domAttr.last_analysis_stats) || null;
-      const urlStats = (urlAttr && urlAttr.last_analysis_stats) || null;
-
-      // 合并：优先采用被标红的来源（URL 或 域名）
-      const flaggedOf = function (s) { if (!s) return 0; return (s.malicious || 0) + (s.suspicious || 0); };
-      const totalOf = function (s) { if (!s) return 0; return (s.malicious || 0) + (s.suspicious || 0) + (s.harmless || 0) + (s.undetected || 0) + (s.timeout || 0); };
-      const flaggedDom = flaggedOf(domStats), flaggedUrl = flaggedOf(urlStats);
-      let stats = null, srcLabel = '', attr = null;
-      if (flaggedUrl > 0) { stats = urlStats; attr = urlAttr; srcLabel = '网址'; }
-      else if (flaggedDom > 0) { stats = domStats; attr = domAttr; srcLabel = '域名'; }
-
-      if (stats) {
-        const malicious = stats.malicious || 0;
-        const suspicious = stats.suspicious || 0;
-        const total = totalOf(stats) || 1;
-        const flagged = malicious + suspicious;
-        // 逐引擎分级：决定横幅走「可能是误报 / 请保持谨慎 / 请提高警惕」哪一档
-        const cls = vtClassifyEngines(attr && attr.last_analysis_results);
-        const tierNote = cls
-          ? '（顶级 ' + cls.top.length + ' / 二级 ' + cls.second.length + ' / 小众 ' + cls.niche.length + ' / 未分级 ' + cls.other.length + '）'
-          : '';
-        return {
-          malicious: true,
-          score: flagged,
-          scoreMax: total,
-          src: srcLabel,
-          vtLevel: cls ? cls.level : '',
-          verdictText: cls ? cls.text : '',
-          engines: (cls && Array.isArray(cls.engines)) ? cls.engines : [],
-          detail: '来源=' + srcLabel + '，恶意 ' + malicious + ' / 可疑 ' + suspicious + ' / 共 ' + total + ' 个引擎，评分 ' + flagged + '/' + total + tierNote
-        };
-      }
-
-      // 两个端点都无标红：若任一端点鉴权失败(401/403)仍按错误上报，否则视为判安全
-      const authErr = (domErr && (domErr.status === 401 || domErr.status === 403)) || (urlErr && (urlErr.status === 401 || urlErr.status === 403));
-      if (authErr) return { error: true, status: 401, reason: 'auth', detail: 'API Key 无效或权限不足' };
-      const httpErr = (domErr && domErr.status && domErr.status !== 200) || (urlErr && urlErr.status && urlErr.status !== 200);
-      if (httpErr) return { error: true, status: (domErr && domErr.status) || (urlErr && urlErr.status) || 0, reason: 'http' };
-      return { malicious: false };
-    }
-  },
-  // —— URLhaus（abuse.ch，无需 Key）：并行查询「主机」与「当前 URL」——
-  // 判定标准（2026-11 细化）：只有存在「活跃证据」才判为当前恶意——
-  //   · 精确 URL 命中且 url_status === 'online'；或
-  //   · 主机在线恶意 URL 数（urls_online 或 urls 里 status=online 的条数）> 0。
-  // 仅有历史记录（全部 offline）时降级为 stale：仍然提示「曾被标记」，但用「历史记录 / 目前无活跃记录」
-  // 的限定措辞，配色也降到琥珀档，避免把早已下线的旧记录说成「该网站是恶意的」。
-  {
-    id: 'urlhaus',
-    name: 'URLhaus',
-    hasScore: false,
-    order: 1,
-    async query(domain, apiKey, pageUrl) {
-      const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-      const tasks = [
-        { kind: 'host', p: fetch('https://urlhaus-api.abuse.ch/v1/host/', { method: 'POST', headers: headers, body: 'host=' + encodeURIComponent(domain) }) }
-      ];
-      if (pageUrl && /^https?:\/\//i.test(pageUrl)) {
-        tasks.push({ kind: 'url', p: fetch('https://urlhaus-api.abuse.ch/v1/url/', { method: 'POST', headers: headers, body: 'url=' + encodeURIComponent(pageUrl) }) });
-      }
-      const settled = await Promise.allSettled(tasks.map(function (t) { return t.p; }));
-      let hostHit = null, urlHit = null;
-      for (let i = 0; i < settled.length; i++) {
-        const s = settled[i];
-        if (!s || s.status !== 'fulfilled') continue;
-        let j = null;
-        try { j = await s.value.json(); } catch (e) { continue; }
-        // query_status: "ok" 表示命中；"no_results"/"invalid_host" 等表示未命中
-        if (!j || j.query_status !== 'ok') continue;
-        if (tasks[i].kind === 'url') urlHit = j; else hostHit = j;
-      }
-      if (!hostHit && !urlHit) return { malicious: false };
-
-      const threats = [];
-      const addThreat = function (t) {
-        const v = String(t || '').trim();
-        if (v && threats.indexOf(v) < 0) threats.push(v);
-      };
-      const dates = [];
-      let onlineCount = 0, offlineCount = 0, exactOnline = false, exactOffline = false;
-
-      if (hostHit) {
-        const list = Array.isArray(hostHit.urls) ? hostHit.urls : [];
-        list.forEach(function (u) {
-          if (!u) return;
-          const st = String(u.url_status || '').toLowerCase();
-          if (st === 'online') onlineCount++; else if (st) offlineCount++;
-          addThreat(u.threat);
-          if (u.date_added) dates.push(String(u.date_added));
-        });
-        // 接口可能只回传部分 url 明细，但汇总字段更准：取两者较大值
-        const rep = Number(hostHit.urls_online);
-        if (isFinite(rep) && rep > onlineCount) onlineCount = rep;
-        const totalRep = Number(hostHit.url_count);
-        if (isFinite(totalRep) && totalRep > onlineCount + offlineCount) offlineCount = totalRep - onlineCount;
-        if (hostHit.firstseen) dates.push(String(hostHit.firstseen));
-      }
-      if (urlHit) {
-        const st = String(urlHit.url_status || '').toLowerCase();
-        if (st === 'online') exactOnline = true; else if (st) exactOffline = true;
-        addThreat(urlHit.threat);
-        if (urlHit.date_added) dates.push(String(urlHit.date_added));
-      }
-
-      const onlineTotal = onlineCount + (exactOnline && onlineCount === 0 ? 1 : 0);
-      const active = onlineTotal > 0;
-      const totalCount = onlineTotal + offlineCount;
-      // ISO / "YYYY-MM-DD HH:MM:SS" 串的字典序即时间序，取最大即最近记录
-      const recent = dates.slice().sort().slice(-1)[0] || '';
-      const recentStr = fmtIntelDate(recent);
-      const threatStr = threats.map(urlhausThreatLabel).filter(Boolean).join('、');
-      const targetLabel = (exactOnline || exactOffline) ? '精确 URL' : '主机';
-
-      const facts = [
-        '数据来源：URLhaus（abuse.ch）',
-        '查询目标：' + targetLabel,
-        '在线恶意 URL：' + onlineTotal + ' 条' + (exactOnline ? '（当前网址在列）' : ''),
-        '历史记录（已离线）：' + offlineCount + ' 条',
-        '威胁类型：' + (threatStr || '未标注'),
-        recentStr ? '最近记录：' + recentStr : ''
-      ].filter(Boolean);
-
-      if (active) {
-        return {
-          malicious: true,
-          active: true,
-          stale: false,
-          verdictText: 'URLhaus：当前存在活跃的恶意内容关联记录（在线 ' + onlineTotal + ' 条）',
-          detail: '在线 ' + onlineTotal + ' / 已离线 ' + offlineCount + ' 条' + (threatStr ? '，' + threatStr : '') + (recentStr ? '，最近 ' + recentStr : ''),
-          facts: facts
-        };
-      }
-      return {
-        malicious: true,
-        active: false,
-        stale: true,          // 仅历史记录：内容脚本据此降级为琥珀配色 + 限定措辞
-        verdictText: 'URLhaus：该地址曾被标记为恶意内容分发（最后记录于 ' + (recentStr || '未知日期') + '），目前无活跃记录，仅供参考',
-        detail: '仅历史记录 ' + (totalCount || 1) + ' 条（均已离线）' + (threatStr ? '，' + threatStr : ''),
-        facts: facts
-      };
-    }
-  },
-  // —— NetAPI（netapi.com，免费方法无需 Key）：查询域名是否在失陷情报库 ——
-  // 判定标准（2026-11 细化）：listed_now=true（24h 内在列）= 当前失陷，判为 malicious 并提示「请谨慎」；
-  // listed_ever 仅为历史记录：不判「当前恶意」，但最近一次记录在 1 年内时以「历史记录」口径轻提示一次
-  // （超过 1 年的旧记录噪音太大，直接忽略，避免耽误用户）。
-  // NetAPI 官方明确说明：域名在列不代表持有者存在恶意意图，很多站点是在不知情的情况下被入侵托管了钓鱼页，
-  // 故文案一律使用「可能为被入侵的受害者站点」等限定措辞，绝不断言「该网站是恶意的」。
-  {
-    id: 'netapi',
-    name: 'NetAPI',
-    hasScore: false,
-    order: 2,
-    async query(domain, apiKey, pageUrl) {
-      let res;
-      try {
-        res = await fetch('https://netapi.com/api-json/?method=compromised-check&value=' + encodeURIComponent(domain));
-      } catch (e) {
-        return { error: true, reason: 'network', detail: String((e && e.message) || e) };
-      }
-      if (!res.ok) {
-        if (res.status === 429) return { error: true, status: 429, reason: 'ratelimit' };
-        return { error: true, status: res.status, reason: 'http' };
-      }
-      let j = null;
-      try { j = await res.json(); } catch (e) { return { error: true, reason: 'json' }; }
-      if (j && j.error) {
-        return { error: true, reason: 'api', detail: (j.error && j.error.message) || 'NetAPI 查询错误' };
-      }
-      if (!j) return { malicious: false };
-
-      const listedNow = j.listed_now === true;
-      const listedEver = j.listed_ever === true;
-      if (!listedNow && !listedEver) return { malicious: false };
-
-      const firstStr = fmtIntelDate(j.first_seen);
-      const lastStr = fmtIntelDate(j.last_seen);
-      const reasonRaw = String(j.block_reason || '').trim();
-      const reasonZh = netapiReasonLabel(reasonRaw);
-      const matched = String(j.matched_value || '').trim();
-
-      const facts = [
-        '数据来源：NetAPI（compromised-check）',
-        '监控状态：' + (listedNow ? '当前在列（24 小时内被报告）' : '仅历史记录（当前未在列表中）'),
-        firstStr ? '首次记录：' + firstStr : '',
-        lastStr ? '最近记录：' + lastStr : '',
-        reasonRaw ? ('来源标签：' + reasonZh + (reasonZh !== reasonRaw ? '（' + reasonRaw + '）' : '')) : '',
-        (matched && matched.toLowerCase() !== String(domain || '').toLowerCase()) ? ('匹配值：' + matched) : '',
-        '说明：域名出现在失陷名单中，可能是站点被入侵后被动托管了恶意内容，不代表持有者存在恶意意图'
-      ].filter(Boolean);
-
-      if (listedNow) {
-        return {
-          malicious: true,
-          active: true,
-          stale: false,
-          verdictText: 'NetAPI：该域名近期（24 小时内）出现在威胁情报监控列表中，可能为被入侵的受害者站点，请谨慎',
-          detail: '当前在列' + (reasonZh ? '，来源标签：' + reasonZh : '') + (lastStr ? '，最近记录 ' + lastStr : ''),
-          facts: facts
-        };
-      }
-
-      // 仅历史记录：最近一次在 1 年内才提示
-      const ts = Date.parse(String(j.last_seen || '')) || Date.parse(String(j.first_seen || ''));
-      const withinYear = isFinite(ts) && (Date.now() - ts) < 365 * 24 * 3600 * 1000;
-      if (!withinYear) return { malicious: false };
-      return {
-        malicious: true,
-        active: false,
-        stale: true,
-        verdictText: 'NetAPI：该域名有历史失陷记录（最近一次 ' + (lastStr || '未知日期') + '），当前未在监控列表中，仅供参考',
-        detail: '仅历史记录，当前未在列' + (reasonZh ? '，来源标签：' + reasonZh : ''),
-        facts: facts
-      };
-    }
-  },
-  // —— Google Safe Browsing（v4 Lookup API，需自有 API Key；Key 以密文存储，见 background 解密分支）——
-  // 说明：Google Safe Browsing API v4 已被官方标记为「已淘汰（deprecated）」，推荐使用 v4 的 Lookup API
-  //   （即本实现所用的 threatMatches:find）或迁移到 Web Risk。此处仅用于「疑似」提示，绝不断言「该网站不安全」。
-  // 横幅措辞必须带「疑似 / 可能」等限定词（GSB 返回 matches 即视为疑似命中）。
-  {
-    id: 'googlesafebrowsing',
-    name: 'Google Safe Browsing',
-    hasScore: false,
-    order: 3,                 // 显示在 NetAPI(2) 下方
-    encryptsKey: true,        // 提示 sf-intel-query handler 在调用前先解密 apiKey
-    async query(domain, apiKey, pageUrl) {
-      if (!apiKey) return { error: true, reason: 'no_key' };
-      const key = String(apiKey).trim();
-      if (!key) return { error: true, reason: 'no_key' };
-      // 优先用完整页面 URL（GSB 对 URL 做归一化匹配，最贴近真实命中）；无 URL 时回退到 http://domain/
-      const targetUrl = (pageUrl && /^https?:\/\//i.test(pageUrl)) ? pageUrl : ('http://' + domain + '/');
-      const url = 'https://safebrowsing.googleapis.com/v4/threatMatches:find?key=' + encodeURIComponent(key);
-      const body = {
-        client: { clientId: 'silverfoxblocker', clientVersion: '1.0.6' },
-        threatInfo: {
-          threatTypes: ['MALWARE', 'SOCIAL_ENGINEERING', 'UNWANTED_SOFTWARE', 'POTENTIALLY_HARMFUL_APPLICATION'],
-          platformTypes: ['WINDOWS', 'ANY_PLATFORM'],
-          threatEntryTypes: ['URL'],
-          threatEntries: [{ url: targetUrl }]
-        }
-      };
-      let res;
-      try {
-        res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-      } catch (e) {
-        return { error: true, reason: 'network', detail: String((e && e.message) || e) };
-      }
-      if (!res.ok) {
-        // 400 多为 Key 无效 / 请求格式错误；403 为权限或配额耗尽
-        if (res.status === 400) return { error: true, status: 400, reason: 'auth', detail: 'API Key 无效或请求被拒（请检查 Google Cloud 控制台中该 Key 是否启用 Safe Browsing API 且未限制来源）' };
-        if (res.status === 403) return { error: true, status: 403, reason: 'auth', detail: 'API Key 权限不足或配额耗尽' };
-        return { error: true, status: res.status, reason: 'http' };
-      }
-      let j = null;
-      try { j = await res.json(); } catch (e) { return { error: true, reason: 'json' }; }
-      // matches 非空即视为「疑似命中」（v4 Lookup 已标记淘汰，仅作疑似提示，不做绝对断言）
-      if (j && Array.isArray(j.matches) && j.matches.length > 0) {
-        const types = j.matches.map(function (m) { return (m.threatType || '').toLowerCase(); }).filter(Boolean);
-        const uniq = types.filter(function (t, i) { return types.indexOf(t) === i; });
-        const labelMap = {
-          'malware': '恶意软件', 'social_engineering': '钓鱼/社工', 'unwanted_software': '潜在多余软件',
-          'potentially_harmful_application': '可能有害的程序', 'api_abuse': 'API 滥用'
-        };
-        const zh = uniq.map(function (t) { return labelMap[t] || t; });
-        return {
-          malicious: true,
-          soft: true,   // 软判定：横幅必须用「疑似/可能」措辞，不断言「该网站不安全」
-          detail: 'Google 安全浏览疑似将其标记为存在风险（类型=' + (zh.join('/') || '未知') + '）。此判定来自谷歌威胁情报库，仅供参考，不代表本扩展断言该网站已确认不安全。'
-        };
-      }
-      return { malicious: false };
-    }
-  }
-];
-
-// ===== 银狐防护云端名单（FoxAPI，合作者 Yinbo 维护）=====
-// 与上面 THREAT_INTEL_PROVIDERS 的区别（刻意不注册为 provider）：
-//   · 它**不渲染任何横幅**——用户明确要求「开启后不显示横幅，只作为评分判据」；
-//   · 它返回的是「该域名是否在合作者的云端官网/信任名单里」，不是一个恶意判定，
-//     不能套用「命中即横幅」的展示模型；
-//   · 结果由内容脚本取走并并入本地评分（official:false → +45 分），因此走独立消息。
-// 保护措施：
-//   · Key 与 VT / GSB 一样以 AES-GCM 密文落盘，只在后台 SW 内解密，绝不进入页面上下文；
-//   · 免费额度有限（对方为 Go 版，约 2 次/秒），本扩展主动二次限流为**每秒最多 1 次**；
-//   · 同一域名结果缓存 10 分钟，避免站内多点导航反复消耗额度。
-const FOXAPI_ENDPOINT = 'https://api.silverfoxguard.dpdns.org/v1/domain/lookup';
-const FOXAPI_MIN_INTERVAL = 1000;              // 两次请求的最小间隔（ms）
-const FOXAPI_CACHE_TTL = 10 * 60 * 1000;       // 单域名结果缓存 10 分钟
-const FOXAPI_TIMEOUT = 8000;
-const _foxCache = new Map();                   // host -> { t, data }
-let _foxLastAt = 0;                            // 上次实际发起请求的时间
-let _foxQueue = Promise.resolve();             // 串行队列：保证并发页面不会同时打过去
-
-async function foxApiLookup(host) {
-  const h = String(host || '').toLowerCase().trim();
-  if (!h) return { ok: false, reason: 'no_host' };
-
-  const cached = _foxCache.get(h);
-  if (cached && (Date.now() - cached.t) < FOXAPI_CACHE_TTL) return cached.data;
-
-  const s = await getSettings();
-  const ti = (s && s.threatIntel) || {};
-  const cfg = (ti.providers && ti.providers.foxapi) || {};
-  // 总开关或本项未开启 → 一次请求都不发
-  if (!ti.enabled || !cfg.enabled) return { ok: false, reason: 'disabled' };
-
-  let key = cfg.apiKey || '';
-  if (key && typeof sfLooksEncrypted === 'function' && sfLooksEncrypted(key)) {
-    try { key = await sfDecryptKey(key); } catch (e) { key = ''; }
-  }
-  if (!key) return { ok: false, reason: 'no_key' };
-
-  // 串行 + 最小间隔：把「并发 tab」摊平到每秒 1 次，避免触发对方限流
-  const run = async () => {
-    const wait = FOXAPI_MIN_INTERVAL - (Date.now() - _foxLastAt);
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    _foxLastAt = Date.now();
-
-    const ctrl = new AbortController();
-    const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, FOXAPI_TIMEOUT);
-    try {
-      const res = await fetch(FOXAPI_ENDPOINT + '?domain=' + encodeURIComponent(h), {
-        method: 'GET',
-        headers: { 'Authorization': 'Bearer ' + key },   // Key 只在请求头里，不写日志、不进 URL
-        cache: 'no-store',
-        signal: ctrl.signal
-      });
-      if (res.status === 401 || res.status === 403) return { ok: false, status: res.status, reason: 'auth' };
-      if (res.status === 429) return { ok: false, status: 429, reason: 'ratelimit' };
-      if (!res.ok) return { ok: false, status: res.status, reason: 'http' };
-      let j = null;
-      try { j = await res.json(); } catch (e) { return { ok: false, reason: 'json' }; }
-      if (!j || typeof j.official !== 'boolean') return { ok: false, reason: 'format' };
-      const data = {
-        ok: true,
-        official: j.official,
-        matched: String(j.matched || ''),
-        source: String(j.source || '')
-      };
-      _foxCache.set(h, { t: Date.now(), data: data });
-      // 缓存上限：极端情况下（大量不同域名）避免无限增长
-      if (_foxCache.size > 500) {
-        const first = _foxCache.keys().next().value;
-        if (first) _foxCache.delete(first);
-      }
-      return data;
-    } catch (e) {
-      const aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || '')));
-      return { ok: false, reason: aborted ? 'timeout' : 'network' };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  const task = _foxQueue.then(run, run);
-  _foxQueue = task.then(function () {}, function () {});   // 队列永不因单次失败中断
-  return task;
-}
-
-// 情报查询结果内存缓存（按 hostname，10 分钟有效），避免重复查询命中 API 速率限制
-const _intelCache = {};
-const _INTEL_CACHE_TTL = 10 * 60 * 1000;
-
-// ===== OpenPhish 本地钓鱼黑名单（免费 feed.txt，无需 API Key）=====
-// 设计：后台定时（默认每天）抓取 https://openphish.com/feed.txt，解析出域名集合存入
-// chrome.storage.local；访问网站时内容脚本把 hostname 发来，后台用内存 Set 做 O(1) 本地比对。
-// 名单保存在本地、不上传，符合「本地静态黑名单」诉求。
-// OpenPhish 免费公开钓鱼 feed：openphish.com/feed.txt 会 302 跳转到 GitHub raw，
-// 而该跳转响应无 CORS 头，扩展 service worker 的 fetch 跨域重定向会被拦（报 Failed to fetch）。
-// 故直接拉取「最终内容源」，并按「jsDelivr 镜像(中国可达性最好) → GitHub raw → openphish 官方(兜底)」顺序尝试，
-// 任一成功即采用，最大化在受限网络下也能更新成功。
-// 中国大陆网络常无法解析 cdn.jsdelivr.net / raw.githubusercontent.com（DNS 污染/封锁）。
-// 故优先使用 jsDelivr 的备用域名（fastly / gcore / testingcf，实测均返回真实 feed 且带 CORS *），
-// 再退到 GitHub 反代(gh-proxy.com)，最后才用原域名与 openphish 官方源兜底；任一成功即采用。
-const OPENPHISH_FEED_SOURCES = [
-  'https://fastly.jsdelivr.net/gh/openphish/public_feed@main/feed.txt',
-  'https://gcore.jsdelivr.net/gh/openphish/public_feed@main/feed.txt',
-  'https://testingcf.jsdelivr.net/gh/openphish/public_feed@main/feed.txt',
-  'https://gh-proxy.com/https://raw.githubusercontent.com/openphish/public_feed/refs/heads/main/feed.txt',
-  'https://cdn.jsdelivr.net/gh/openphish/public_feed@main/feed.txt',
-  'https://raw.githubusercontent.com/openphish/public_feed/refs/heads/main/feed.txt',
-  'https://openphish.com/feed.txt'
-];
-const SF_OP_DOMAINS_KEY = 'sfOpenPhishDomains';   // storage.local: string[]（已 lowercased 的域名）
-const SF_OP_META_KEY = 'sfOpenPhishMeta';         // storage.local: { updated, count, error }
-let _opDomains = null;                            // 内存缓存 Set，加速页面访问时的本地比对
-let _opMeta = null;                               // 内存缓存 meta（避免每次导航都读一次 storage.local）
-
-async function loadOpenPhishDomains() {
-  try {
-    const r = await new Promise((res) => chrome.storage.local.get({ [SF_OP_DOMAINS_KEY]: [], [SF_OP_META_KEY]: null }, res));
-    _opDomains = new Set((r[SF_OP_DOMAINS_KEY] || []).map((d) => String(d).toLowerCase()));
-    _opMeta = r[SF_OP_META_KEY] || { updated: 0, count: _opDomains.size, error: '' };
-  } catch (e) { _opDomains = new Set(); _opMeta = { updated: 0, count: 0, error: '' }; }
-  return _opDomains;
-}
-
-// 通用：域名是否命中某个本地名单 Set —— 先精确匹配，再逐级回溯父域
-// （www.a.evil.com → a.evil.com → evil.com）。实测 14 万条名单下每级 has() 约 15ns，整轮 <0.2µs。
-function domainListHit(set, host) {
-  if (!set || !set.size) return false;
-  let d = String(host || '').toLowerCase();
-  if (d.charAt(d.length - 1) === '.') d = d.slice(0, -1);
-  while (d) {
-    if (set.has(d)) return true;
-    const i = d.indexOf('.');
-    if (i < 0) return false;
-    d = d.slice(i + 1);
-  }
-  return false;
-}
-function openPhishHit(host) { return domainListHit(_opDomains, host); }
-
-// 社区维护的本地黑名单总开关（默认关）：关闭时三个名单不加载、不更新、不比对。
-// 单独抽成函数，后续新增名单只需在后台上沿用同一个判定，不必重复读 settings。
-async function communityListsOn() {
-  try {
-    const s = await getSettings();
-    return !!(s && s.communityLists && s.communityLists.enabled);
-  } catch (e) { return false; }
-}
-// 关闭总开关时立刻释放常驻内存（HaGeZi 位图约 5MB），不必等 SW 被回收
-function releaseCommunityLists() {
-  _opDomains = null; _opMeta = null;
-  _pdDomains = null; _pdMeta = null;
-  _hgBits = null; _hgMeta = null; _hgCount = 0; _hgLoadTried = false;
-  // 两份 AdBlock 风险名单（位图很小，但同样按「关掉即释放」处理，语义一致）
-  try {
-    Object.keys(_adl).forEach(function (k) {
-      _adl[k].bits = null; _adl[k].m = 0; _adl[k].count = 0;
-      _adl[k].loadTried = false; _adl[k].meta = null;
-    });
-  } catch (e) {}
-}
-
-// 将 feed 文本解析为去重域名数组（仅收录含点、无空格/端口冒号的「域名形态」，避免把异常行当域名污染名单）
-function extractOpenPhishDomains(text) {
-  // 跳过 # 开头的注释行：PhishDestroy 的 domains.txt 头部有
-  // "# Destroylist ... | 142,347 domains ..." 与 "# https://github.com/..."，
-  // 不过滤的话后者会被解析成 github.com 混进名单。
-  const lines = String(text).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && l.charAt(0) !== '#');
-  const domains = new Set();
-  for (const u of lines) {
-    try {
-      let host = u;
-      if (/^https?:\/\//i.test(host)) {
-        host = new URL(host).hostname;
-      } else if (host.indexOf('://') >= 0) {
-        host = host.split('://')[1].split('/')[0].split('?')[0];
-      } else {
-        host = host.split('/')[0].split('?')[0];
-      }
-      if (host && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) domains.add(host.toLowerCase());
-    } catch (e) {}
-  }
-  return Array.from(domains);
-}
-
-async function fetchOpenPhishFeed() {
-  const failures = [];
-  for (const src of OPENPHISH_FEED_SOURCES) {
-    try {
-      // 加超时，避免单个源访问慢/被拦截时 fetch 无限挂起（曾导致后台 SW 被回收、消息端口关闭）
-      const ctrl = new AbortController();
-      const to = setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, 15000);
-      let res;
-      try {
-        res = await fetch(src, { method: 'GET', cache: 'no-store', signal: ctrl.signal, redirect: 'follow' });
-      } finally {
-        clearTimeout(to);
-      }
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const text = await res.text();
-      const arr = extractOpenPhishDomains(text);
-      if (arr.length === 0) throw new Error('内容非 feed（无可解析域名）');
-      const meta = { updated: Date.now(), count: arr.length, error: '', source: src };
-      await new Promise((res) => chrome.storage.local.set({
-        [SF_OP_DOMAINS_KEY]: arr,
-        [SF_OP_META_KEY]: meta
-      }, res));
-      _opDomains = new Set(arr);
-      _opMeta = meta;
-      return { ok: true, count: arr.length, source: src };
-    } catch (e) {
-      // 记录每个源的失败原因（便于设置页定位：网络被拦 / 404 / 非 feed 等）
-      const host = (function () { try { return new URL(src).host; } catch (_) { return src; } })();
-      failures.push(host + ': ' + ((e && e.message) || String(e)));
-    }
-  }
-  // 全部源失败：把逐源原因拼成可读提示
-  const brief = failures.map(function (s) { return s.replace('Failed to fetch', '网络不可达'); }).join('；');
-  const errMsg = brief || '所有更新源均失败';
-  try {
-    _opMeta = { updated: Date.now(), count: (_opDomains ? _opDomains.size : 0), error: errMsg };
-    await new Promise((res) => chrome.storage.local.set({
-      [SF_OP_META_KEY]: _opMeta
-    }, res));
-  } catch (_) {}
-  return { ok: false, error: errMsg, attempts: failures.length };
-}
-
-async function maybeUpdateOpenPhish(force) {
-  const s = await getSettings();
-  if (!(s && s.communityLists && s.communityLists.enabled)) return { ok: false, skipped: true, reason: 'master-off' };
-  const op = (s && s.openphish) || {};
-  if (!op.enabled && !force) return { ok: false, skipped: true };
-  let last = (_opMeta && _opMeta.updated) || 0;
-  if (!last) {
-    const meta = await new Promise((res) => chrome.storage.local.get({ [SF_OP_META_KEY]: { updated: 0 } }, res));
-    last = (meta[SF_OP_META_KEY] && meta[SF_OP_META_KEY].updated) || 0;
-    if (!_opMeta && meta[SF_OP_META_KEY]) _opMeta = meta[SF_OP_META_KEY];
-  }
-  // 非强制更新：24 小时内已更新则跳过，避免频繁请求
-  if (!force && (Date.now() - last) < 24 * 3600 * 1000) return { ok: true, skipped: true, count: (_opDomains ? _opDomains.size : 0) };
-  return fetchOpenPhishFeed();
-}
-
-// OpenPhish 每日自动更新（仅启用时由后台 alarm 触发）；手动更新复用一次性 alarm，保证 SW 在抓取期间存活
-function notifyOpenPhishUpdated(r) {
-  // 单向推送结果给设置页（无长连接，不受 MV3 SW 回收影响）；结果同时已写入 storage.local，设置页打开时会回读
-  sfBroadcast({ type: 'sf-openphish-updated', result: (r || { ok: true }) });
-}
-try {
-  chrome.alarms.create('sfOpenPhishDaily', { periodInMinutes: 1440 });
-  chrome.alarms.onAlarm.addListener(async (alarm) => {
-    if (!alarm) return;
-    try {
-      if (alarm.name === 'sfOpenPhishDaily') {
-        const s = await getSettings();
-        const op = (s && s.openphish) || {};
-        if (!op.enabled) return;            // 未启用则不抓取
-        const r = await maybeUpdateOpenPhish(false);
-        notifyOpenPhishUpdated(r);
-      } else if (alarm.name === 'sfOpenPhishManual') {
-        const r = await maybeUpdateOpenPhish(true);   // 强制抓取
-        notifyOpenPhishUpdated(r);
-      }
-    } catch (e) {
-      notifyOpenPhishUpdated({ ok: false, error: String((e && e.message) || e) });
-    }
-  });
-} catch (e) {}
-
-// ===== PhishDestroy 本地钓鱼黑名单（与 OpenPhish 并列的第二个静态名单源）=====
-// 数据源：phishdestroy/destroylist 的 primary_active/domains.txt —— 约 14 万条「裸域名」，逐行一条，
-//   文件头部有 2 行 # 注释。抓取顺序按需求排定：jsDelivr CDN → GitHub raw(domains.txt) → GitHub raw(list.txt)，
-//   其后追加同内容的 jsDelivr 备用镜像与 GitHub 反代（与 OpenPhish 相同的可达性兜底策略）。
-// 落盘：chrome.storage.local
-//   · sfPhishDestroyDomains：整个名单压成「每行一个域名」的**字符串**（14 万条实测约 3~4MB，
-//     比字符串数组省一半配额与序列化开销）；
-//   · sfPhishDestroyMeta：{ updated, count, error, source }。
-// 常驻：解析成 Set 缓存在 service worker 内存（_pdDomains），访问网站时 O(1) 比对（含父域回溯），不再读盘。
-const PD_FEED_SOURCES = [
-  'https://cdn.jsdelivr.net/gh/phishdestroy/destroylist@main/rootlist/formats/primary_active/domains.txt',
-  'https://raw.githubusercontent.com/phishdestroy/destroylist/main/rootlist/formats/primary_active/domains.txt',
-  'https://raw.githubusercontent.com/phishdestroy/destroylist/main/list.txt',
-  'https://fastly.jsdelivr.net/gh/phishdestroy/destroylist@main/rootlist/formats/primary_active/domains.txt',
-  'https://gcore.jsdelivr.net/gh/phishdestroy/destroylist@main/rootlist/formats/primary_active/domains.txt',
-  'https://testingcf.jsdelivr.net/gh/phishdestroy/destroylist@main/rootlist/formats/primary_active/domains.txt',
-  'https://gh-proxy.com/https://raw.githubusercontent.com/phishdestroy/destroylist/main/rootlist/formats/primary_active/domains.txt'
-];
-const PD_DOMAINS_KEY = 'sfPhishDestroyDomains';
-const PD_META_KEY = 'sfPhishDestroyMeta';
-let _pdDomains = null;   // 内存缓存 Set（常驻）
-let _pdMeta = null;      // 内存缓存 meta（避免每次导航读 storage.local）
-
-async function loadPhishDestroyDomains() {
-  try {
-    const r = await new Promise((res) => chrome.storage.local.get({ [PD_DOMAINS_KEY]: '', [PD_META_KEY]: null }, res));
-    const raw = typeof r[PD_DOMAINS_KEY] === 'string' ? r[PD_DOMAINS_KEY] : '';
-    _pdDomains = new Set(raw ? raw.split('\n') : []);
-    _pdMeta = r[PD_META_KEY] || { updated: 0, count: _pdDomains.size, error: '' };
-  } catch (e) { _pdDomains = new Set(); _pdMeta = { updated: 0, count: 0, error: '' }; }
-  return _pdDomains;
-}
-
-function phishDestroyHit(host) { return domainListHit(_pdDomains, host); }
-
-async function fetchPhishDestroyFeed() {
-  const failures = [];
-  for (const src of PD_FEED_SOURCES) {
-    try {
-      // 14 万行、约 3.5MB，超时放宽到 40s（仍远小于 MV3 对 fetch 的容忍度，且 alarm 期间 SW 不会被回收）
-      const ctrl = new AbortController();
-      const to = setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, 40000);
-      let res;
-      try {
-        res = await fetch(src, { method: 'GET', cache: 'no-store', signal: ctrl.signal, redirect: 'follow' });
-      } finally {
-        clearTimeout(to);
-      }
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const text = await res.text();
-      const arr = extractOpenPhishDomains(text);   // 同一解析器：# 注释行与非域名行自动丢弃
-      if (arr.length === 0) throw new Error('内容非名单（无可解析域名）');
-      const meta = { updated: Date.now(), count: arr.length, error: '', source: src };
-      await new Promise((res2) => chrome.storage.local.set({
-        [PD_DOMAINS_KEY]: arr.join('\n'),   // 压成字符串落盘，省配额
-        [PD_META_KEY]: meta
-      }, res2));
-      _pdDomains = new Set(arr);
-      _pdMeta = meta;
-      return { ok: true, count: arr.length, source: src };
-    } catch (e) {
-      const host = (function () { try { return new URL(src).host; } catch (_) { return src; } })();
-      failures.push(host + ': ' + ((e && e.message) || String(e)));
-    }
-  }
-  const brief = failures.map(function (s) { return s.replace('Failed to fetch', '网络不可达'); }).join('；');
-  const errMsg = brief || '所有更新源均失败';
-  try {
-    _pdMeta = { updated: Date.now(), count: (_pdDomains ? _pdDomains.size : 0), error: errMsg };
-    await new Promise((res) => chrome.storage.local.set({ [PD_META_KEY]: _pdMeta }, res));
-  } catch (_) {}
-  return { ok: false, error: errMsg, attempts: failures.length };
-}
-
-async function maybeUpdatePhishDestroy(force) {
-  const s = await getSettings();
-  if (!(s && s.communityLists && s.communityLists.enabled)) return { ok: false, skipped: true, reason: 'master-off' };
-  const pd = (s && s.phishdestroy) || {};
-  if (!pd.enabled && !force) return { ok: false, skipped: true };
-  let last = (_pdMeta && _pdMeta.updated) || 0;
-  if (!last) {
-    const meta = await new Promise((res) => chrome.storage.local.get({ [PD_META_KEY]: { updated: 0 } }, res));
-    last = (meta[PD_META_KEY] && meta[PD_META_KEY].updated) || 0;
-    if (!_pdMeta && meta[PD_META_KEY]) _pdMeta = meta[PD_META_KEY];
-  }
-  // 非强制：24 小时内已更新则跳过（每日自动更新即靠这条幂等约束，避免 SW 重启反复抓取）
-  if (!force && (Date.now() - last) < 24 * 3600 * 1000) return { ok: true, skipped: true, count: (_pdDomains ? _pdDomains.size : 0) };
-  return fetchPhishDestroyFeed();
-}
-
-function notifyPhishDestroyUpdated(r) {
-  sfBroadcast({ type: 'sf-phishdestroy-updated', result: (r || { ok: true }) });
-}
-
-try {
-  // 只在不存在时创建：避免 SW 每次冷启动都把周期的起点重置（OpenPhish 用的是无条件 create，这里改成幂等）
-  chrome.alarms.get('sfPhishDestroyDaily', function (a) {
-    if (!a) { try { chrome.alarms.create('sfPhishDestroyDaily', { periodInMinutes: 1440 }); } catch (e) {} }
-  });
-  chrome.alarms.onAlarm.addListener(async (alarm) => {
-    if (!alarm) return;
-    try {
-      if (alarm.name === 'sfPhishDestroyDaily') {
-        const s = await getSettings();
-        const pd = (s && s.phishdestroy) || {};
-        if (!pd.enabled) return;                       // 未启用则不抓取
-        notifyPhishDestroyUpdated(await maybeUpdatePhishDestroy(false));
-      } else if (alarm.name === 'sfPhishDestroyManual') {
-        notifyPhishDestroyUpdated(await maybeUpdatePhishDestroy(true));   // 手动更新：强制抓取
-      }
-    } catch (e) {
-      notifyPhishDestroyUpdated({ ok: false, error: String((e && e.message) || e) });
-    }
-  });
-} catch (e) {}
-
-// ===== HaGeZi's Threat Intelligence Feeds（TIF）本地威胁情报黑名单 =====
-// 数据源：hagezi/dns-blocklists 的 adblock/tif.txt —— AdBlock 语法（||domain^），
-//   头部注释声明 181 万条，文本约 36MB，是 OpenPhish/PhishDestroy 的十几倍体量。
-//
-// ★ 2026-11-04 重写（上一版「180 万条双哈希 + 有序数组」实测导致扩展卡死、硬盘灯常亮）：
-//   上一版把 14.5MB 的 Uint32 表 base64 成 18.5MB 存进 storage.local，而 MV3 的 service worker
-//   空闲 30 秒就会被回收 —— 于是**每打开一个页面**、SW 被唤醒一次，就要重读 18.5MB JSON 字符串、
-//   atob 解码、再跑 1800 万次 charCodeAt 重建数组。一次导航就要几百 MB 的临时分配，
-//   浏览器表现为内存暴涨 + 磁盘狂读；再叠加几十 MB 名单的下载，就成了「更新 5 分钟不动」。
-//
-//   现在改用「布隆过滤器（Bloom Filter）+ IndexedDB 原始二进制」：
-//   · 构建：单次顺序扫描，边解析边置位 —— 不排序、不产生 180 万条字符串、不用 BigInt；
-//     181 万条 → 约 5MB 位图（22 bit/条目，15 个哈希，误判率约 2.5e-5，且**绝无漏判**）。
-//   · 落盘：位图以 ArrayBuffer 存进 IndexedDB（不经 JSON、不经 base64）。
-//   · 唤醒：SW 冷启动只需 1 次 IDB 读取（约 10~20ms）拿到 5MB 位图，**无需解码**。
-//   · 比对：15 次位测试，单域名约 3~5µs（含父域回溯）。
-//   · 下载：流式读取 + 进度回推（设置页能看到已下载 MB 数），单源 90s、总预算 4 分钟；
-//     同一时刻只允许一个更新任务（_hgUpdating 单飞），避免多个 alarm 同时抓大名单。
-//   代价：布隆过滤器有约 2.5e-5 的误判（约 4 万次访问可能出现 1 次误报），但不会有漏报；
-//   且本地不再保存明文域名（离线不可还原清单）。
-// 名单版本：full = tif.txt（181 万条 / 约 36MB）；medium = tif.medium.txt（31.8 万条 / 约 6.6MB，下载更快、误报更少）
-function hgFeedSources(variant) {
-  const file = (variant === 'medium') ? 'tif.medium.txt' : 'tif.txt';
-  return [
-    'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/' + file,
-    'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/' + file,
-    'https://fastly.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/' + file,
-    'https://gcore.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/' + file,
-    'https://testingcf.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/' + file,
-    'https://gh-proxy.com/https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/' + file
-  ];
-}
-// 名单体积参考值（解压后的字节数）。CDN 通常以 gzip/br 传输，此时 content-length 是
-// **压缩后**的大小（36MB 的 tif.txt 压缩后约 8.3MB）。若直接拿它当进度分母，就会出现
-// 「20.0MB / 8.3MB（241%）」这种荒谬显示 —— 压缩传输时一律改用这里的参考值估算。
-const HG_EXPECTED_BYTES = { full: 37649904, medium: 6934911 };
-const HG_META_KEY = 'sfHaGeZiTifMeta';          // 只存「小字段」meta，供设置页展示
-const HG_LEGACY_KEYS = ['sfHaGeZiTifHashes'];   // 旧版 18.5MB base64 键，升级时清理
-const HG_DB_NAME = 'sfLocalLists';
-const HG_DB_STORE = 'lists';
-const HG_IDB_KEY = 'hagezi-tif';
-const HG_BITS_PER_ENTRY = 22;                   // m/n
-const HG_K = 15;                                // 哈希个数 → 误判率 ≈ 2.5e-5
-
-let _hgBits = null;        // Uint8Array 位图（约 5MB 常驻）
-let _hgM = 0;              // 位图总位数
-let _hgCount = 0;          // 名单条数
-let _hgMeta = null;        // { updated, count, error, source, lastAttempt }
-let _hgUpdating = false;   // 单飞锁：同一时刻只跑一个更新任务
-let _hgDbPromise = null;   // IDB 连接缓存
-let _hgLoadTried = false;  // 本次 SW 生命周期内是否已尝试过读取（没有名单时不必每个页面都重试）
-
-// ---------- IndexedDB：位图直接以 ArrayBuffer 存取（不经过 JSON / base64） ----------
-function hgOpenDB() {
-  if (_hgDbPromise) return _hgDbPromise;
-  _hgDbPromise = new Promise(function (resolve, reject) {
-    try {
-      if (typeof indexedDB === 'undefined') { reject(new Error('当前环境不支持 IndexedDB')); return; }
-      const req = indexedDB.open(HG_DB_NAME, 1);
-      req.onupgradeneeded = function () {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(HG_DB_STORE)) db.createObjectStore(HG_DB_STORE);
-      };
-      req.onsuccess = function () { resolve(req.result); };
-      req.onerror = function () { _hgDbPromise = null; reject(req.error || new Error('打开 IndexedDB 失败')); };
-      req.onblocked = function () { _hgDbPromise = null; reject(new Error('IndexedDB 被占用')); };
-    } catch (e) { _hgDbPromise = null; reject(e); }
-  });
-  return _hgDbPromise;
-}
-
-function hgIdbGet(key) {
-  return hgOpenDB().then(function (db) {
-    return new Promise(function (resolve, reject) {
-      const tx = db.transaction(HG_DB_STORE, 'readonly');
-      const req = tx.objectStore(HG_DB_STORE).get(key);
-      req.onsuccess = function () { resolve(req.result || null); };
-      req.onerror = function () { reject(req.error || new Error('读取失败')); };
-    });
-  });
-}
-
-function hgIdbPut(key, value) {
-  return hgOpenDB().then(function (db) {
-    return new Promise(function (resolve, reject) {
-      const tx = db.transaction(HG_DB_STORE, 'readwrite');
-      tx.objectStore(HG_DB_STORE).put(value, key);
-      tx.oncomplete = function () { resolve(true); };
-      tx.onerror = function () { reject(tx.error || new Error('写入失败')); };
-      tx.onabort = function () { reject(tx.error || new Error('写入被中止')); };
-    });
-  });
-}
-
-// ---------- 哈希：单趟扫描字符区间，顺便做 A-Z→a-z 折叠（不产生任何子串） ----------
-let _hgH1 = 0, _hgH2 = 0;
-function hgHashRange(s, start, end) {
-  let h1 = 0x811c9dc5, h2 = 0x27d4eb2d;
-  for (let i = start; i < end; i++) {
-    let c = s.charCodeAt(i);
-    if (c >= 65 && c <= 90) c += 32;
-    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h2 = Math.imul(h2, 2246822519) >>> 0;
-    h2 = (h2 ^ (h2 >>> 13)) >>> 0;
-  }
-  _hgH1 = h1 >>> 0; _hgH2 = h2 >>> 0;
-}
-
-// 15 个位置由 (h1 + i*h2) 派生（Kirsch–Mitzenmacher），只算一次哈希，避免逐字符 ×15
-function hgBloomTestRange(s, start, end) {
-  if (!_hgBits || !_hgM) return false;
-  hgHashRange(s, start, end);
-  const a = _hgH1, b = (_hgH2 | 1) >>> 0;
-  const bits = _hgBits, m = _hgM;
-  for (let i = 0; i < HG_K; i++) {
-    const idx = ((a + Math.imul(i, b)) >>> 0) % m;
-    if ((bits[idx >>> 3] & (1 << (idx & 7))) === 0) return false;
-  }
-  return true;
-}
-
-// 域名是否命中：精确 + 逐级回溯父域（与 OpenPhish / PhishDestroy 的连坐口径一致）
-function haGeZiHit(host) {
-  if (!_hgBits || !_hgM) return false;
-  let d = String(host || '').toLowerCase();
-  if (d.charAt(d.length - 1) === '.') d = d.slice(0, -1);
-  while (d) {
-    if (hgBloomTestRange(d, 0, d.length)) return true;
-    const i = d.indexOf('.');
-    if (i < 0) return false;
-    d = d.slice(i + 1);
-  }
-  return false;
-}
-
-// ---------- 构建：单趟扫描 AdBlock 规则 → 直接置位（分段让出主线程，避免 SW 被判定无响应） ----------
-async function buildHaGeZiBloom(text) {
-  const src = String(text);
-  const len = src.length;
-
-  // 规模：优先用头部 "! Number of entries: 1814363"，否则按 200 万估
-  let expect = 0;
-  const head = src.slice(0, Math.min(len, 4096));
-  const mm = head.match(/Number of entries:\s*([\d,]+)/i);
-  if (mm) expect = parseInt(mm[1].replace(/,/g, ''), 10) || 0;
-  const n = expect > 0 ? expect : 2000000;
-  const mBits = Math.ceil(n * HG_BITS_PER_ENTRY / 8) * 8;
-  const bits = new Uint8Array(mBits >>> 3);
-  const m = mBits;
-
-  let count = 0;
-  let start = 0;
-  let lastYield = 0;
-
-  for (let i = 0; i <= len; i++) {
-    if (i !== len && src.charCodeAt(i) !== 10) continue;
-    const s0 = start; start = i + 1;
-    if (i - lastYield > 4000000) {                 // 每约 4MB 让出一次事件循环
-      lastYield = i;
-      await new Promise(function (r) { setTimeout(r, 0); });
-    }
-    let p = s0;
-    // 行首空白
-    while (p < i && (src.charCodeAt(p) === 32 || src.charCodeAt(p) === 9 || src.charCodeAt(p) === 13)) p++;
-    if (p >= i) continue;
-    const c0 = src.charCodeAt(p);
-    if (c0 === 33 /* ! */ || c0 === 35 /* # */ || c0 === 91 /* [ */ || c0 === 47 /* / */ || c0 === 64 /* @ */) continue;
-    if (c0 !== 124 /* | */ || src.charCodeAt(p + 1) !== 124) continue;   // 只接受 ||domain^ 形态
-    p += 2;
-    // 扫描到 ^ / $ / / / | 为止，并顺带校验字符集
-    let e = p, dot = -1, bad = false, lastDot = -1;
-    for (; e < i; e++) {
-      const c = src.charCodeAt(e);
-      if (c === 94 /* ^ */ || c === 36 /* $ */ || c === 47 /* / */ || c === 124 /* | */) break;
-      if (c === 46 /* . */) { dot = e; lastDot = e; }
-      else if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 45 /* - */) { /* ok */ }
-      else { bad = true; break; }                  // * ~ _ 等异常字符直接丢弃
-    }
-    if (bad || dot < 0) continue;
-    let end = e;
-    if (src.charCodeAt(end - 1) === 46) end--;     // 结尾多余的点
-    if (end - p < 4) continue;
-    // 顶级域至少 2 个字符（lastDot 之后）
-    if (end - lastDot - 1 < 2) continue;
-    hgHashRange(src, p, end);
-    const a = _hgH1, b = (_hgH2 | 1) >>> 0;
-    for (let t = 0; t < HG_K; t++) {
-      const idx = ((a + Math.imul(t, b)) >>> 0) % m;
-      bits[idx >>> 3] |= (1 << (idx & 7));
-    }
-    count++;
-  }
-  return { bits: bits, m: m, count: count };
-}
-
-// ---------- 读写 ----------
-async function loadHaGeZiFilter(force) {
-  if (_hgBits && !force) return true;
-  if (_hgLoadTried && !force) return false;
-  _hgLoadTried = true;
-  try {
-    const rec = await hgIdbGet(HG_IDB_KEY);
-    if (rec && rec.bits && rec.m) {
-      _hgBits = new Uint8Array(rec.bits);
-      _hgM = rec.m;
-      _hgCount = rec.count || 0;
-      return true;
-    }
-  } catch (e) {}
-  // 没有新格式记录：清掉旧版 18.5MB 的 base64 键（释放配额与磁盘），并把 meta 复位
-  if (!_hgBits) {
-    try {
-      await new Promise(function (r) { chrome.storage.local.remove(HG_LEGACY_KEYS, r); });
-      const cur = await new Promise(function (r) { chrome.storage.local.get({ [HG_META_KEY]: null }, r); });
-      const meta = cur[HG_META_KEY];
-      if (meta && meta.updated && !(meta.error && meta.lastAttempt)) {
-        await new Promise(function (r) { chrome.storage.local.set({ [HG_META_KEY]: { updated: 0, count: 0, error: '旧版名单已被移除，请重新更新' } }, r); });
-      }
-    } catch (e) {}
-  }
-  return false;
-}
+  classifyEngines: BG.INTEL_THREAT_PURE.classifyEngines,
+  fmtIntelDate: BG.INTEL_THREAT_PURE.fmtIntelDate,
+  now: function () { return Date.now(); }
+});
+
+
+// ===== 5.28：银狐防护云端名单（FoxAPI）→ src/app/intel/foxapi.js =====
+// 原先这里约 84 行：10 分钟单域名缓存 / 串行队列 + 每秒 1 次限流 / 取 Key 与密文解密 /
+//   HTTP 状态分类 / 超时 abort / 缓存上限淘汰。
+// 现在整块在 app 层（那里的私有状态只有一份），本文件只做装配：
+//   端口全部显式注入，于是 background 里再也不会长出「第二个缓存 Map」。
+// foxApiLookup 这个名字保留 —— handler 的端口表与测试锚点都按它注入。
+// 旧实现原文见 .bak/20261203_1011_step5_28_foxapi/background.js 的 813-896 行。
+const FOX_API = BG.INTEL.createFoxApi({
+  /* fetch 必须包一层：测试是先跑完装配再换全局桩，写 `fetch: fetch` 会把旧引用固定住。 */
+  fetch: function (url, opt) { return fetch(url, opt); },
+  getSettings: function () { return getSettings(); },
+  // 这两个来自 crypto-helper.js（importScripts 里排在 bg bundle 之前，装配时一定已就绪）。
+  //   与旧实现一样只做 typeof 检查：缺了就当「没有加密能力」，Key 按明文处理。
+  looksEncrypted: (typeof sfLooksEncrypted === 'function') ? sfLooksEncrypted : null,
+  decryptKey: (typeof sfDecryptKey === 'function') ? sfDecryptKey : null,
+  now: function () { return Date.now(); },
+  /* 同上：foxapi 里是 `env.setTimeout(...)` / `env.clearTimeout(...)`，裸注入会 Illegal invocation */
+  setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+  clearTimeout: function (id) { clearTimeout(id); },
+  AbortController: (typeof AbortController === 'function') ? AbortController : null,
+  endpoint: 'https://api.silverfoxguard.dpdns.org/v1/domain/lookup',
+  minInterval: 1000,                 // 两次请求的最小间隔（ms）；对方约 2 次/秒，主动减半
+  cacheTtl: 10 * 60 * 1000,          // 单域名结果缓存 10 分钟（站内导航会反复问同一个域名）
+  timeout: 8000,
+  maxCache: 500                      // 极端情况下（大量不同域名）避免无限增长
+});
+function foxApiLookup(host) { return FOX_API.lookup(host); }
+
+// 5.12：情报查询结果的缓存搬到 src/app/intel/result-cache.js
+//   （容器与 TTL 都不再留在本文件；handler 只问「有没有新鲜的」）。
+
+// ===== 情报源域（第 5.5 步）=====
+// 四个本地名单（OpenPhish / PhishDestroy / HaGeZi / AdBlock×2）的实现已下沉
+// src/app/intel/sources/*，彼此零 import；本区块只做端口装配 + 登记 + 兼容壳。
+// 抓取、解析、落盘、并发锁、命中判定全在各自源里 —— 改一个源不用动这里，
+// 也不会影响另一个源（C-0：删掉任一源，其余源与登记表一行不改）。
 
 // 统一的安全广播：chrome.runtime.sendMessage 在没有接收方（设置页已关闭）时会返回一个
 // **被拒绝的 Promise**（"Could not establish connection. Receiving end does not exist."）。
@@ -1395,512 +862,197 @@ async function loadHaGeZiFilter(force) {
 // 这里改用回调式调用并读取 lastError：既不会产生未处理的拒绝，也不会打印告警。
 function sfBroadcast(msg) {
   try {
-    chrome.runtime.sendMessage(msg, function () { void chrome.runtime.lastError; });
+    PF.runtime.sendMessage(msg, function () { void PF.runtime.lastError; });
   } catch (_) {}
 }
 
-function notifyHaGeZiUpdated(r) {
-  sfBroadcast({ type: 'sf-hagezi-updated', result: (r || { ok: true }) });
+// 布隆位图的 IndexedDB（HaGeZi / AdBlock）：宿主 API 收口在 src/platform/idb.js
+const INTEL_IDB = BG.createIdbStore({ dbName: 'sfLocalLists', storeName: 'lists' });
+
+/* 5.30：定时器必须包一层再注入 —— 四个源里都是 `e.setTimeout(...)` / `e.clearTimeout(...)`
+   这种**方法调用**，this 会变成 INTEL_ENV 这个普通对象，Chrome 直接抛 Illegal invocation。
+   之前五个本地名单（OpenPhish / PhishDestroy / HaGeZi / uBlock / Dandelion）的每个源都报
+   「Illegal invocation」而无一条能更新，根因就在这里：异常发生在 fetch 之前，与网络无关。 */
+const INTEL_ENV = {
+  storage: PF.storage,
+  idb: INTEL_IDB,
+  fetch: function (url, opt) { return fetch(url, opt); },
+  AbortController: (typeof AbortController !== 'undefined') ? AbortController : null,
+  setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+  clearTimeout: function (id) { clearTimeout(id); },
+  TextDecoder: (typeof TextDecoder !== 'undefined') ? TextDecoder : null,
+  now: function () { return Date.now(); },
+  getSettings: getSettings,
+  broadcast: sfBroadcast,
+  t: function (zh, en) { return sfErrText(zh, en); }
+};
+
+const INTEL = BG.INTEL.createIntelRegistry([
+  BG.INTEL.createOpenPhish(INTEL_ENV),
+  BG.INTEL.createPhishDestroy(INTEL_ENV),
+  BG.INTEL.createHaGeZi(INTEL_ENV),
+  BG.INTEL.createAdBlockList(INTEL_ENV, BG.INTEL.ADBLOCK_LISTS.badware),
+  BG.INTEL.createAdBlockList(INTEL_ENV, BG.INTEL.ADBLOCK_LISTS.dsam)
+]);
+
+// —— 兼容壳：文件其余部分（设置监听、消息分支、每日闹钟）仍按老名字调用 ——
+//   每个壳只有一行转发，没有任何逻辑；真正的规则都在各自的源里。
+function loadOpenPhishDomains() { return INTEL.get('openphish').load(); }
+function loadPhishDestroyDomains() { return INTEL.get('phishdestroy').load(); }
+function loadHaGeZiFilter(force) { return INTEL.get('hagezi').load(force); }
+function loadAdl(id, force) { const s = INTEL.get(id); return s ? s.load(force) : Promise.resolve(false); }
+function maybeUpdateOpenPhish(force) { return INTEL.get('openphish').update(force); }
+function maybeUpdatePhishDestroy(force) { return INTEL.get('phishdestroy').update(force); }
+function maybeUpdateHaGeZi(force) { return INTEL.get('hagezi').update(force); }
+function maybeUpdateAdl(id, force) { const s = INTEL.get(id); return s ? s.update(force) : Promise.resolve({ ok: false, skipped: true }); }
+function openPhishHit(host) { return INTEL.get('openphish').hit(host); }
+function phishDestroyHit(host) { return INTEL.get('phishdestroy').hit(host); }
+function haGeZiHit(host) { return INTEL.get('hagezi').hit(host); }
+function adlHit(id, host) { const s = INTEL.get(id); return s ? s.hit(host) : false; }
+
+// 社区维护的本地黑名单总开关（默认关）：关闭时四个名单不加载、不更新、不比对。
+async function communityListsOn() {
+  try {
+    const s = await getSettings();
+    return !!(s && s.communityLists && s.communityLists.enabled);
+  } catch (e) { return false; }
 }
-function notifyHaGeZiProgress(received, total, expected, stage) {
-  sfBroadcast({ type: 'sf-hagezi-progress', received: received, total: total, expected: expected || 0, stage: stage || 'download' });
+// 关闭总开关时立刻释放常驻内存（HaGeZi 位图约 5MB），不必等 SW 被回收。
+// 每个源自己知道要释放什么 —— 这里不再需要认识四份内存缓存。
+function releaseCommunityLists() {
+  INTEL.releaseAll();
 }
 
-// 流式读取响应体：边下边回报进度（约 36MB 静态名单，用户需要看到「有在动」）
-async function readBodyWithProgress(res, variant) {
+// —— 闹钟：处理器只负责「读设置 → 命中就更新 → 回推结果」，规则在源的 update 里 ——
+async function intelTick(id, force) {
+  const s = INTEL.get(id);
+  if (!s) return;
+  try { s.notify(await s.update(force)); }
+  catch (e) { s.notify({ ok: false, error: String((e && e.message) || e) }); }
+}
+async function intelDailyTick(id, enabledOf) {
+  const s = INTEL.get(id);
+  if (!s) return;
   try {
-    if (!res || !res.body || typeof res.body.getReader !== 'function') return await res.text();
-    const hdr = function (n) {
-      try { return (res.headers && res.headers.get && res.headers.get(n)) || ''; } catch (_) { return ''; }
-    };
-    const expected = HG_EXPECTED_BYTES[(variant === 'medium') ? 'medium' : 'full'] || 0;
-    let total = Number(hdr('content-length') || 0);
-    // ★ 压缩传输时 content-length 是压缩后的字节数，与实际收到的解压字节不可比 → 判为未知。
-    if (!(total > 0) || /gzip|br|deflate/i.test(hdr('content-encoding'))) total = 0;
-    // ★ 兜底：个别 CDN/代理会剥掉 content-encoding 却仍返回压缩尺寸的 content-length
-    //   （8.3MB vs 实际 36MB）。凡是明显小于该版本参考体积的，一律视为不可信。
-    if (total && expected && total < expected * 0.6) total = 0;
-    const reader = res.body.getReader();
-    const chunks = [];
-    let received = 0, lastNotify = 0;
-    for (;;) {
-      const step = await reader.read();
-      if (step.done) break;
-      const v = step.value;
-      chunks.push(v);
-      received += v.length;
-      // 兜底：即便 header 声称未压缩，只要实际字节超出（说明 header 不可信），立刻停用百分比
-      if (total && received > total * 1.02) total = 0;
-      if (received - lastNotify >= 4 * 1024 * 1024) { lastNotify = received; notifyHaGeZiProgress(received, total, expected); }
-    }
-    notifyHaGeZiProgress(received, total, expected);
-    const all = new Uint8Array(received);
-    let off = 0;
-    for (let i = 0; i < chunks.length; i++) { all.set(chunks[i], off); off += chunks[i].length; }
-    return new TextDecoder('utf-8').decode(all);
+    const st = await getSettings();
+    if (!enabledOf(st)) return;      // 未启用则不抓取（原实现此处也不发广播）
+    s.notify(await s.update(false));
   } catch (e) {
-    return await res.text();
+    s.notify({ ok: false, error: String((e && e.message) || e) });
   }
 }
 
-async function fetchHaGeZiFeed(variant) {
-  const failures = [];
-  const startedAt = Date.now();
-  const sources = hgFeedSources(variant);
-  for (let si = 0; si < sources.length; si++) {
-    const src = sources[si];
-    if (Date.now() - startedAt > 240000) { failures.push('已超过本次更新总时限（4 分钟）'); break; }
-    try {
-      const ctrl = new AbortController();
-      const to = setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, 90000);
-      let res;
-      try {
-        res = await fetch(src, { method: 'GET', cache: 'no-store', signal: ctrl.signal, redirect: 'follow' });
-      } finally {
-        clearTimeout(to);
-      }
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      notifyHaGeZiProgress(0, 0, 0);                     // 「开始下载」信号
-      const text = await readBodyWithProgress(res, variant);
-      // 下载完后仍有几秒在解析置位：单独报一个阶段，避免用户以为卡在 99%
-      notifyHaGeZiProgress(text.length, 0, 0, 'build');
-      const built = await buildHaGeZiBloom(text);        // 边解析边置位，无排序、无 BigInt
-      if (!built.count) throw new Error('内容非名单（未解析到 ||domain^ 规则）');
-
-      await hgIdbPut(HG_IDB_KEY, { bits: built.bits.buffer, m: built.m, count: built.count, updated: Date.now(), source: src });
-      _hgBits = built.bits; _hgM = built.m; _hgCount = built.count;
-
-      const meta = { updated: Date.now(), count: built.count, bytes: text.length, error: '', source: src, variant: variant || 'full' };
-      _hgMeta = meta;
-      await new Promise(function (r) { chrome.storage.local.set({ [HG_META_KEY]: meta }, r); });
-      // 顺手清理旧版 18.5MB base64
-      try { chrome.storage.local.remove(HG_LEGACY_KEYS); } catch (e) {}
-      return { ok: true, count: built.count, source: src, bytes: text.length, ms: Date.now() - startedAt };
-    } catch (e) {
-      const h = (function () { try { return new URL(src).host; } catch (_) { return src; } })();
-      failures.push(h + ': ' + ((e && e.message) || String(e)));
-    }
-  }
-  const brief = failures.map(function (s) { return s.replace('Failed to fetch', '网络不可达'); }).join('；');
-  const errMsg = brief || '所有更新源均失败';
-  try {
-    const prev = (_hgMeta && _hgMeta.updated) || 0;     // 失败保留旧位图，不推进 updated
-    _hgMeta = { updated: prev, count: _hgCount, error: errMsg, lastAttempt: Date.now() };
-    await new Promise(function (r) { chrome.storage.local.set({ [HG_META_KEY]: _hgMeta }, r); });
-  } catch (_) {}
-  return { ok: false, error: errMsg, attempts: failures.length };
-}
-
-async function maybeUpdateHaGeZi(force) {
-  if (_hgUpdating) return { ok: false, skipped: true, busy: true };   // 单飞：避免并发下载大名单
-  const s = await getSettings();
-  if (!(s && s.communityLists && s.communityLists.enabled)) return { ok: false, skipped: true, reason: 'master-off' };
-  const hg = (s && s.hagezi) || {};
-  if (!hg.enabled && !force) return { ok: false, skipped: true };
-  let meta = _hgMeta;
-  if (!meta || (!meta.updated && !meta.lastAttempt)) {
-    try {
-      meta = await new Promise(function (r) { chrome.storage.local.get({ [HG_META_KEY]: { updated: 0 } }, function (o) { r(o[HG_META_KEY] || { updated: 0 }); }); });
-    } catch (e) { meta = { updated: 0 }; }
-    _hgMeta = meta;
-  }
-  const last = (meta && meta.updated) || 0;
-  const lastTry = (meta && meta.lastAttempt) || 0;
-  if (!force) {
-    if ((Date.now() - last) < 24 * 3600 * 1000) return { ok: true, skipped: true, count: _hgCount };
-    if (lastTry && (Date.now() - lastTry) < 30 * 60 * 1000) return { ok: false, skipped: true };  // 失败后 30 分钟内不再重试
-  }
-  const variant = (hg.variant === 'medium') ? 'medium' : 'full';
-  // 版本切换后必须重新抓取（旧位图与新版名单不对应）
-  const variantChanged = !!(_hgMeta && _hgMeta.variant && _hgMeta.variant !== variant);
-  if (variantChanged) force = true;
-  _hgUpdating = true;
-  try {
-    return await fetchHaGeZiFeed(variant);
-  } finally {
-    _hgUpdating = false;
-  }
-}
-
+ALARM_SCHED.ensurePeriodic(ALARM_NAMES.opDaily, 1440);
+ALARM_SCHED.ensurePeriodic(ALARM_NAMES.pdDaily, 1440);
+ALARM_SCHED.ensurePeriodic(ALARM_NAMES.hgDaily, 1440);
+ALARM_SCHED.ensurePeriodic(ALARM_NAMES.adlDaily, 1440);
 try {
-  chrome.alarms.get('sfHaGeZiDaily', function (a) {
-    if (!a) { try { chrome.alarms.create('sfHaGeZiDaily', { periodInMinutes: 1440 }); } catch (e) {} }
+  ALARM_REG.define(ALARM_NAMES.opDaily, function () {
+    return intelDailyTick('openphish', function (s) { return !!(s && s.openphish && s.openphish.enabled); });
   });
-  chrome.alarms.onAlarm.addListener(async (alarm) => {
-    if (!alarm) return;
-    if (alarm.name !== 'sfHaGeZiDaily' && alarm.name !== 'sfHaGeZiManual') return;
-    try {
-      if (alarm.name === 'sfHaGeZiDaily') {
+  ALARM_REG.define(ALARM_NAMES.opManual, function () { return intelTick('openphish', true); });
+  ALARM_REG.define(ALARM_NAMES.pdDaily, function () {
+    return intelDailyTick('phishdestroy', function (s) { return !!(s && s.phishdestroy && s.phishdestroy.enabled); });
+  });
+  ALARM_REG.define(ALARM_NAMES.pdManual, function () { return intelTick('phishdestroy', true); });
+  ALARM_REG.define(ALARM_NAMES.hgDaily, function () {
+    return intelDailyTick('hagezi', function (s) { return !!(s && s.hagezi && s.hagezi.enabled); });
+  });
+  ALARM_REG.define(ALARM_NAMES.hgManual, function () { return intelTick('hagezi', true); });
+  // 一个每日 alarm 覆盖两份 AdBlock 名单（各自内部还有 24h 判断，不会重复抓）
+  ALARM_REG.define(ALARM_NAMES.adlDaily, async function () {
+    for (const id of INTEL.group('adblock')) {
+      try {
         const s = await getSettings();
-        const hg = (s && s.hagezi) || {};
-        if (!hg.enabled) return;
-        notifyHaGeZiUpdated(await maybeUpdateHaGeZi(false));
-      } else {
-        notifyHaGeZiUpdated(await maybeUpdateHaGeZi(true));
-      }
-    } catch (e) {
-      notifyHaGeZiUpdated({ ok: false, error: String((e && e.message) || e) });
+        if (!(s && s.communityLists && s.communityLists.enabled)) return;
+        if (!(s[id] && s[id].enabled)) continue;
+        await intelTick(id, false);
+      } catch (e) {}
     }
+  });
+  ALARM_REG.definePrefix(ALARM_NAMES.adlManualPrefix, function (alarm) {
+    const id = String(alarm.name || '').slice(ALARM_NAMES.adlManualPrefix.length);
+    // 未知名单 id：旧实现会回一条 skipped（设置页据此结束「更新中」），保持一致
+    if (!INTEL.has(id)) { sfBroadcast({ type: 'sf-adlist-updated', id: id, result: { ok: false, skipped: true } }); return; }
+    return intelTick(id, true);
   });
 } catch (e) {}
 
-// ===== 社区 AdBlock 风险名单：uBlock Origin - Badware risks / Dandelion Sprout =====
-// 数据源都是 AdBlock Plus 语法（.txt），文件里混着四类东西：
-//   ① 整站域名规则  ||example.com^          ← 只有这类能用
-//   ② 路径规则      ||example.com/xxx/$doc  ← 只对某个路径生效，整站收录会误报（如 apps.apple.com）
-//   ③ 正则 / 元素隐藏 / 例外(@@) / TLD 规则（||top^，等于封整个顶级域）
-//   ④ 头部注释、IP、端口等
-// 我们只做「命中即提示」，既不隐藏元素也不按路径拦截，所以**只提取 ①**：
-//   · '||' 开头；主机名只允许 [a-z0-9.-]；遇到 ^ $ / | 结束
-//   · 结束符必须是 ^ 或 $ 或行尾（遇 '/' 说明是路径规则 → 丢弃）
-//   · 必须含点，且最后一段 TLD ≥ 2 字符（顺带挡掉 ||top^ 这类 TLD 级规则）
-// 其余全部丢弃，不做任何语法解释。
-//
-// 存储与 HaGeZi TIF 同构（布隆过滤器 + IndexedDB 位图），但这两份名单实际只有 3 千 / 1.2 万条，
-// 位图仅几 KB ~ 几十 KB，构建与比对都是毫秒级；误判率按 16bit/条 + 11 哈希计算约 1e-4，
-// 且**绝不漏判**（名单太小，代价可忽略）。
-const ADL_LISTS = {
-  badware: {
-    id: 'badware',
-    name: 'uBlock Origin - Badware risks',
-    idbKey: 'adlist-ubadware',
-    metaKey: 'sfUBlockBadwareMeta',
-    expectBytes: 273771,
-    // 直链优先，镜像兜底（raw 被墙时走 jsDelivr，再不行走文件反代）
-    sources: [
-      'https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt',
-      'https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/filters/badware.txt',
-      'https://fastly.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/filters/badware.txt',
-      'https://gh-proxy.com/https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt'
-    ]
-  },
-  dsam: {
-    id: 'dsam',
-    name: "Dandelion Sprout's Anti-Malware List",
-    idbKey: 'adlist-dsam',
-    metaKey: 'sfDandelionAntiMalwareMeta',
-    expectBytes: 445662,
-    sources: [
-      "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/Dandelion%20Sprout's%20Anti-Malware%20List.txt",
-      // 用户给的「镜像」是 github.com/.../blob/... 网页地址，返回的是 HTML 而不是名单，
-      // 直接解析会把整页 HTML 当名单 → 这里改用等价的可直接读取镜像（jsDelivr CDN）。
-      "https://cdn.jsdelivr.net/gh/DandelionSprout/adfilt@master/Dandelion%20Sprout's%20Anti-Malware%20List.txt",
-      "https://fastly.jsdelivr.net/gh/DandelionSprout/adfilt@master/Dandelion%20Sprout's%20Anti-Malware%20List.txt",
-      "https://gh-proxy.com/https://raw.githubusercontent.com/DandelionSprout/adfilt/master/Dandelion%20Sprout's%20Anti-Malware%20List.txt"
-    ]
-  }
-};
-const ADL_BITS_PER_ENTRY = 16;
-const ADL_K = 11;
-
-// 每份名单一份运行状态（位图 + meta + 单飞锁）
-const _adl = {
-  badware: { bits: null, m: 0, count: 0, meta: null, updating: false, loadTried: false },
-  dsam: { bits: null, m: 0, count: 0, meta: null, updating: false, loadTried: false }
-};
-
-// ---------- 哈希（与 TIF 同一套 FNV/乘法混合，单趟折叠大小写） ----------
-let _adlH1 = 0, _adlH2 = 0;
-function adlHashRange(s, start, end) {
-  let h1 = 0x811c9dc5, h2 = 0x27d4eb2d;
-  for (let i = start; i < end; i++) {
-    let c = s.charCodeAt(i);
-    if (c >= 65 && c <= 90) c += 32;
-    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h2 = Math.imul(h2, 2246822519) >>> 0;
-    h2 = (h2 ^ (h2 >>> 13)) >>> 0;
-  }
-  _adlH1 = h1 >>> 0; _adlH2 = h2 >>> 0;
-}
-
-// 单趟扫描：只挑出「整站域名规则」的主机名区间，命中时回调 sink(start,end)
-// 返回收录条数；sink 为空时即「只统计不置位」（用于先数出 n 再分配位图）
-function adlScanHosts(src, sink) {
-  const len = src.length;
-  let count = 0, start = 0;
-  for (let i = 0; i <= len; i++) {
-    if (i !== len && src.charCodeAt(i) !== 10) continue;
-    const s0 = start; start = i + 1;
-    let p = s0;
-    while (p < i && (src.charCodeAt(p) === 32 || src.charCodeAt(p) === 9 || src.charCodeAt(p) === 13)) p++;
-    if (p >= i) continue;
-    if (src.charCodeAt(p) !== 124 || src.charCodeAt(p + 1) !== 124) continue;   // 必须 '||'
-    p += 2;
-    let e = p, lastDot = -1, bad = false, stop = 0;
-    for (; e < i; e++) {
-      const c = src.charCodeAt(e);
-      if (c === 94 /* ^ */ || c === 36 /* $ */ || c === 47 /* / */ || c === 124 /* | */) { stop = c; break; }
-      if (c === 46 /* . */) lastDot = e;
-      else if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 45) { /* ok */ }
-      else { bad = true; break; }                 // * ~ _ : ? 等一律丢弃
-    }
-    if (bad || lastDot < 0) continue;             // 无点 → TLD 级规则（||top^），丢弃
-    if (stop === 47) continue;                    // 路径规则 → 丢弃（避免整站误报）
-    let end = e;
-    if (src.charCodeAt(end - 1) === 46) end--;    // 结尾多余的点
-    if (end - p < 4) continue;
-    if (end - lastDot - 1 < 2) continue;          // TLD 至少两位
-    if (sink) sink(p, end);
-    count++;
-  }
-  return count;
-}
-
-function adlBloomTestRange(st, s, start, end) {
-  if (!st.bits || !st.m) return false;
-  adlHashRange(s, start, end);
-  const a = _adlH1, b = (_adlH2 | 1) >>> 0;
-  const bits = st.bits, m = st.m;
-  for (let i = 0; i < ADL_K; i++) {
-    const idx = ((a + Math.imul(i, b)) >>> 0) % m;
-    if ((bits[idx >>> 3] & (1 << (idx & 7))) === 0) return false;
-  }
-  return true;
-}
-
-// 域名是否命中：精确 + 逐级回溯父域（与 TIF / OpenPhish 的连坐口径一致）
-function adlHit(id, host) {
-  const st = _adl[id];
-  if (!st || !st.bits || !st.m) return false;
-  let d = String(host || '').toLowerCase();
-  if (d.charAt(d.length - 1) === '.') d = d.slice(0, -1);
-  while (d) {
-    if (adlBloomTestRange(st, d, 0, d.length)) return true;
-    const i = d.indexOf('.');
-    if (i < 0) return false;
-    d = d.slice(i + 1);
-  }
-  return false;
-}
-
-// 构建：先数条数分配位图，再扫一遍置位（两份名单都只有几百 KB，无需分段让出主线程）
-async function buildAdlBloom(text) {
-  const src = String(text);
-  const n = adlScanHosts(src, null) || 1;
-  const mBits = Math.max(64, Math.ceil(n * ADL_BITS_PER_ENTRY / 8) * 8);
-  const bits = new Uint8Array(mBits >>> 3);
-  const st = { bits: bits, m: mBits };
-  let count = 0;
-  adlScanHosts(src, function (p, e) {
-    adlHashRange(src, p, e);
-    const a = _adlH1, b = (_adlH2 | 1) >>> 0;
-    for (let t = 0; t < ADL_K; t++) {
-      const idx = ((a + Math.imul(t, b)) >>> 0) % mBits;
-      bits[idx >>> 3] |= (1 << (idx & 7));
-    }
-    count++;
-  });
-  await new Promise(function (r) { setTimeout(r, 0); });   // 让出一次事件循环，SW 保持响应
-  return { bits: bits, m: mBits, count: count };
-}
-
-async function loadAdl(id, force) {
-  const st = _adl[id];
-  const cfg = ADL_LISTS[id];
-  if (!st || !cfg) return false;
-  if (st.bits && !force) return true;
-  if (st.loadTried && !force) return false;
-  st.loadTried = true;
-  try {
-    const rec = await hgIdbGet(cfg.idbKey);
-    if (rec && rec.bits && rec.m) {
-      st.bits = new Uint8Array(rec.bits);
-      st.m = rec.m;
-      st.count = rec.count || 0;
-      return true;
-    }
-  } catch (e) {}
-  return false;
-}
-
-function notifyAdlUpdated(id, r) {
-  sfBroadcast({ type: 'sf-adlist-updated', id: id, result: (r || { ok: true }) });
-}
-function notifyAdlProgress(id, received, total, stage) {
-  sfBroadcast({ type: 'sf-adlist-progress', id: id, received: received, total: total, stage: stage || 'download' });
-}
-
-async function fetchAdlFeed(id) {
-  const cfg = ADL_LISTS[id];
-  const st = _adl[id];
-  const failures = [];
-  const startedAt = Date.now();
-  for (let si = 0; si < cfg.sources.length; si++) {
-    const src = cfg.sources[si];
-    if (Date.now() - startedAt > 180000) { failures.push('已超过本次更新时限（3 分钟）'); break; }
-    try {
-      const ctrl = new AbortController();
-      const to = setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, 60000);
-      let res;
-      try {
-        res = await fetch(src, { method: 'GET', cache: 'no-store', signal: ctrl.signal, redirect: 'follow' });
-      } finally { clearTimeout(to); }
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      notifyAdlProgress(id, 0, 0);
-      const text = await res.text();
-      // 兜底：镜像若返回网页（HTML）而不是名单，这里会一个字都解析不出来
-      const built = await buildAdlBloom(text);
-      if (!built.count) throw new Error('内容非名单（未解析到 ||domain^ 规则）');
-      await hgIdbPut(cfg.idbKey, { bits: built.bits.buffer, m: built.m, count: built.count, updated: Date.now(), source: src });
-      st.bits = built.bits; st.m = built.m; st.count = built.count;
-      const meta = { updated: Date.now(), count: built.count, bytes: text.length, error: '', source: src };
-      st.meta = meta;
-      await new Promise(function (r) { chrome.storage.local.set({ [cfg.metaKey]: meta }, r); });
-      notifyAdlProgress(id, text.length, text.length, 'done');
-      return { ok: true, count: built.count, source: src, bytes: text.length, ms: Date.now() - startedAt };
-    } catch (e) {
-      const h = (function () { try { return new URL(src).host; } catch (_) { return src; } })();
-      failures.push(h + ': ' + ((e && e.message) || String(e)));
-    }
-  }
-  const brief = failures.map(function (s) { return s.replace('Failed to fetch', '网络不可达'); }).join('；');
-  const errMsg = brief || '所有更新源均失败';
-  try {
-    const prev = (st.meta && st.meta.updated) || 0;      // 失败保留旧位图，不推进 updated
-    st.meta = { updated: prev, count: st.count, error: errMsg, lastAttempt: Date.now() };
-    await new Promise(function (r) { chrome.storage.local.set({ [cfg.metaKey]: st.meta }, r); });
-  } catch (_) {}
-  return { ok: false, error: errMsg, attempts: failures.length };
-}
-
-async function maybeUpdateAdl(id, force) {
-  const cfg = ADL_LISTS[id];
-  const st = _adl[id];
-  if (!cfg || !st) return { ok: false, skipped: true };
-  if (st.updating) return { ok: false, skipped: true, busy: true };
-  const s = await getSettings();
-  if (!(s && s.communityLists && s.communityLists.enabled)) return { ok: false, skipped: true, reason: 'master-off' };
-  const cfgUser = (s && s[id]) || {};
-  if (!cfgUser.enabled && !force) return { ok: false, skipped: true };
-  if (!st.meta) {
-    try {
-      st.meta = await new Promise(function (r) {
-        chrome.storage.local.get({ [cfg.metaKey]: { updated: 0 } }, function (o) { r(o[cfg.metaKey] || { updated: 0 }); });
-      });
-    } catch (e) { st.meta = { updated: 0 }; }
-  }
-  const last = (st.meta && st.meta.updated) || 0;
-  const lastTry = (st.meta && st.meta.lastAttempt) || 0;
-  if (!force) {
-    if ((Date.now() - last) < 24 * 3600 * 1000) return { ok: true, skipped: true, count: st.count };
-    if (lastTry && (Date.now() - lastTry) < 30 * 60 * 1000) return { ok: false, skipped: true };
-  }
-  st.updating = true;
-  try {
-    return await fetchAdlFeed(id);
-  } finally {
-    st.updating = false;
-  }
-}
-
-try {
-  // 一个每日 alarm 覆盖两份名单（各自内部还有 24h 判断，不会重复抓）
-  chrome.alarms.get('sfAdlDaily', function (a) {
-    if (!a) { try { chrome.alarms.create('sfAdlDaily', { periodInMinutes: 1440 }); } catch (e) {} }
-  });
-  chrome.alarms.onAlarm.addListener(async (alarm) => {
-    if (!alarm) return;
-    const nm = String(alarm.name || '');
-    if (nm === 'sfAdlDaily') {
-      for (const id of Object.keys(ADL_LISTS)) {
-        try {
-          const s = await getSettings();
-          if (!(s && s.communityLists && s.communityLists.enabled)) return;
-          if (!(s[id] && s[id].enabled)) continue;
-          notifyAdlUpdated(id, await maybeUpdateAdl(id, false));
-        } catch (e) {}
-      }
-      return;
-    }
-    if (nm.indexOf('sfAdlManual_') === 0) {
-      const id = nm.slice('sfAdlManual_'.length);
-      try { notifyAdlUpdated(id, await maybeUpdateAdl(id, true)); }
-      catch (e) { notifyAdlUpdated(id, { ok: false, error: String((e && e.message) || e) }); }
-    }
-  });
-} catch (e) {}
 
 // ===== 会话级状态（service worker 重启不丢）=====
-function loadState() {
-  return new Promise(function (resolve) {
-    try {
-      chrome.storage.session.get({ dangerTabs: {}, releasedHosts: {} }, function (s) {
-        resolve({ dangerTabs: s.dangerTabs || {}, releasedHosts: s.releasedHosts || {} });
-      });
-    } catch (e) { resolve({ dangerTabs: {}, releasedHosts: {} }); }
-  });
-}
-function saveState(state) {
-  try { chrome.storage.session.set({ dangerTabs: state.dangerTabs, releasedHosts: state.releasedHosts }); } catch (e) {}
-}
-
-// 内存镜像：用户「完全放行」的主机集合（与 storage.session.releasedHosts 同步），
-// 供 onCreated 同步判定，避免每次下载都去读 storage。用户在「完全放行」后期望本页
-// 下载不被再拦截（含自动学习的下载黑名单），故放行来源页的下载应整体放过。
-let releasedHostsCache = {};
-function refreshReleasedCache() {
-  loadState().then(function (state) { releasedHostsCache = state.releasedHosts || {}; });
-}
+// 形状 / 判定 / 状态转移在 src/domain/tabstate/，storage.session 读写与「完全放行」
+// 的同步内存镜像在 src/app/tabstate/store.js。旧实现完整保留在
+// .bak/20261202_0045_step5_10_tabstate_rdap/background.js 第 1728-1760 行。
+const _tabState = BG.TABSTATE.createTabStateStore({
+  // ⚠️ 不能直接写 PF.storage.session：平台层缺失时这两级属性访问会在**顶层**抛 TypeError，
+  //    整个 service worker 起不来（旧实现的 loadState/saveState 各自 try/catch，不会崩）。
+  //    传 undefined 后由 store 的 try/catch 兜成「读默认值 / 写静默失败」，与旧行为一致。
+  storage: PF.storage && PF.storage.session,
+  normalizeState: BG.TABSTATE_PURE.normalizeState
+});
+// 薄壳：旧函数名全部保留（20 处调用点与测试锚点零改动）
+function loadState() { return _tabState.load(); }
+function saveState(state) { return _tabState.save(state); }
+// 内存镜像：用户「完全放行」的主机集合，供 onCreated 同步判定，避免每次下载都读 storage。
+// 旧变量 releasedHostsCache 已由 store 内部持有（写入口只有 noteReleased / refresh）。
+function refreshReleasedCache() { return _tabState.refresh(); }
 try { refreshReleasedCache(); } catch (e) {}
 // 判断本次下载是否来自「已被用户完全放行」的页面：是则后续不再拦截。
 // 优先用下载的 initiator/referrer，回退到本标签最近一次顶级导航（meta refresh 秒跳下载常无 referrer）。
 function isSourceReleased(item) {
   const h = downloadSourceHost(item);
-  if (h && releasedHostsCache[h]) return true;
+  if (h && _tabState.releasedHost(h)) return true;
   if (item.tabId && item.tabId >= 0) {
     const t = lastTopUrl[item.tabId];
-    if (t) { try { const hh = new URL(t).hostname.toLowerCase(); if (releasedHostsCache[hh]) return true; } catch (e) {} }
+    if (t) { const hh = URLX.hostOf(t); if (hh && _tabState.releasedHost(hh)) return true; }
   }
   return false;
 }
 
-// 内存缓存：下载拦截等高频路径每次都读 storage.sync，service worker 冷启动后首次读即缓存，
-// 之后同步返回；监听 storage.onChanged 在设置变更时失效，确保 options 页改动即时生效。
-let _settingsCache = null;
-function getSettings() {
-  if (_settingsCache) return Promise.resolve(_settingsCache);
-  return new Promise(function (resolve) {
-    chrome.storage.sync.get(DEFAULTS, function (s) {
-      // ★ 只填充局部 merged，等名单合并完成后再一次性写入 _settingsCache；
-      //   原实现先赋 _settingsCache 再异步覆盖，中间这段时间别的调用会拿到「没有自定义名单」的设置。
-      var merged = Object.assign({}, DEFAULTS, s || {});
-      // ★ 2026-11-12：自定义名单以 storage.local 为准（sync 单键 8KB ≈ 550 条，超出后 set 静默失败）。
-      //   SFListStore 在 local 缺失时会先把 sync 里的旧名单迁移过来，老用户无需操作。
-      var finish = function () { _settingsCache = merged; resolve(merged); };
-      try {
-        if (typeof SFListStore !== 'undefined' && SFListStore.read) {
-          SFListStore.read(function (lists) {
-            Object.keys(lists || {}).forEach(function (k) { merged[k] = lists[k]; });
-            finish();
-          });
-          return;
-        }
-      } catch (e) {}
-      finish();
-    });
-  });
-}
-if (chrome.storage && chrome.storage.onChanged) {
-  chrome.storage.onChanged.addListener(function (changes, area) {
-    if (area === 'sync' && _settingsCache) _settingsCache = null; // 任意 sync 设置变更 → 下次 getSettings 重新拉取
-    // ★ 2026-11-12：自定义名单已挪到 storage.local（见 rules/liststore.js），
-    //   设置页保存名单只会触发 local 变更；这里必须一并失效，否则后台仍用旧名单判定下载。
-    //   只认这两个键：云端名单 / 统计也写在 local，若不加判断会每次同步都丢掉设置缓存。
-    if (area === 'local' && _settingsCache && changes && (changes.allowlist || changes.customBadDomains)) _settingsCache = null;
-    // 社区名单总开关被关掉 → 立即释放常驻内存（OpenPhish/PhishDestroy 的 Set 与 HaGeZi 位图）
+// ===== 5.11：设置读写 —— 装配 =====
+// 缓存 / 合并 / 失效判据的旧实现完整保留在
+// .bak/20261202_0105_step5_11_settings/background.js 第 1758-1800 行。
+// 三条设计要点（都写在 src/app/settings/store.js 的文件头）：
+//   ① 缓存只在「默认值 + 存储值 + 自定义名单」全部合并完成后写入；
+//   ② 不做 in-flight 去重（与旧实现一致，避免「刚改完设置立刻读」拿到旧值）；
+//   ③ 名单读取是回调式，SFListStore 缺失时直接返回合并结果。
+const _settings = BG.SETTINGS.createSettingsStore({
+  sync: PF.storage && PF.storage.sync,
+  defaults: DEFAULTS,
+  mergeSettings: BG.SETTINGS_PURE.mergeSettings,
+  applyLists: BG.SETTINGS_PURE.applyLists,
+  // ★ 2026-11-12：自定义名单以 storage.local 为准（sync 单键 8KB ≈ 550 条，超出后 set 静默失败）。
+  //   SFListStore 在 local 缺失时会先把 sync 里的旧名单迁移过来，老用户无需操作。
+  readLists: function (cb) {
+    if (typeof SFListStore !== 'undefined' && SFListStore.read) { SFListStore.read(cb); return true; }
+    return false;
+  }
+});
+// 薄壳：函数名与签名不变（本文件 20 余处调用点 / 学习引擎的 getSettings 端口零改动）
+function getSettings() { return _settings.get(); }
+
+if (PF.storage && PF.storage.onChanged) {
+  PF.storage.onChanged.addListener(function (changes, area) {
+    // 「要不要丢缓存」的判据在 src/domain/settings/invalidate.js：
+    //   sync 任意键 / local 的三份自定义名单。云端名单镜像、统计、学习日志都在 local，
+    //   若判据放宽，每写一次统计就会重读一遍 sync 设置。
+    if (BG.SETTINGS_PURE.shouldInvalidate(area, changes)) _settings.invalidate();
+    // 社区名单总开关被关掉 → 立即释放常驻内存（OpenPhish/PhishDestroy 的 Set 与 HaGeZi 位图）。
+    // 这是**跨域联动**（设置域 → 情报域），留在编排层。
     if (area === 'sync' && changes.communityLists) {
       const cl = changes.communityLists.newValue || {};
       if (!cl.enabled) releaseCommunityLists();
     }
-    // session 里的 releasedHosts 被外部改写（如设置页清空放行记录）→ 同步内存镜像
+    // session 里的 releasedHosts 被外部改写（如设置页清空放行记录）→ 同步内存镜像。
+    // 同上，是「设置页 → 会话状态域」的联动，留在编排层。
     if (area === 'session' && changes.releasedHosts) refreshReleasedCache();
   });
 }
 
-function parseHost(url) {
-  try { return new URL(url).hostname.toLowerCase(); } catch (e) { return ''; }
-}
+// 5.13：主机名归一搬到 src/domain/net/host.js（与 registrableDomain / stripWww 同一处）——
+//   拆在三处时出现过「一处去了 www、另一处没去」，于是同一次分析里两个域名口径不一致。
+//   这里只留薄壳，15 处调用点零改动。
+function parseHost(url) { return BG.NET_PURE.hostOf(url); }
 
 // 2026-11-11：自定义黑/白名单（settings.allowlist / customBadDomains）统一改由
 //   analyzer 的 matchHostList 匹配，现在支持 `*` / `?` 通配（`*` 不跨标签、`*.foo.com` 归一为后缀、
@@ -1921,15 +1073,9 @@ function hostMatch(host, list, listKind) {
 
 // 注册域（eTLD+1），含 .com.cn / .net.cn 等二级后缀——域名年龄查询需对「注册域名」取 WHOIS/RDAP，
 // 不能对完整子域名（如 www.xxx.com）查，否则查不到。
-function _regDomain(host) {
-  if (!host) return '';
-  host = String(host).toLowerCase().replace(WWW_RE, '');
-  const parts = host.split('.');
-  if (parts.length <= 2) return host;
-  const two = ['com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'co.uk', 'com.au', 'com.tw', 'co.jp'];
-  if (parts.length >= 3 && two.includes(parts.slice(-2).join('.'))) return parts.slice(-3).join('.');
-  return parts.slice(-2).join('.');
-}
+// 5.13：注册域算法（含 .com.cn / .co.uk 二级后缀表）搬到 src/domain/net/host.js。
+//   旧实现与那两条注释（为什么不能对子域名查 RDAP）一并保留在 .bak 的同名文件里。
+function _regDomain(host) { return BG.NET_PURE.registrableDomain(host); }
 
 // 硬编码银狐木马投递站黑名单（与页面级「扩展内置黑名单」判定同源，来自 iocs.js KNOWN_BAD_DOMAINS）。
 // 专门用于下载拦截：命中「下载 URL 域名」或「来源/referrer 域名」即视为已知恶意，下载须强制取消（永不豁免）。
@@ -1972,6 +1118,32 @@ function isCloudBadUrl(url) {
 function isCloudWhiteUrl(url) {
   try { return !!(SF.matchCloudWhiteUrl && SF.matchCloudWhiteUrl(url)); } catch (e) { return false; }
 }
+// ★ 2026-11-23：三层「例外」（下载侧）。与页面级 content.js 的 resolveListTier 同一套优先矩阵：
+//   云端例外 > 云端黑名单 > 内置例外 > 内置黑名单 > 用户例外 > 用户黑名单。
+//   这里按「单个主机名 + 它的 URL」返回 'exc' / 'bad' / ''，因为一次下载有「下载地址」与
+//   「来源页地址」两个主机：例外只豁免它自己那一侧，另一侧命中云端黑名单时照样取消。
+function isCloudExceptionHost(h) {
+  try { return !!(SF.isCloudException && SF.isCloudException((h || '').toLowerCase())); } catch (e) { return false; }
+}
+function isCloudExceptionUrl(url) {
+  try { return !!(SF.matchCloudExceptionUrl && SF.matchCloudExceptionUrl(url)); } catch (e) { return false; }
+}
+function isBuiltinExceptionHost(h) {
+  try { return !!(SF.isBuiltinException && SF.isBuiltinException((h || '').toLowerCase())); } catch (e) { return false; }
+}
+function _dlListTier(h, url, settings) {
+  // ① 云端例外（主机名 / 路径级）
+  if ((url && isCloudExceptionUrl(url)) || (h && isCloudExceptionHost(h))) return 'exc';
+  // ② 云端黑名单（主机名 / 路径级）
+  if ((url && isCloudBadUrl(url)) || (h && isCloudBadHost(h))) return 'bad';
+  // ③ 内置例外 → ④ 内置黑名单
+  if (h && isBuiltinExceptionHost(h)) return 'exc';
+  if (h && isBuiltinBadHost(h)) return 'bad';
+  // ⑤ 用户例外 → ⑥ 用户自定义黑名单
+  if (h && settings && hostMatch(h, settings.exceptionDomains, 'customException')) return 'exc';
+  if (h && settings && hostMatch(h, settings.customBadDomains)) return 'bad';
+  return '';
+}
 // 来源页完整 URL：优先 referrer/initiator，回退到本标签最近一次顶级导航（与 downloadSourceHost 同源逻辑）
 function downloadSourceUrl(item) {
   const src = (item && (item.initiator || item.referrer)) || '';
@@ -2005,30 +1177,89 @@ function isKnownBadFilename(ref) {
 
 // 判断本次下载的「发起页面」是否为危险且未放行，并返回命中的标签页 id 列表
 function sourceHostOf(item, state) {
-  const dt = state.dangerTabs || {};
-  // 1) 直接由该标签页发起
-  if (item.tabId && item.tabId >= 0 && dt[item.tabId] && !dt[item.tabId].released) {
-    return { host: dt[item.tabId].hostname, tabIds: [item.tabId] };
-  }
-  // 2) 由 referrer / initiator 页面发起（网页 JS 触发的下载 item.tabId 常为 -1）
-  const src = item.initiator || item.referrer || '';
-  let h = '';
-  try { h = new URL(src).hostname.toLowerCase(); } catch (e) {}
-  if (h) {
-    if (state.releasedHosts && state.releasedHosts[h]) return { host: '', tabIds: [] }; // 用户已完全放行
-    const tabIds = [];
-    for (const id in dt) {
-      if (!dt[id].released && dt[id].hostname === h) tabIds.push(Number(id));
-    }
-    if (tabIds.length) return { host: h, tabIds };
-  }
-  return { host: '', tabIds: [] };
+  // 5.10：三级判定（本标签 / 来源页 / 同域危险标签）在 domain/tabstate/source.js；
+  //   URL 解析由编排层注入，领域层不自己碰 new URL。
+  return BG.TABSTATE_PURE.sourceHostOf(item, state, URLX.hostOf);
 }
 
 // 高危文件类型（银狐木马载体）：直链可执行 + 压缩包 + 网盘分发
-function isHighRiskFile(url) {
+// ★★ 2026-11-27（四·F）：增加 `mime` / 文件名兜底，只管 **blob: / data:** 这类不透明 URL。
+//   背景（实测 2026-11-27 的第二个钓鱼页）：页面用 fetch → blob → a.click() 发下载，
+//   `SF.classifyLink()` 对 `blob:` 只能返回 'other'，于是这条下载**丢掉「高危」属性**，
+//   后面只剩「用户手势」规则 —— 用户点过一次页面按钮就按「用户意图」放行了。
+//   为什么只在 blob/data 上启用：普通 http 链路的 mime 由服务器随便写（`application/zip` 很常见），
+//   拿它扩大高危判定会误伤大量正常下载；而 blob/data 链接**没有任何后缀线索**，mime 是唯一信号。
+//   octet-stream 不单独算高危（canvas 导出、本地生成文件都是它），必须带高危后缀的文件名才算。
+const HIGH_RISK_MIMES = {
+  'application/zip': 1, 'application/x-zip-compressed': 1,
+  'application/x-rar-compressed': 1, 'application/vnd.rar': 1,
+  'application/x-7z-compressed': 1, 'application/x-compressed': 1,
+  'application/x-msdownload': 1, 'application/vnd.microsoft.portable-executable': 1,
+  'application/x-msi': 1, 'application/x-msdos-program': 1,
+  'application/x-apple-diskimage': 1, 'application/vnd.android.package-archive': 1,
+  'application/x-ms-installer': 1, 'application/x-iso9660-image': 1
+};
+function _riskyFileExt(name) {
+  return /\.(exe|msi|zip|rar|7z|dmg|pkg|apk|scr|bat|cmd|ps1|vbs|iso|img)$/i.test(String(name || '').trim());
+}
+function isHighRiskFile(url, item) {
   const t = (SF && SF.classifyLink) ? SF.classifyLink(url) : 'other';
-  return t === 'exec' || t === 'archive' || t === 'cloud';
+  if (t === 'exec' || t === 'archive' || t === 'cloud') return true;
+  // 下面只处理「URL 本身看不出类型」的 blob:/data: 下载
+  const u = String(url || '').trim().toLowerCase();
+  if (!u.startsWith('blob:') && !u.startsWith('data:')) return false;
+  const mime = String((item && item.mime) || '').toLowerCase().split(';')[0].trim();
+  if (mime && HIGH_RISK_MIMES[mime]) return true;
+  const fname = (item && item.filename) || '';
+  return _riskyFileExt(fname);
+}
+
+// ★★ 2026-11-27（三·C）：来源页只判到 **warn**、载荷却落在共享对象存储上 → 补一次确认。
+//   背景（实测 2026-11-27）：`www.deepseek-aps.com.cn` 这类仿冒站若没到判危线（warn），
+//   主闸门拿不到 danger 来源，而载荷是从对象存储（火山 TOS / 阿里 OSS / 腾讯 COS…）直发的：
+//   页面自己在后台拉包、没有 `<a href>`，IDM 也抓不到。这种组合既没有 danger 兜底，
+//   又常因来源为空而记不住「每站首次确认」，结果就是文件静默落地。
+//   为什么不扩大到 safe 页：正规站把安装包放 OSS 非常常见，问了就是纯打扰。
+function _warnSourceSharedPayload(item, settings) {
+  try {
+    // 尊重用户的「拦截下载」开关：关掉它就不该再补问。
+    if (!settings || !settings.enabledGlobal || !settings.autoBlockDownloads) return null;
+    if (!item || !item.url) return null;
+    if (!isHighRiskFile(item.url, item)) return null;
+    const host = parseHost(item.url);
+    if (!host || !_isSharedStorageHost(host)) return null;
+    if (_dlBlProtected(host, settings)) return null;   // 可信下载源 / 官方 / 用户白名单
+    const srcHost = downloadSourceHost(item);
+    if (srcHost && (SF.isOfficialDomain(srcHost) || hostMatch(srcHost, settings.allowlist, 'customWhite'))) return null;
+    const tid = (item.tabId != null && item.tabId >= 0) ? item.tabId : _dlUiTab(item);
+    const lv = (tid != null && tid >= 0) ? (lastVerdictLevel[tid] || '') : '';
+    if (lv !== 'warn') return null;   // danger 交给主闸门；safe / 未判定 都不打扰
+    return { tabId: tid, level: lv };
+  } catch (e) { return null; }
+}
+
+// ★ 2026-11-27（三·C·诊断）：一条高危下载走完了所有判定却没有任何分支接住 → 留一条本地记录。
+//   用途：下次再出现「为什么那次没拦」，直接看 `sfDlUnattributed` 就能回答（URL / 载荷主机 /
+//   来源 / 判定等级 / 是否由其它扩展发起），不用再靠猜。最多 20 条，只在 storage.local，不弹窗、不上报。
+function _noteUnattributed(item) {
+  try {
+    if (!isHighRiskFile(item.url, item)) return;
+    const rec = {
+      at: Date.now(),
+      url: String(item.url || '').slice(0, 300),
+      host: parseHost(item.url) || '',
+      filename: (item.filename || _fileOfUrl(item.url) || '').slice(0, 120),
+      tabId: (item.tabId != null) ? item.tabId : -1,
+      src: downloadSourceHost(item) || '',
+      level: (item.tabId != null && item.tabId >= 0) ? (lastVerdictLevel[item.tabId] || '') : '',
+      byExt: item.byExtensionId || ''
+    };
+    PF.storage.local.get({ sfDlUnattributed: [] }, function (r) {
+      const arr = Array.isArray(r.sfDlUnattributed) ? r.sfDlUnattributed : [];
+      arr.unshift(rec);
+      try { PF.storage.local.set({ sfDlUnattributed: arr.slice(0, 20) }); } catch (e) {}
+    });
+  } catch (e) {}
 }
 
 // Chrome 自带 Safe Browsing 的「恶意」判定值（免费加成，用之拦截已知恶意下载）
@@ -2054,21 +1285,13 @@ function downloadSourceHost(item) {
 
 // 将标签页标记为「跳转链污染」（可被内容脚本在判定无害时通过 sf-clear-chain 自动清除）
 function markTainted(item, host, state) {
-  const tabId = item.tabId;
-  if (tabId == null || tabId < 0) return;
-  const h = (host || '').toLowerCase();
-  const prev = state.dangerTabs[tabId];
-  if (!prev || !prev.released) {
-    state.dangerTabs[tabId] = { hostname: h || (prev && prev.hostname) || '', released: false, chained: true };
-    saveState(state);
-  }
+  // 5.10：判据（无效 tabId / 已放行不标记 / hostname 回退）在 domain/tabstate/mutate.js
+  const r = BG.TABSTATE_PURE.markTainted(state, { tabId: item.tabId, host: host });
+  if (r.changed) saveState(r.state);
 }
 
 // 本标签页是否处于「跳转链污染」状态（曾由已判定的危险站跳转而来，且用户未放行）
-function isTainted(state, tabId) {
-  const t = state.dangerTabs && state.dangerTabs[tabId];
-  return !!(t && !t.released && t.chained);
-}
+function isTainted(state, tabId) { return BG.TABSTATE_PURE.isTainted(state, tabId); }
 
 // 浏览器启动即把本地黑名单载入内存（服务 Worker 冷启动时也走这里），
 // 使首个页面的比对不需要再等一次异步读取。
@@ -2085,18 +1308,16 @@ async function warmCommunityLists() {
   } catch (e) {}
 }
 
-if (chrome.runtime.onStartup) {
-  chrome.runtime.onStartup.addListener(function () {
+if (PF.runtime.onStartup) {
+  PF.runtime.onStartup.addListener(function () {
     warmCommunityLists();
   });
 }
 
-chrome.runtime.onInstalled.addListener(function (details) {  chrome.storage.sync.get(DEFAULTS, function (s) {
-    chrome.storage.sync.set(Object.assign({}, DEFAULTS, s || {}));
-  });
-  chrome.storage.local.get({ stats: { warnings: 0, blocks: 0, recent: [] } }, function (r) {
-    if (!r.stats) chrome.storage.local.set({ stats: { warnings: 0, blocks: 0, recent: [] } });
-  });
+PF.runtime.onInstalled.addListener(function (details) {
+  // 5.11：默认值只在 src/data/settings-defaults.js 出现一次；「缺省键补进去、已有值不动」在 store
+  _settings.ensureDefaults();
+  _stats.ensure();   // 5.9：统计默认值只在 src/app/stats/store.js 出现一次
   // 社区名单：仅在总开关与各名单开关都开启时预热内存，并在已启用时触发一次更新
   // （避免首次启用后 24h 内无名单可用；已更新的名单会被 maybeUpdate* 的 24h 幂等约束跳过）
   getSettings().then(function (s) {
@@ -2116,12 +1337,12 @@ chrome.runtime.onInstalled.addListener(function (details) {  chrome.storage.sync
     // 关键：在扩展管理页点「重新加载」也会触发 onInstalled(reason=update)，但此时
     // previousVersion 与当前版本号相同、并非真实升级——通过比较版本号过滤，
     // 避免每次重新加载扩展都误弹更新日志。
-    var _curVer = (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '';
+    var _curVer = (PF.runtime && PF.runtime.getManifest && PF.runtime.getManifest().version) || '';
     if (details.previousVersion && details.previousVersion !== _curVer) {
       try {
-        chrome.tabs.create({ url: chrome.runtime.getURL('ui/options.html'), active: true });
+        PF.tabs.create({ url: PF.runtime.getURL('ui/options.html'), active: true });
       } catch (e) {
-        try { chrome.runtime.openOptionsPage(); } catch (_) {}
+        try { PF.runtime.openOptionsPage(); } catch (_) {}
       }
     }
   }
@@ -2138,52 +1359,21 @@ chrome.runtime.onInstalled.addListener(function (details) {  chrome.storage.sync
 // ③ 失败（网络/CORS/该后缀不支持 RDAP/无注册事件）→ 返回 null，由评分引擎「无数据时优雅跳过」，
 //    绝不因查不到而误判（沿用此前「域名年龄维度就绪待数据」的设计）。
 // ④ 内存缓存查询结果（同会话内不重复查询），并限制缓存规模。
-const _ageCache = new Map(); // regDomain -> {days:number|null, ts:number}
-const _AGE_TTL = 6 * 60 * 60 * 1000; // 6 小时
-function _ageCacheGet(domain) {
-  const e = _ageCache.get(domain);
-  if (e && (Date.now() - e.ts) < _AGE_TTL) return e.days;
-  return undefined; // undefined=未缓存；null=已查无数据
-}
-function _ageCacheSet(domain, days) {
-  _ageCache.set(domain, { days: days, ts: Date.now() });
-  if (_ageCache.size > 500) { // 防止无界增长
-    const first = _ageCache.keys().next().value;
-    if (first !== undefined) _ageCache.delete(first);
-  }
-}
-async function queryDomainAge(domain) {
-  if (!domain) return null;
-  const cached = _ageCacheGet(domain);
-  if (cached !== undefined) return cached;
-  let days = null;
-  try {
-    const ctrl = new AbortController();
-    // 2026-11-09：6s → 4s。域名年龄只是「加分项」（查不到引擎会优雅跳过），
-    //   不值得为它把首屏判定拖到 6s 之外；4s 对 rdap.org 的正常响应仍绰绰有余。
-    const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 4000);
-    const resp = await fetch('https://rdap.org/domain/' + encodeURIComponent(domain), {
-      redirect: 'follow', signal: ctrl.signal, cache: 'no-store'
-    });
-    clearTimeout(timer);
-    if (resp.ok) {
-      const j = await resp.json();
-      const events = (j && j.events) || [];
-      for (const ev of events) {
-        if (ev && ev.eventAction === 'registration' && ev.eventDate) {
-          const t = new Date(ev.eventDate).getTime();
-          if (!isNaN(t)) {
-            const ms = Date.now() - t;
-            days = ms < 0 ? 0 : Math.floor(ms / 86400000);
-            break;
-          }
-        }
-      }
-    }
-  } catch (e) { /* RDAP 不可用则保持 null，优雅跳过 */ }
-  _ageCacheSet(domain, days);
-  return days;
-}
+// ===== 5.10：域名年龄 —— 装配（解析在 domain，缓存 + 查询在 app）=====
+// 旧实现（缓存 / 4s 超时 / 注册事件筛选）完整保留在
+// .bak/20261202_0045_step5_10_tabstate_rdap/background.js 第 2137-2189 行。
+const _age = BG.RDAP.createDomainAgeQuery({
+  cache: BG.RDAP.createAgeCache({ now: function () { return Date.now(); } }),
+  // 与 ICP 同理：包一层，测试先跑装配再换 fetch 桩时才生效
+  fetch: function (url, opt) { return fetch(url, opt); },
+  setTimeout: PORT_TIMEOUT,
+  clearTimeout: PORT_CLEAR_TIMEOUT,
+  createAbort: function () { return new AbortController(); },
+  now: function () { return Date.now(); },
+  daysFromRdap: BG.RDAP_PURE.daysFromRdap
+});
+// 薄壳：函数名与签名不变（sf-domain-age 分支按这个名字调用）
+function queryDomainAge(domain) { return _age.query(domain); }
 
 // ===== 下载黑名单：被拦下载的载荷域名自动入库 + 跨站复用 =====
 // 银狐的运营模式是「一次性落地页 + 复用载荷 CDN」：landing 域名批量换（今天 wps-xz.top、
@@ -2197,233 +1387,160 @@ async function queryDomainAge(domain) {
 //   ② 品牌官方域名（OFFICIAL_DOMAINS）；
 //   ③ 用户信任白名单（settings.allowlist）。
 // 另加：90 天自动过期、上限 500 条按最近命中时间淘汰、设置页可逐条删除或一键清空。
-const DL_BL_KEY = 'dlBlacklist';
-const DL_BL_TTL = 90 * 24 * 60 * 60 * 1000; // 90 天未再命中即过期移除
-const DL_BL_MAX = 500;
-let _dlBl = null;          // { domain: { first, last, hits, sample, from } }
-let _dlBlLoading = null;
+// ===== 5.8 自动学习的下载黑名单 → src/domain/dl-learn（纯算）+ src/app/dl-learn（编排）=====
+// 纯计算（抠 URL / 解 token / 记账键 / 淘汰判定）在 domain 层；存储、日志、跟随、入库、嗅探
+//   在 app 层，五个工厂彼此零 import，全部靠下面这些端口组合。
+// 旧实现完整保留在 .bak/20261202_0015_step5_8_dllearn/background.js 的 2205-2649 行。
+const _dlBlPure = BG.DLBL_PURE;
 
-function _dlBlLoad() {
-  if (_dlBl) return Promise.resolve(_dlBl);
-  if (_dlBlLoading) return _dlBlLoading;
-  _dlBlLoading = new Promise(function (resolve) {
-    try {
-      chrome.storage.local.get({ [DL_BL_KEY]: {} }, function (r) {
-        _dlBl = (r && r[DL_BL_KEY]) || {};
-        _dlBlPrune();
-        resolve(_dlBl);
-      });
-    } catch (e) { _dlBl = {}; resolve(_dlBl); }
+// 注册域名归约留在本文件：它属于域名层，不属于学习域（领域层另有一份会跑偏）
+// 5.19：直接指向真正的实现，不再经过 _regDomain 这一层壳
+// （原写法 `return _regDomain(h)` 是「壳转发壳」，tools/shell-map.js 会拦）。
+function _dlRegDomain(h) { return BG.NET_PURE.registrableDomain(h); }
+
+function _isSharedStorageHost(host) { return _dlBlPure.isSharedStorageHost(host); }
+function _dlKeyFor(host) { return _dlBlPure.keyFor(host, _dlRegDomain); }
+
+// 学习引擎装配。放在这里是因为要读设置缓存（可能尚未读过）——
+//   所以 isFollowEnabled 写成取值函数而不是当场求值。
+const DL_BL = (function () {
+  const rs = _dlRegDomain;
+  const atobFn = function (s) { return atob(s); };
+  const decodeTarget = function (url, fromReg) {
+    return _dlBlPure.decodeRedirectTarget(url, fromReg, atobFn, rs);
+  };
+  const keyForFn = function (h) { return _dlBlPure.keyFor(h, rs); };
+
+  const log = BG.DLBL.createLearnLog({
+    storage: PF.storage,
+    now: function () { return Date.now(); },
+    log: function (s) { try { console.log(s); } catch (e) {} }
   });
-  return _dlBlLoading;
-}
-function _dlBlSave() {
-  try { chrome.storage.local.set({ [DL_BL_KEY]: _dlBl || {} }); } catch (e) {}
-}
-// 过期清理 + 超量淘汰（按 last 最近命中时间保留）
-function _dlBlPrune() {
-  if (!_dlBl) return false;
-  const now = Date.now();
-  let changed = false;
-  for (const d in _dlBl) {
-    const e = _dlBl[d];
-    if (!e || !e.last || (now - e.last) > DL_BL_TTL) { delete _dlBl[d]; changed = true; }
-  }
-  const keys = Object.keys(_dlBl);
-  if (keys.length > DL_BL_MAX) {
-    keys.sort(function (a, b) { return (_dlBl[b].last || 0) - (_dlBl[a].last || 0); });
-    keys.slice(DL_BL_MAX).forEach(function (k) { delete _dlBl[k]; });
-    changed = true;
-  }
-  if (changed) _dlBlSave();
-  return changed;
-}
-// 是否受保护（绝不入库）
+
+  const store = BG.DLBL.createDlBlacklist({
+    storage: PF.storage,
+    now: function () { return Date.now(); },
+    isSharedStorageHost: _dlBlPure.isSharedStorageHost,
+    pruneBlacklist: _dlBlPure.pruneBlacklist
+  });
+
+  const follow = BG.DLBL.createFetchFollower({
+    fetch: function (u, o) { return fetch(u, o); },
+    createAbortController: function () { return new AbortController(); },
+    setTimeout: PORT_TIMEOUT, clearTimeout: PORT_CLEAR_TIMEOUT,
+    now: function () { return Date.now(); }
+  });
+
+  const learner = BG.DLBL.createLearner({
+    store: store,
+    // 学习准入判定：受保护域名永不入库。它是拦截决策的事实来源，所以实现留在本文件。
+    isProtected: _dlBlProtected,
+    getSettings: getSettings,
+    decodeTarget: decodeTarget,
+    looksRedirect: _dlBlPure.looksRedirectEndpoint,
+    resolveByFetch: function (url) { return follow.resolve(url); },
+    isFollowEnabled: function () {
+      // 5.11：同步读缓存（可能为 null = 还没读过），语义与旧的 _settingsCache 判断一致
+      try { const c = _settings.peek(); return !(c && c.resolverFollow === false); } catch (e) { return true; }
+    },
+    regDomain: rs,
+    keyFor: keyForFn,
+    learnLog: log.learnLog
+  });
+
+  const sniffer = BG.DLBL.createSniffer({
+    store: store,
+    isProtected: _dlBlProtected,
+    getSettings: getSettings,
+    decodeTarget: decodeTarget,
+    looksRedirect: _dlBlPure.looksRedirectEndpoint,
+    keyFor: keyForFn,
+    regDomain: rs,
+    fileOfUrl: _fileOfUrl,
+    learnLog: log.learnLog
+  });
+
+  return {
+    store: store,
+    learnLog: log.learnLog,
+    learn: learner.learn,
+    add: learner.add,
+    learnPayloadHosts: sniffer.learnPayloadHosts
+  };
+})();
+
+// 以下四个保留原名：域内多处调用，薄壳让调用点与测试锚点都不用动
+function _dlBlLoad() { return DL_BL.store.load(); }
+function _dlBlSave() { DL_BL.store.save(); }
+function _dlBlPrune() { return DL_BL.store.prune(); }
+function _dlLearnLog(kind, url, host, note) { return DL_BL.learnLog(kind, url, host, note); }
 function _dlBlProtected(host, settings) {
   const h = (host || '').toLowerCase();
   if (!h) return true;
   const trusted = (self.SF_IOCS && self.SF_IOCS.TRUSTED_DOWNLOAD_HOSTS) || [];
   if (hostMatch(h, trusted, 'customWhite')) return true;
-  try { if (SF && SF.isOfficialDomain && SF.isOfficialDomain(h)) return true; } catch (e) {}
+  // ★ 2026-11-24：共享对象存储的桶名由**用户**随意指定，平台域名在官方表里不代表这个桶可信。
+  //   实测 `zzz9.oss-cn-beijing.aliyuncs.com` 会因 `aliyuncs.com` 在官方域名表里而被判成 official，
+  //   于是整条学习链路把它当「官方域名」跳过 —— 恶意样本恰恰最爱用这类桶。这里对共享存储只认
+  //   trusted / 用户白名单，不再用平台后缀当挡箭牌（记账时也只会记到桶级，见 _dlKeyFor）。
+  try {
+    if (SF && SF.isOfficialDomain && !_isSharedStorageHost(h) && SF.isOfficialDomain(h)) return true;
+  } catch (e) {}
   if (settings && hostMatch(h, settings.allowlist, 'customWhite')) return true;
   return false;
 }
-// 记一次拦截：只记「下载文件所在的注册域名」（载荷域名），落地页域名仅作来源元数据留档
-function dlBlacklistAdd(downloadHost, meta) {
-  const h = (downloadHost || '').toLowerCase();
-  if (!h) return;
-  return Promise.all([_dlBlLoad(), getSettings()]).then(function (arr) {
-    const settings = arr[1];
-    if (_dlBlProtected(h, settings)) return;
-    const dom = _regDomain(h);
-    if (!dom) return;
-    const now = Date.now();
-    const cur = _dlBl[dom];
-    if (cur) {
-      cur.last = now;
-      cur.hits = (cur.hits || 1) + 1;
-      if (meta && meta.from && cur.from !== meta.from) cur.from = meta.from;
-    } else {
-      _dlBl[dom] = {
-        first: now, last: now, hits: 1,
-        sample: (meta && meta.filename) ? String(meta.filename).slice(0, 80) : '',
-        from: (meta && meta.from) ? String(meta.from).slice(0, 120) : ''
-      };
-    }
-    _dlBlPrune();
-    _dlBlSave();
-  }).catch(function () {});
-}
-// 命中查询（按注册域名匹配，含全部子域名）
-function dlBlacklistHas(host) {
-  if (!_dlBl) return false;                 // 未加载完成时保守返回 false（不误拦）
-  const dom = _regDomain((host || '').toLowerCase());
-  return !!(dom && _dlBl[dom]);
-}
-function dlBlacklistDomains() {
-  return _dlBlLoad().then(function () { return Object.keys(_dlBl || {}); });
-}
+// ===== 学习链路（薄壳转发）=====
+// 统一入库入口。四条路径（被拦下载 / 页面嗅探 / resolver 命中 / 302 下一跳）都走这里，
+//   保证「同域过滤 + token 解码 + 受保护域名排除」只有一份实现。
+function _dlLearn(url, meta) { return DL_BL.learn(url, meta); }
+function dlBlacklistAdd(host, meta) { return DL_BL.add(host, meta); }
+function dlBlacklistHas(host) { return DL_BL.store.has(host, _dlKeyFor, _dlRegDomain); }
+function dlBlacklistDomains() { return DL_BL.store.domains(); }
+function learnPayloadHosts(msg) { return DL_BL.learnPayloadHosts(msg); }
+
+// ★ 2026-11-29（v1.16.16）：「302 下一跳」的提前学习兜底判定。
+//   背景：onBeforeRedirect 是唯一能在「浏览器发起下一跳连接之前」拿到明文目标域的钩子，
+//   但旧实现要求探测标签页已存在，于是三种情况必然漏学：判定还没跑完 / tabId 为 -1 /
+//   这一跳被归为非文档类请求。命中条件很窄，只认「本次请求本身就是跳转端点」——
+//   否则广告跳转、统计重定向、短链都会被学成载荷域，黑名单半天就脏了。
+function _dlRedirectLearnCandidate(d) { return _dlBlPure.redirectLearnCandidate(d, _dlRegDomain); }
 // service worker 一启动就预热，保证 downloads.onCreated（同步判断）能立即查到黑名单
 try { _dlBlLoad(); } catch (e) {}
 
-// ===== 跳转解析器跟随（resolver follow，2026-11-20 新增，方案 A）=====
-// 背景：银狐的「下载」按钮往往不是直链，而是同源的解析器端点，例如
-//   https://www.deepseekst.net/go/event?type=download&t=<base64 token>
-// 真正的载荷域名（如 wqrn59d.com/dsnw）藏在 302 / Refresh / JS 跳转里，DOM 上完全看不到。
-// 页面一旦判危就禁用下载入口，用户连 hover 都看不到目标地址 → 自定义黑名单与自动学习都拿不到它。
-//
-// 做法（最小改动）：后台开一个**不可见标签页**去访问这个解析器 URL，用 webRequest 只观察不阻塞地
-//   盯这个 tab 的主文档请求：一旦跳到与落地页不同的注册域，就认定那是隐藏分发域 →
-//   写入「自动学习的下载黑名单」→ 立即关掉探测标签页（不让文件落地）。
-//   · 用真实标签页而不是 fetch：UA / Referer / Cookie / token 时效全部天然一致（这正是它们要的）；
-//   · 不合成点击，因此不涉及 isTrusted；A 拿不到时再考虑 C；
-//   · 5s 超时；同一解析器 URL 60s 内只探测一次。
-// 前提：manifest 已加 "webRequest"（host_permissions 本来就是 <all_urls>）。
-const RESOLVER_TIMEOUT_MS = 5000;
-const RESOLVER_DEDUPE_MS = 60 * 1000;
-const _resolverProbes = new Map();   // probeTabId -> { fromHost, fromReg, url, started, srcTabId, timer }
-const _resolverRecent = new Map();   // 解析器 URL -> 最近一次探测时间
-
-function _resolverRegOf(host) {
-  try { return _regDomain(String(host || '').toLowerCase()); } catch (e) { return ''; }
-}
-
-// 结束一次探测：关标签页、必要时入库、通知发起页。返回是否命中。
-function _resolverEnd(tabId, hitHost, hitUrl, reason) {
-  const p = _resolverProbes.get(tabId);
-  if (!p) return false;
-  _resolverProbes.delete(tabId);
-  try { clearTimeout(p.timer); } catch (e) {}
-  try { chrome.tabs.remove(tabId); } catch (e) {}
-  if (hitHost) {
-    // 与页面级拦截同一条学习链路：受保护域名（GitHub/微软/官方/用户白名单）由 _dlBlProtected 排除
-    try { dlBlacklistAdd(hitHost, { filename: '', from: p.fromHost }); } catch (e) {}
-    if (p.srcTabId != null) {
-      try { safeTabMsg(p.srcTabId, { type: 'sf-resolver-hit', host: hitHost, url: hitUrl || '', from: p.fromHost }); } catch (e) {}
-    }
-    console.log('[resolver] 命中 ' + hitHost + '（' + reason + '），来源 ' + p.url);
-  } else {
-    console.log('[resolver] 未命中/超时（' + reason + '）：' + p.url);
-  }
-  return !!hitHost;
-}
-
-// 该 URL 是否「像下载物」——用于识别解析器通过 XHR 取回载荷地址的情形
-function _resolverLooksPayload(url) {
-  const u = String(url || '');
-  if (/\.(exe|msi|zip|rar|7z|iso|img|apk|bat|cmd|scr|vbs|jar|dmg|pkg|tgz|tar|gz)(\?|#|$)/i.test(u)) return true;
-  try {
-    const t = (SF && SF.classifyLink) ? SF.classifyLink(u) : 'other';
-    return t === 'exec' || t === 'archive' || t === 'cloud';
-  } catch (e) { return false; }
-}
-
-// 发起一次跟随。返回 {ok, started} 或 {ok:false, reason}
-function followResolver(url, srcTabId) {
-  let abs = '';
-  try { abs = new URL(String(url || '')).href; } catch (e) { return { ok: false, reason: 'bad-url' }; }
-  if (!/^https?:/i.test(abs)) return { ok: false, reason: 'not-http' };
-
-  const now = Date.now();
-  const prev = _resolverRecent.get(abs);
-  if (prev && now - prev < RESOLVER_DEDUPE_MS) return { ok: true, skipped: 'recent' };
-  _resolverRecent.set(abs, now);
-  // 顺手清理过期去重记录，避免长期占用内存
-  _resolverRecent.forEach(function (ts, k) {
-    if (now - ts > RESOLVER_DEDUPE_MS) _resolverRecent.delete(k);
-  });
-
-  const fromHost = parseHost(abs);
-  const fromReg = _resolverRegOf(fromHost);
-  if (!fromHost || !fromReg) return { ok: false, reason: 'bad-host' };
-
-  try {
-    // 先开 about:blank 再 update：保证 webRequest 监听器一定能在导航开始前拿到 probe 记录，
-    // 否则极快的第一跳可能在 tabs.create 回调之前就发出（竞态）。
-    chrome.tabs.create({ url: 'about:blank', active: false }, function (tab) {
-      if (chrome.runtime.lastError || !tab || tab.id == null) return;
-      const tabId = tab.id;
-      const probe = {
-        fromHost: fromHost, fromReg: fromReg, url: abs,
-        started: Date.now(), srcTabId: (srcTabId == null ? null : srcTabId), timer: null
-      };
-      probe.timer = setTimeout(function () { _resolverEnd(tabId, '', '', 'timeout'); }, RESOLVER_TIMEOUT_MS);
-      _resolverProbes.set(tabId, probe);
-      try {
-        chrome.tabs.update(tabId, { url: abs }, function () { void chrome.runtime.lastError; });
-      } catch (e) { _resolverEnd(tabId, '', '', 'update-failed'); }
-    });
-  } catch (e) { return { ok: false, reason: 'create-failed' }; }
-  return { ok: true, started: true };
-}
-
-// 观察器：只读，不阻塞请求（webRequest 非 blocking 用法不需要 "webRequestBlocking"）
+// ★ 2026-11-29（v1.16.15）：启动标记。Firefox 的「存储」面板不会自动刷新，改了代码也看不出来；
+//   这里在后台每次启动时写一条 sf_bg_boot，面板里看到版本号变了才说明新代码真的在跑。
 try {
-  if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
-    chrome.webRequest.onBeforeRequest.addListener(function (d) {
-      const p = _resolverProbes.get(d.tabId);
-      if (!p || !d.url) return;
-      const h = parseHost(d.url);
-      if (!h) return;
-      const reg = _resolverRegOf(h);
-      if (!reg) return;
-      // ① 主文档跳到别的注册域 = 解析结果（302 / meta refresh / location= 最终都会走到这里）
-      if (d.type === 'main_frame') {
-        if (reg !== p.fromReg) _resolverEnd(d.tabId, h, d.url, 'main_frame');
-        return;
-      }
-      // ② 解析器用 XHR/fetch 取回地址：只认跨注册域且「像下载物」的，避免把统计/广告当载荷
-      if (reg !== p.fromReg && _resolverLooksPayload(d.url)) {
-        _resolverEnd(d.tabId, h, d.url, 'subresource');
-      }
-    }, { urls: ['<all_urls>'], types: ['main_frame', 'xmlhttprequest', 'other', 'script'] }, []);
-  }
+  const _sfBootVer = (PF.runtime.getManifest() || {}).version || '?';
+  PF.storage.local.set({ sf_bg_boot: { v: _sfBootVer, t: Date.now() } });
+  try { console.log('[dl-learn] boot v' + _sfBootVer + ' · 学习入口就绪'); } catch (e) {}
 } catch (e) {}
-// 兜底：标签页自己完成了跳转（webRequest 因权限/时机漏掉时）也能收网
-try {
-  if (chrome.tabs && chrome.tabs.onUpdated) {
-    chrome.tabs.onUpdated.addListener(function (tabId, info) {
-      const p = _resolverProbes.get(tabId);
-      if (!p) return;
-      const u = String(info && info.url || '');
-      if (!u) return;
-      const h = parseHost(u);
-      const reg = _resolverRegOf(h);
-      if (h && reg && reg !== p.fromReg) _resolverEnd(tabId, h, u, 'tab-updated');
-    });
-  }
-} catch (e) {}
-// 探测标签页被外部关掉（用户手动关 / 崩溃）→ 清掉记录，避免内存泄漏
-try {
-  if (chrome.tabs && chrome.tabs.onRemoved) {
-    chrome.tabs.onRemoved.addListener(function (tabId) {
-      const p = _resolverProbes.get(tabId);
-      if (!p) return;
-      try { clearTimeout(p.timer); } catch (e) {}
-      _resolverProbes.delete(tabId);
-    });
-  }
-} catch (e) {}
+
+// ===== 5.20 解析器跟随 → src/app/resolver/ =====
+// 原先这里 198 行：两个 Map、收网逻辑、四个 webRequest/tabs 观察器、followResolver 本体。
+// 现在：纯判定（子请求像不像下载物 / 是否同站）在 src/domain/resolver/，
+//   编排（开隐身标签、观察、入库、通知）在 src/app/resolver/follow.js。
+// install() 必须在本文件顶层**同步**调用：MV3 要求事件监听器在第一轮事件循环里挂好。
+// 旧实现原文见 .bak/20261202_2325_step5_20_resolver_rescue/background.js 1560-1757 行。
+const RESOLVER_FOLLOW = BG.RESOLVER.createResolverFollow({
+  tabs: PF.tabs,
+  webRequest: PF.webRequest,
+  runtime: PF.runtime,
+  now: function () { return Date.now(); },
+  setTimeout: PORT_TIMEOUT,
+  clearTimeout: PORT_CLEAR_TIMEOUT,
+  // 包一层：_settings 是后装配的，直接取值会撞 TDZ
+  settingsPeek: function () { try { return _settings.peek(); } catch (e) { return null; } },
+  parseHost: parseHost,
+  regDomain: _regDomain,
+  classifyLink: function (u) { return (SF && SF.classifyLink) ? SF.classifyLink(u) : 'other'; },
+  learn: dlBlacklistAdd,
+  notifyTab: safeTabMsg,
+  // 同样是后装配的壳，必须延迟到调用时求值
+  redirectLearnCandidate: function (d) { return _dlRedirectLearnCandidate(d); },
+  log: function (m) { try { console.log(m); } catch (e) {} }
+});
+RESOLVER_FOLLOW.install();
+const followResolver = RESOLVER_FOLLOW.follow;
 
 
 // ===== ICP 备案「权威核验」（多源 API + 24h 缓存 + 限流 + 超时）=====
@@ -2441,114 +1558,34 @@ try {
 //   仅在 content.js 判定「确有核验价值」时才发起（详见 content.js needIcpVerify 门控）：
 //   页面出现备案号需验真伪 / .cn 站点未找到备案号 / 已检出域名仿冒。
 //   其余站点（绝大多数海外站与普通站）完全不触发任何外部请求。
-const _icpCache = new Map();          // regDomain -> { r:{...}, ts:number }
-const _ICP_TTL = 24 * 60 * 60 * 1000; // 成功结果缓存 24 小时
-const _ICP_FAIL_TTL = 5 * 60 * 1000;  // 失败短缓存，避免高频重试打爆公共接口
-const _icpRateWindow = new Map();     // providerName -> [请求时间戳...]
-
-const ICP_PROVIDERS = [
-  {
-    name: 'uapis', rateLimitPerMin: 0,
-    buildUrl: function (d) { return 'https://uapis.cn/api/v1/network/icp?domain=' + encodeURIComponent(d); },
-    // 有备案：{"code":200,"serviceLicence":"京ICP备xxxxxxx号","unitName":"..."}
-    // 无备案：{"code":200,"serviceLicence":"查询失败","unitName":"查询失败"}
-    // ⚠️ 查不到时它仍返回 code:200，必须靠「是否含 ICP备/ICP证」区分真实备案号与失败文案，
-    //    否则会把无备案的外国站误判成 hasIcp:true，直接放行造成漏检。
-    parse: function (d) {
-      const lic = (d && typeof d.serviceLicence === 'string') ? d.serviceLicence.trim() : '';
-      if (d && (d.code === 200 || d.code === '200') && /ICP[备证]/.test(lic)) {
-        return { hasIcp: true, icpNumber: lic, unitName: (d.unitName && d.unitName !== '查询失败') ? d.unitName : '' };
-      }
-      return { hasIcp: false };
-    }
-  },
-  {
-    // 公开 demo 凭据，上游可能随时撤销；撤销后本源静默失败并回退首源/页面扫描，不影响判定安全性
-    name: 'apihz', rateLimitPerMin: 10, id: '88888888', key: '88888888',
-    buildUrl: function (d, c) {
-      return 'https://cn.apihz.cn/api/wangzhan/icp.php?id=' + encodeURIComponent(c.id) +
-             '&key=' + encodeURIComponent(c.key) + '&domain=' + encodeURIComponent(d);
-    },
-    // 有备案：{"code":200,"icp":"蜀ICP备xxx号","unit":"..."} / 无备案：{"code":400,"msg":"查询失败或没有备案。"}
-    parse: function (d) {
-      const lic = (d && typeof d.icp === 'string') ? d.icp.trim() : '';
-      if (d && (d.code === 200 || d.code === '200') && /ICP[备证]/.test(lic)) {
-        return { hasIcp: true, icpNumber: lic, unitName: (d.unit && d.unit !== '查询失败') ? d.unit : '' };
-      }
-      return { hasIcp: false };
-    }
-  }
-];
-
-// 令牌桶：60 秒滑动窗口内限制单源请求数，超限则本周期跳过该源
-function _icpAcquire(p) {
-  const limit = p.rateLimitPerMin || 0;
-  if (!limit) return true;
-  const now = Date.now();
-  const recent = (_icpRateWindow.get(p.name) || []).filter(function (t) { return now - t < 60000; });
-  _icpRateWindow.set(p.name, recent);
-  if (recent.length >= limit) return false;
-  recent.push(now);
-  return true;
-}
-
-function _icpCacheGet(domain) {
-  const e = _icpCache.get(domain);
-  if (!e) return undefined;
-  const ttl = e.r && e.r.queried ? _ICP_TTL : _ICP_FAIL_TTL;
-  if (Date.now() - e.ts < ttl) return e.r;
-  return undefined;
-}
-function _icpCacheSet(domain, r) {
-  _icpCache.set(domain, { r: r, ts: Date.now() });
-  if (_icpCache.size > 500) { // 防止无界增长
-    const first = _icpCache.keys().next().value;
-    if (first !== undefined) _icpCache.delete(first);
-  }
-}
-
-async function queryIcp(domain) {
-  if (!domain) return { queried: false, hasIcp: false };
-  const cached = _icpCacheGet(domain);
-  if (cached !== undefined) return cached;
-
-  // ★ 2026-11-09：给整次查询加总预算（含多源串行）。
-  //   原先每个源各 8s，两源串行最坏 16s，而这段等待**阻塞内容脚本判定**
-  //   （.cn / .com.cn 站点强制走 ICP，实测弹窗因此被拖到 16s）。现在：
-  //   · 单源超时 3s，总预算 4.5s，用完即放弃并返回"查询失败"（引擎回退页面文本扫描，判定仍安全）；
-  //   · 失败结果按 _ICP_FAIL_TTL 短缓存，不会因超时反复重试打爆公共接口。
-  const ICP_TOTAL_BUDGET = 4500;
-  const t0 = Date.now();
-  for (const p of ICP_PROVIDERS) {
-    if (!_icpAcquire(p)) continue;
-    const left = ICP_TOTAL_BUDGET - (Date.now() - t0);
-    if (left <= 300) break;   // 预算不足，直接放弃（留 300ms 余量避免开了头就超时）
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, Math.min(3000, left));
-      const resp = await fetch(p.buildUrl(domain, p), { signal: ctrl.signal, cache: 'no-store' });
-      clearTimeout(timer);
-      if (!resp.ok) continue;
-      const text = await resp.text();
-      if (!text) continue;
-      let data;
-      try { data = JSON.parse(text); } catch (e) { continue; } // 非 JSON（如接口改版/返回 HTML）→ 换下一源
-      const parsed = p.parse(data) || { hasIcp: false };
-      const result = {
-        queried: true,
-        hasIcp: !!parsed.hasIcp,
-        icpNumber: parsed.icpNumber || null,
-        unitName: parsed.unitName || null,
-        service: p.name
-      };
-      _icpCacheSet(domain, result);
-      return result;
-    } catch (e) { continue; } // 超时/网络错误 → 换下一源
-  }
-  const failed = { queried: false, hasIcp: false };
-  _icpCacheSet(domain, failed); // 失败按 _ICP_FAIL_TTL 短缓存
-  return failed;
-}
+// ===== 5.9：ICP 核验 —— 装配（协议表在 domain；缓存 / 限流 / 对冲在 app）=====
+// 三态契约与隐私口径见上方注释；旧实现（含每个源的坑与两次实测修正）
+// 完整保留在 .bak/20261202_0035_step5_9_icp_stats/background.js 第 2530-2787 行。
+// 这里只做接线：判定由 BG.ICP_PURE 提供，宿主能力逐个注入。
+const _icp = BG.ICP.createIcpQuery({
+  providers: BG.ICP_PURE.ICP_PROVIDERS,
+  cache: BG.ICP.createIcpCache({
+    now: function () { return Date.now(); },
+    isFresh: BG.ICP_PURE.isFresh,
+    evictionKey: BG.ICP_PURE.evictionKey,
+    okTtl: BG.ICP_PURE.ICP_TTL_OK,
+    failTtl: BG.ICP_PURE.ICP_TTL_FAIL,
+    max: BG.ICP_PURE.ICP_CACHE_MAX
+  }),
+  limiter: BG.ICP.createIcpRateLimiter({
+    now: function () { return Date.now(); },
+    admit: BG.ICP_PURE.admit
+  }),
+  // fetch 从全局取（service worker 与测试桩都在这里）。不能写成 `fetch: fetch`：
+  // tools/test-icp-query.js 是先跑完本文件顶层装配、随后才换桩的，直接取引用会把
+  // 装配那一刻的 fetch 固定下来，后面的桩永远不生效。
+  fetch: function (url, opt) { return fetch(url, opt); },
+  setTimeout: PORT_TIMEOUT,
+  clearTimeout: PORT_CLEAR_TIMEOUT,
+  createAbort: function () { return new AbortController(); }
+});
+// 薄壳：函数名与签名不变（sf-icp-verify 分支与 tools/test-icp-query.js 都按这个名字取）
+function queryIcp(domain) { return _icp.query(domain); }
 
 
 
@@ -2701,635 +1738,39 @@ async function queryIcp(domain) {
 
 const SF_RESCUE_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 
-// ---- 360 系统急救箱（独立版） ----
-// 360c[0o]mpkill_5.1.<bits>.<build>-<mmdd>.zip  （bits: 0=32位, 64=64位）
-const SF_360_SOURCES = [
-  { name: '官网', url: 'https://weishi.360.cn/jijiuxiang/index.html' },
-  { name: '软件宝库', url: 'https://baoku.360.cn/aqsd/221.html' }
-];
-const SF_360_NAME_RE = /360c[0o]?mpkill_?5\.1\.(\d+)\.(\d{4})-(\d{4})\.zip/i;
-const SF_360_PATH_RE = /((?:\/\/|https?:\/\/)[^"'\s<>]*?\/)?(360c[0o]?mpkill_?5\.1\.\d+\.\d{4}-\d{4}\.zip)/ig;
-const SF_360_BUDATA_RE = /bu-data="([^"]+)"/g;
-
-function sf360NormalizeUrl(raw) {
-  raw = (raw || '').trim();
-  if (raw.indexOf('//') === 0) return 'https:' + raw;
-  return raw;
-}
-
-function sf360DecodeBudata(b64) {
-  try {
-    const parts = String(b64).split('|||');
-    const decoded = [];
-    for (let i = 0; i < parts.length; i++) {
-      let p = (parts[i] || '').trim();
-      if (!p) continue;
-      try {
-        const pad = (-p.length) % 4;
-        const bin = atob(p + (pad > 0 ? '='.repeat(pad) : ''));
-        const bytes = Uint8Array.from(bin, function (c) { return c.charCodeAt(0); });
-        decoded.push(new TextDecoder('utf-8').decode(bytes));
-      } catch (e) { decoded.push(''); }
-    }
-    if (!decoded.length) return '';
-    const head = decoded[0];
-    const rest = decoded.slice(1);
-    if (head.endsWith(':') || head.endsWith('://')) return head + '//' + rest.join('/');
-    if (head.indexOf('//') === 0) return 'https:' + head;
-    return head + '/' + rest.join('/');
-  } catch (e) { return ''; }
-}
-
-function sf360ParseName(name) {
-  const m = SF_360_NAME_RE.exec(name || '');
-  if (!m) return null;
-  return { bits: parseInt(m[1], 10), build: parseInt(m[2], 10), name: name };
-}
-
-async function sf360FetchHtml(url) {
-  try {
-    const ctrl = new AbortController();
-    const t = setTimeout(function () { ctrl.abort(); }, 15000);
-    const resp = await fetch(url, { headers: { 'User-Agent': SF_RESCUE_UA }, signal: ctrl.signal });
-    clearTimeout(t);
-    const bytes = new Uint8Array(await resp.arrayBuffer());
-    let text = '';
-    try { text = new TextDecoder('utf-8').decode(bytes); } catch (e) {}
-    if (!text) return '';
-    if (/\uFFFD/.test(text) && /[\u0080-\u00ff]/.test(text)) {
-      try { text = new TextDecoder('gbk').decode(bytes); } catch (e2) {}
-    }
-    return text;
-  } catch (e) { return ''; }
-}
-
-function sf360ExtractCandidates(sourceName, html) {
-  const out = [];
-  if (!html) return out;
-  let m;
-  SF_360_PATH_RE.lastIndex = 0;
-  while ((m = SF_360_PATH_RE.exec(html))) {
-    const prefix = m[1] || '';
-    const fname = m[2];
-    if (!prefix) continue;
-    const url = sf360NormalizeUrl(prefix + fname);
-    const p = sf360ParseName(fname);
-    if (!p) continue;
-    out.push({ source: sourceName, url: url, x: p.bits, yyyy: p.build, name: fname, bits: p.bits === 0 ? '32位' : (p.bits === 64 ? '64位' : '未知') });
-  }
-  SF_360_BUDATA_RE.lastIndex = 0;
-  while ((m = SF_360_BUDATA_RE.exec(html))) {
-    const url = sf360DecodeBudata(m[1]);
-    if (!url) continue;
-    const fm = /\/([^/]+\.zip)$/i.exec(url);
-    if (!fm) continue;
-    const p = sf360ParseName(fm[1]);
-    if (!p) continue;
-    out.push({ source: sourceName, url: url, x: p.bits, yyyy: p.build, name: fm[1], bits: p.bits === 0 ? '32位' : (p.bits === 64 ? '64位' : '未知') });
-  }
-  return out;
-}
-
-async function sfFetchRescue360() {
-  const all = [];
-  for (let i = 0; i < SF_360_SOURCES.length; i++) {
-    const src = SF_360_SOURCES[i];
-    const html = await sf360FetchHtml(src.url);
-    const cands = sf360ExtractCandidates(src.name, html);
-    for (let j = 0; j < cands.length; j++) all.push(cands[j]);
-  }
-  const uniq = {};
-  for (let i = 0; i < all.length; i++) {
-    const c = all[i];
-    const k = c.url.toLowerCase();
-    if (!uniq[k]) { uniq[k] = c; uniq[k].sources = [c.source]; }
-    else if (uniq[k].sources.indexOf(c.source) < 0) uniq[k].sources.push(c.source);
-  }
-  const list = [];
-  for (const key in uniq) { if (Object.prototype.hasOwnProperty.call(uniq, key)) list.push(uniq[key]); }
-  const c64 = list.filter(function (c) { return c.x === 64; }).sort(function (a, b) { return b.yyyy - a.yyyy; });
-  if (c64.length) {
-    const best = c64[0];
-    return { ok: true, url: best.url, filename: best.name, fallback: false };
-  }
-  return { ok: false, reason: 'no_candidate' };
-}
-
-// ---- 火绒恶性木马专杀（无签名版） ----
-const SF_HRKILL_SERVERS = ['down3', 'down7', 'update', 'down2', 'down-tencent'];
-const SF_HRKILL_RE = /hrkill_unsign-1\.0\.0\.(\d+)\.exe$/i;
-
-function sfHrkillParseVersion(url) {
-  const m = SF_HRKILL_RE.exec(url || '');
-  return m ? parseInt(m[1], 10) : null;
-}
-
-async function sfHrkillVersionExists(v) {
-  const checks = SF_HRKILL_SERVERS.map(function (server) {
-    const url = 'https://' + server + '.huorong.cn/hrkill/hrkill_unsign-1.0.0.' + v + '.exe';
-    return (async function () {
-      try {
-        const ctrl = new AbortController();
-        const t = setTimeout(function () { ctrl.abort(); }, 6000);
-        const resp = await fetch(url, { method: 'HEAD', signal: ctrl.signal });
-        clearTimeout(t);
-        if (resp.status === 200) return server;
-        if (resp.status === 404) return null;
-        const ctrl2 = new AbortController();
-        const t2 = setTimeout(function () { ctrl2.abort(); }, 6000);
-        const r2 = await fetch(url, { method: 'GET', headers: { 'Range': 'bytes=0-0' }, signal: ctrl2.signal });
-        clearTimeout(t2);
-        if (r2.status === 200 || r2.status === 206) return server;
-        return null;
-      } catch (e) { return null; }
-    })();
-  });
-  const results = await Promise.all(checks);
-  for (let i = 0; i < results.length; i++) if (results[i]) return results[i];
-  return null;
-}
-
-async function sfFetchRescueHrkill(seedVersion) {
-  const seed = (seedVersion && seedVersion > 0) ? seedVersion : 200;
-  const exists = function (v) { return sfHrkillVersionExists(v); };
-  let lo, hi;
-  if (await exists(seed)) {
-    lo = seed; hi = seed + 2000;
-  } else {
-    lo = 1; hi = seed - 1;
-    if (hi < lo) return { ok: false, reason: 'seed_missing' };
-  }
-  let last = null;
-  while (lo <= hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    if (await exists(mid)) { last = mid; lo = mid + 1; }
-    else hi = mid - 1;
-  }
-  if (last == null) return { ok: false, reason: 'none_found' };
-  const srv = await exists(last);
-  if (!srv) return { ok: false, reason: 'verify_failed' };
-  return { ok: true, url: 'https://' + srv + '.huorong.cn/hrkill/hrkill_unsign-1.0.0.' + last + '.exe', filename: 'hrkill_unsign-1.0.0.' + last + '.exe', fallback: false };
-}
-
-async function sfHandleFetchRescue(msg) {
-  const tool = msg.tool;
-  const fallbackUrl = msg.fallbackUrl || '';
-  try {
-    let res;
-    if (tool === '360') {
-      res = await sfFetchRescue360();
-    } else if (tool === 'hrkill') {
-      const seed = sfHrkillParseVersion(fallbackUrl) || 200;
-      res = await sfFetchRescueHrkill(seed);
-    } else {
-      return { ok: false, error: 'unknown_tool' };
-    }
-    if (res.ok) {
-      try {
-        await new Promise(function (resolve) {
-          chrome.downloads.download({ url: res.url, filename: res.filename, conflictAction: 'uniquify' }, function () {
-            if (chrome.runtime.lastError) res.downloadError = chrome.runtime.lastError.message;
-            resolve();
-          });
-        });
-      } catch (e) { res.downloadError = (e && e.message) || 'download_failed'; }
-      return res;
-    }
-    if (fallbackUrl) {
-      const fname = tool === 'hrkill'
-        ? ('hrkill_unsign-1.0.0.' + (sfHrkillParseVersion(fallbackUrl) || '172') + '.exe')
-        : (fallbackUrl.split('/').pop() || '360系统急救箱.zip');
-      try {
-        await new Promise(function (resolve) {
-          chrome.downloads.download({ url: fallbackUrl, filename: fname, conflictAction: 'uniquify' }, function () { resolve(); });
-        });
-      } catch (e) {}
-      return { ok: true, url: fallbackUrl, filename: fname, fallback: true, reason: res.reason || 'fetch_failed' };
-    }
-    return { ok: false, error: (res.reason) || 'fetch_failed' };
-  } catch (e) {
-    if (fallbackUrl) {
-      const fname = fallbackUrl.split('/').pop() || 'rescue.bin';
-      try { await new Promise(function (resolve) { chrome.downloads.download({ url: fallbackUrl, filename: fname, conflictAction: 'uniquify' }, function () { resolve(); }); }); } catch (e2) {}
-      return { ok: true, url: fallbackUrl, filename: fname, fallback: true, reason: 'exception' };
-    }
-    return { ok: false, error: (e && e.message) || 'exception' };
-  }
-}
-
-chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
-  if (!msg || !msg.type) return;
-
-  // （云端官网库展示已改为「设置页纯前端直接 fetch CDN 公开名单 + 读 storage.local」，不再经此后台消息端口）
-
-
-  // ===== 「访问正确的页面」开标签页（内容脚本没有 tabs 权限）=====
-  //   为什么要经后台：仿冒站常常重写 window.open / 弹窗策略，直接开会被拦成「死按钮」。
-  //   只放行 http(s) 与本扩展自身的 chrome-extension:// 地址，防止被页面借此开任意协议
-  //   （javascript: / file: / data: 一律拒绝）。
-  if (msg.type === 'SF_OPEN_TAB') {
-    try {
-      const u = String(msg.url || '');
-      const selfBase = chrome.runtime.getURL('');
-      const okUrl = /^https?:[/][/]/i.test(u) || (u.indexOf(selfBase) === 0);
-      if (!okUrl) { try { sendResponse({ ok: false, error: 'bad_url' }); } catch (e) {} return true; }
-      chrome.tabs.create({ url: u, active: msg.active !== false }, function (tab) {
-        const err = chrome.runtime.lastError;
-        try { sendResponse({ ok: !err, tabId: tab && tab.id, error: err ? err.message : '' }); } catch (e) {}
-      });
-    } catch (e) {
-      try { sendResponse({ ok: false, error: (e && e.message) || 'open_failed' }); } catch (e2) {}
-    }
-    return true;
-  }
-
-  // ===== AI 浮球请求打开设置子页面（content script 无 tabs 权限时的兜底通道）=====
-  if (msg.type === 'SF_OPEN_OPTIONS_SECTION') {
-    try {
-      const sec = (msg.section || 'general');
-      chrome.tabs.create({ url: chrome.runtime.getURL('ui/options.html') + '#sec=' + encodeURIComponent(sec), active: true });
-      try { sendResponse({ ok: true }); } catch (e) {}
-    } catch (e) {
-      try { sendResponse({ ok: false }); } catch (e2) {}
-    }
-    return true;
-  }
-
-  // ===== 银狐急救：自动抓取 360 系统急救箱（独立版64位）/ 火绒专杀（无签名版）最新直链并触发浏览器下载 =====
-  if (msg.type === 'SF_FETCH_RESCUE') {
-    sfHandleFetchRescue(msg).then(function (res) {
-      try { sendResponse(res); } catch (e) {}
-    }).catch(function (err) {
-      try { sendResponse({ ok: false, error: (err && err.message) || 'fetch_failed' }); } catch (e2) {}
-    });
-    return true; // 异步 sendResponse
-  }
-
-
-
-
-  if (msg.type === 'sf-icp-verify') {
-    // 内容脚本仅在「确有核验价值」时才询问本页域名的权威备案状态
-    if (!msg.hostname) { try { sendResponse({ queried: false, hasIcp: false }); } catch (e) {} return true; }
-    const dom = _regDomain((msg.hostname || '').toLowerCase().replace(WWW_RE, ''));
-    getSettings().then(function (settings) {
-      // 总开关关闭 → 不发任何外部请求，调用方回退页面文本扫描
-      if (settings.icpApiVerify === false) return { queried: false, hasIcp: false };
-      return queryIcp(dom);
-    }).then(function (r) {
-      try { sendResponse(r || { queried: false, hasIcp: false }); } catch (e) {}
-    }).catch(function () {
-      try { sendResponse({ queried: false, hasIcp: false }); } catch (e) {}
-    });
-    return true; // 异步 sendResponse
-  }
-
-  // ===== 下载黑名单（#16）通道 =====
-  if (msg.type === 'sf-dl-blacklist') {
-    // 内容脚本取全量载荷域名列表（纯本地读取，无外部请求），用于给页面下载链接加分
-    dlBlacklistDomains().then(function (domains) {
-      try { sendResponse({ domains: domains || [] }); } catch (e) {}
-    }).catch(function () { try { sendResponse({ domains: [] }); } catch (e) {} });
-    return true;
-  }
-  if (msg.type === 'sf-dl-bl-list') {
-    // 设置页取带元数据的完整列表（便于用户核查与逐条删除）
-    _dlBlLoad().then(function () {
-      const out = Object.keys(_dlBl || {}).map(function (d) {
-        return Object.assign({ domain: d }, _dlBl[d]);
-      }).sort(function (a, b) { return (b.last || 0) - (a.last || 0); });
-      try { sendResponse({ items: out }); } catch (e) {}
-    }).catch(function () { try { sendResponse({ items: [] }); } catch (e) {} });
-    return true;
-  }
-  if (msg.type === 'sf-dl-bl-remove') {
-    _dlBlLoad().then(function () {
-      const d = (msg.domain || '').toLowerCase();
-      if (d && _dlBl[d]) { delete _dlBl[d]; _dlBlSave(); }
-      try { sendResponse({ ok: true }); } catch (e) {}
-    }).catch(function () { try { sendResponse({ ok: false }); } catch (e) {} });
-    return true;
-  }
-  if (msg.type === 'sf-dl-bl-clear') {
-    _dlBl = {}; _dlBlSave();
-    try { sendResponse({ ok: true }); } catch (e) {}
-    return true;
-  }
-
-  if (msg.type === 'sf-domain-age') {
-    // 内容脚本在分析前询问本页域名的注册天数；异步返回 {days:number|null}
-    const host = (msg.hostname || '').toLowerCase().replace(WWW_RE, '');
-    const dom = _regDomain(host);
-    queryDomainAge(dom).then(function (days) {
-      try { sendResponse({ days: (typeof days === 'number') ? days : null }); } catch (e) {}
-    }).catch(function () {
-      try { sendResponse({ days: null }); } catch (e) {}
-    });
-    return true; // 异步 sendResponse
-  }
-
-  if (msg.type === 'sf-detected') {
-    // ★ 2026-10-15：hostname 在**信封顶层**（见 content.js 的 sendMessage），不在 msg.data 里
-    updateStats(msg.data, msg.hostname, sender);
-    // 仅当被判为 danger 时记录该标签页，用于下载拦截判定
-    if (msg.data && msg.data.level === 'danger' && sender.tab && sender.tab.id != null) {
-      loadState().then(function (state) {
-        const prev = state.dangerTabs[sender.tab.id];
-        state.dangerTabs[sender.tab.id] = {
-          // ★ 2026-10-15：原来读 msg.data.hostname（恒空）⇒ 危险标签页的域名为空，
-          //   会削弱「换落地页不换载荷 CDN」与跳转链污染的域名比对。改从信封取。
-          hostname: String(msg.hostname || (msg.data && msg.data.hostname) || '').toLowerCase(),
-          released: false,
-          chained: !!(prev && prev.chained) // 保留跳转链污染标记
-        };
-        saveState(state);
-      });
-    }
-  } else if (msg.type === 'sf-verdict') {
-    // 内容脚本回传「分析闸门」判定：danger=保持取消挂起下载；safe/warn=静默重下挂起下载
-    const tabId = sender.tab ? sender.tab.id : null;
-    if (tabId != null) resolveAnalysis(tabId, msg.level);
-  } else if (msg.type === 'sf-check-chain') {
-    // 内容脚本询问：本标签页是否由已判定危险站跳转而来
-    const tabId = sender.tab ? sender.tab.id : null;
-    loadState().then(function (state) {
-      sendResponse({ chained: isTainted(state, tabId) });
-    });
-    return true; // 异步 sendResponse，必须返回 true
-  } else if (msg.type === 'sf-clear-chain') {
-    // 内容脚本判定本页完全无辜（真官网/有备案/无下载入口）→ 清除跳转链污染，避免误拦
-    const tabId = sender.tab ? sender.tab.id : null;
-    if (tabId != null) {
-      loadState().then(function (state) {
-        const t = state.dangerTabs[tabId];
-        if (t && t.chained && !t.released) { delete state.dangerTabs[tabId]; saveState(state); }
-      });
-    }
-  } else if (msg.type === 'sf-release') {
-    const host = (msg.hostname || '').toLowerCase();
-    const tabId = sender.tab ? sender.tab.id : null;
-    loadState().then(function (state) {
-      if (tabId != null && state.dangerTabs[tabId]) state.dangerTabs[tabId].released = true;
-      if (host) state.releasedHosts[host] = true;
-      saveState(state);
-      // 同步内存镜像，使「完全放行」立即对后续下载生效（无需等 storage 回读）
-      if (host) releasedHostsCache[host] = true;
-      if (tabId != null && state.dangerTabs[tabId]) {
-        const hh = (state.dangerTabs[tabId].hostname || '').toLowerCase();
-        if (hh) releasedHostsCache[hh] = true;
-      }
-    });
-  } else if (msg.type === 'sf-leave') {
-    // 直接关闭触发该消息的标签页；关不掉（如最后一个标签）则退到新标签页
-    if (sender.tab && sender.tab.id != null) {
-      const tid = sender.tab.id;
-      chrome.tabs.remove(tid, function () {
-        if (chrome.runtime.lastError) {
-          try { chrome.tabs.update(tid, { url: 'chrome://newtab/' }); } catch (e) {}
-        }
-      });
-    }
-  } else if (msg.type === 'sf-allow-download') {
-    // 用户选择「仍要下载」：将该 URL 加入本次会话放行名单（避免重复拦截）。
-    // 来自「页面内钩子」(fromPage) 时由页面自身执行下载（已在收到回执后触发），
-    // 后台不必重下，避免双下载；来自「后台大弹窗」(下载已被取消) 时则由后台重新触发下载。
-    const url = (msg && msg.url) ? String(msg.url).trim() : '';
-    if (url) {
-      addAllowedDownload(url);
-      if (!msg.fromPage && chrome.downloads && chrome.downloads.download) {
-        chrome.downloads.download({ url: url }, function () {
-          if (chrome.runtime.lastError) {
-            // 无法直接重下（如 blob / 需站内鉴权），提示前台让用户手动在站内下载
-            try {
-              if (sender.tab && sender.tab.id != null) safeTabMsg(sender.tab.id, { type: 'sf-download-allow-failed', url });
-            } catch (e2) {}
-          }
-        });
-      }
-    }
-    // 页面内「仍要下载」(fromPage)：用户已明确放行本页下载，额外给来源标签一个短暂放行窗口，
-    // 兜底「链接 href 与最终下载 URL 经重定向不一致」等精确匹配失败的情况，确保浏览器能真正下到文件。
-    if (msg && msg.fromPage) {
-      const tid = sender.tab ? sender.tab.id : null;
-      // ★ 2026-11-19：4s → 6s。内容脚本现在会在回执之后才重放点击，
-      //   站点自身的取链/鉴权可能再花一两秒，窗口太短会让重放再次落进闸门。
-      if (tid != null) tempAllowedTabs[tid] = Date.now() + (msg && msg.tempMs ? msg.tempMs : 6000);
-    }
-    if (!url) {
-      // 无具体 URL（如 JS 触发 / 表单提交下载）：仅靠上面的临时放行窗口覆盖后续下载
-      const tid = sender.tab ? sender.tab.id : null;
-      if (tid != null) tempAllowedTabs[tid] = Date.now() + (msg && msg.tempMs ? msg.tempMs : 8000);
-    }
-    // 回执确认：内容脚本在收到回执后才真正触发本页下载，确保本 URL 已登记进放行名单，
-    // 避免「消息异步未达、onCreated 先取消」的竞态（导致「仍要下载」后仍被拦截）。
-    try { sendResponse({ ok: true, url: url }); } catch (e) {}
-  } else if (msg.type === 'sf-record-blocked-download') {
-    // 内容脚本在页面级（点击/入口/表单）拦截了一次下载——后台并未走 chrome.downloads 取消流程，
-    // 故在此补计「拦截下载次数」并把载荷域名写入自动学习的下载黑名单（与 cancelDownload 同源逻辑）。
-    // 受保护域名（可信下载源/官方/用户白名单）由 dlBlacklistAdd 内部 _dlBlProtected 自动排除，不会误入库。
-    try {
-      dlBlacklistAdd(parseHost((msg.url || '').trim()), { filename: '', from: (msg.host || '') });
-    } catch (e) {}
-    try {
-      chrome.storage.local.get({ stats: { warnings: 0, blocks: 0, recent: [] } }, function (r) {
-        const stats = r.stats || { warnings: 0, blocks: 0, recent: [] };
-        stats.blocks = (stats.blocks || 0) + 1;
-        chrome.storage.local.set({ stats });
-      });
-    } catch (e) {}
-  } else if (msg.type === 'sf-probe-resolver') {
-    // ★ 2026-11-20：解析器跟随（方案 A）。内容脚本在危险页发现「同源跳转端点」时调用，
-    //   后台开不可见标签页跑一次跳转链，命中跨域载荷域就写进自动学习黑名单并立刻关标签页。
-    //   立刻回执（started），真正结果通过 sf-resolver-hit 推回发起页，不阻塞内容脚本。
-    let r = { ok: false, reason: 'error' };
-    try { r = followResolver(msg.url || '', sender.tab ? sender.tab.id : null); } catch (e) {}
-    try { sendResponse(r); } catch (e) {}
-  } else if (msg.type === 'sf-notify') {
-    // 危险弹窗系统通知（Windows 右下角 toast）：内容脚本转发，后台创建原生通知
-    try {
-      if (chrome.notifications && chrome.notifications.create) {
-        const nid = 'sf-' + Date.now();
-        chrome.notifications.create(nid, {
-          type: 'basic',
-          iconUrl: chrome.runtime.getURL('icons/icon128.png'),
-          title: (msg.title || '⚠️ SilverFoxBlocker 提醒'),
-          message: (msg.message || '发现高风险站点'),
-          priority: 1,
-          requireInteraction: false
-        }, function () {});
-        // 兜底：无论系统通知设置如何，10 秒后强制清除，避免 toast 常驻右下角
-        setTimeout(function () {
-          try { chrome.notifications.clear(nid, function () {}); } catch (e) {}
-        }, 10000);
-      }
-    } catch (e) {}
-  } else if (msg.type === 'sf-intel-query') {
-    // 威胁情报查询：按设置中启用的 provider 查询当前域名，仅返回"判定为恶意"的结果
-    // （满足"只显示判断为恶意的 API"），供内容脚本在网页顶部横幅展示。
-    (async function () {
-      try {
-        const host = (msg.hostname || '').toLowerCase();
-        const cacheKey = 'sf_intel_' + host;
-        const cached = _intelCache[cacheKey];
-        if (cached && (Date.now() - cached.t) < _INTEL_CACHE_TTL) {
-          try { sendResponse({ enabled: true, results: cached.r, errors: cached.e || [] }); } catch (e) {}
-          return;
-        }
-        const settings = await getSettings();
-        const ti = settings.threatIntel || { enabled: false, providers: {} };
-        if (!ti.enabled || !host) {
-          try { sendResponse({ enabled: !!ti.enabled, results: [] }); } catch (e) {}
-          return;
-        }
-        const providers = ti.providers || {};
-        const results = [];
-        const errors = [];
-        for (const p of THREAT_INTEL_PROVIDERS) {
-          const cfg = providers[p.id];
-          if (!cfg || !cfg.enabled) continue;
-          // 需加密存储 Key 的情报源（VirusTotal / Google Safe Browsing）：先解密再传入 query，
-          // 明文 Key 不出后台。兼容旧版：v1.6.1 及更早存下的 VT Key 是明文，此处暂按明文使用，
-          // 用户打开一次设置页即自动迁移为密文（见 options.js 的 migrateVtPlainKey）。
-          let key = cfg.apiKey || '';
-          if (p.encryptsKey && key) {
-            if (typeof sfLooksEncrypted === 'function' && sfLooksEncrypted(key)) {
-              try { key = await sfDecryptKey(key); } catch (e) { key = ''; }
-            }
-            if (!key) {
-              errors.push({ id: p.id, name: p.name, status: null, reason: 'decrypt', detail: 'API Key 密文无法解密（可能曾手动改动或被篡改），请到「规则与名单」重新填写。' });
-              continue;
-            }
-          }
-          try {
-            const r = await p.query(host, key, msg.url || '');
-            if (r && r.malicious) {
-              results.push({ id: p.id, name: p.name, hasScore: !!p.hasScore, soft: !!r.soft, score: r.score, scoreMax: r.scoreMax, detail: r.detail, src: r.src, vtLevel: r.vtLevel || '', verdictText: r.verdictText || '', engines: Array.isArray(r.engines) ? r.engines : [], stale: !!r.stale, facts: Array.isArray(r.facts) ? r.facts : [], order: (p.order || 0) });
-            } else if (r && r.error) {
-              errors.push({ id: p.id, name: p.name, status: (r.status || null), reason: (r.reason || 'unknown'), detail: (r.detail || '') });
-            }
-          } catch (e) {}
-        }
-        results.sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
-        _intelCache[cacheKey] = { t: Date.now(), r: results, e: errors };
-        try { sendResponse({ enabled: true, results: results, errors: errors }); } catch (e) {}
-      } catch (e) {
-      try { sendResponse({ enabled: false, results: [] }); } catch (e2) {}
-    }
-  })();
-  return true; // 异步 sendResponse
-  }
-
-  // ===== OpenPhish 本地钓鱼黑名单 =====
-  if (msg.type === 'sf-openphish-update') {
-    // 解耦长任务：立即 ACK，真正的抓取交给一次性 alarm（alarm 回调期间 Chrome 保证 SW 存活），
-    // 抓取结果通过单向消息 sf-openphish-updated 推送给设置页——避免「长连接 + 后台被回收」导致 port closed。
-    try { chrome.alarms.create('sfOpenPhishManual', { when: Date.now() + 200 }); } catch (e) {}
-    try { sendResponse({ started: true }); } catch (e) {}
-    return true;
-  }
-  if (msg.type === 'sf-openphish-check') {
-    // 内容脚本访问网站时调用：与本地静态名单（域名集合）比对（精确 + 父域回溯）
-    (async () => {
-      try {
-        if (!(await communityListsOn())) { try { sendResponse({ listed: false, count: 0, updated: 0, disabled: true }); } catch (_) {} return; }
-        if (!_opDomains) await loadOpenPhishDomains();
-        const host = (msg.hostname || '').toLowerCase();
-        const listed = openPhishHit(host);
-        // meta 已常驻内存，不再每次导航都读一次 storage.local（原实现多花 1~2ms 且推迟横幅）
-        if (!_opMeta) { try { _opMeta = await new Promise((res) => chrome.storage.local.get({ [SF_OP_META_KEY]: { updated: 0 } }, (o) => res(o[SF_OP_META_KEY] || { updated: 0 }))); } catch (e) {} }
-        try { sendResponse({ listed: listed, count: (_opDomains ? _opDomains.size : 0), updated: ((_opMeta && _opMeta.updated) || 0) }); } catch (e) {}
-      } catch (e) { try { sendResponse({ listed: false, count: 0, updated: 0 }); } catch (_) {} }
-    })();
-    return true;
-  }
-
-  // ===== PhishDestroy 本地钓鱼黑名单 =====
-  if (msg.type === 'sf-phishdestroy-update') {
-    // 与 OpenPhish 相同：立即 ACK，抓取交给一次性 alarm，结果用单向消息回推设置页
-    try { chrome.alarms.create('sfPhishDestroyManual', { when: Date.now() + 200 }); } catch (e) {}
-    try { sendResponse({ started: true }); } catch (e) {}
-    return true;
-  }
-  if (msg.type === 'sf-phishdestroy-check') {
-    // 内容脚本访问网站时调用：与常驻内存的 Set 比对（精确 + 父域回溯），不读 storage.local
-    (async () => {
-      try {
-        if (!(await communityListsOn())) { try { sendResponse({ listed: false, count: 0, updated: 0, disabled: true }); } catch (_) {} return; }
-        if (!_pdDomains) await loadPhishDestroyDomains();
-        const host = (msg.hostname || '').toLowerCase();
-        const listed = phishDestroyHit(host);
-        if (!_pdMeta) { try { _pdMeta = await new Promise((res) => chrome.storage.local.get({ [PD_META_KEY]: { updated: 0 } }, (o) => res(o[PD_META_KEY] || { updated: 0 }))); } catch (e) {} }
-        try { sendResponse({ listed: listed, count: (_pdDomains ? _pdDomains.size : 0), updated: ((_pdMeta && _pdMeta.updated) || 0) }); } catch (e) {}
-      } catch (e) { try { sendResponse({ listed: false, count: 0, updated: 0 }); } catch (_) {} }
-    })();
-    return true;
-  }
-  // ===== HaGeZi's TIF 本地威胁情报黑名单 =====
-  if (msg.type === 'sf-hagezi-update') {
-    // 同 OpenPhish / PhishDestroy：立即 ACK，抓取交给一次性 alarm（完整版约 36MB，下载耗时较长，避免长连接被回收）
-    try { chrome.alarms.create('sfHaGeZiManual', { when: Date.now() + 200 }); } catch (e) {}
-    try { sendResponse({ started: true }); } catch (e) {}
-    return true;
-  }
-  if (msg.type === 'sf-hagezi-check') {
-    (async () => {
-      try {
-        if (!(await communityListsOn())) { try { sendResponse({ listed: false, count: 0, updated: 0, disabled: true }); } catch (_) {} return; }
-        if (!_hgBits) await loadHaGeZiFilter();
-        const host = (msg.hostname || '').toLowerCase();
-        const listed = haGeZiHit(host);
-        if (!_hgMeta) {
-          try { _hgMeta = await new Promise((res) => chrome.storage.local.get({ [HG_META_KEY]: { updated: 0 } }, (o) => res(o[HG_META_KEY] || { updated: 0 }))); } catch (e) {}
-        }
-        try { sendResponse({ listed: listed, count: _hgCount, updated: ((_hgMeta && _hgMeta.updated) || 0) }); } catch (e) {}
-      } catch (e) { try { sendResponse({ listed: false, count: 0, updated: 0 }); } catch (_) {} }
-    })();
-    return true;
-  }
-  // ===== 社区 AdBlock 风险名单（uBlock Badware risks / Dandelion Sprout）=====
-  if (msg.type === 'sf-adlist-update') {
-    const id = String(msg.id || '');
-    if (!ADL_LISTS[id]) { try { sendResponse({ started: false, error: '未知名单' }); } catch (e) {}
-      return true; }
-    try { chrome.alarms.create('sfAdlManual_' + id, { when: Date.now() + 200 }); } catch (e) {}
-    try { sendResponse({ started: true }); } catch (e) {}
-    return true;
-  }
-  if (msg.type === 'sf-adlist-check') {
-    const id = String(msg.id || '');
-    (async () => {
-      try {
-        if (!ADL_LISTS[id] || !(await communityListsOn())) {
-          try { sendResponse({ listed: false, count: 0, updated: 0, disabled: true }); } catch (_) {}
-          return;
-        }
-        const st = _adl[id];
-        if (!st.bits) await loadAdl(id);
-        if (!st.meta) {
-          try {
-            st.meta = await new Promise((res) => chrome.storage.local.get({ [ADL_LISTS[id].metaKey]: { updated: 0 } }, (o) => res(o[ADL_LISTS[id].metaKey] || { updated: 0 })));
-          } catch (e) {}
-        }
-        const listed = adlHit(id, (msg.hostname || '').toLowerCase());
-        try { sendResponse({ listed: listed, count: st.count, updated: ((st.meta && st.meta.updated) || 0) }); } catch (e) {}
-      } catch (e) { try { sendResponse({ listed: false, count: 0, updated: 0 }); } catch (_) {} }
-    })();
-    return true;
-  }
-  // ===== 银狐防护云端名单（FoxAPI）=====
-  // 只回传结构化判定，**不触发任何横幅**；内容脚本把它并入本地评分。
-  if (msg.type === 'sf-foxapi-lookup') {
-    (async () => {
-      try {
-        const r = await foxApiLookup(msg.hostname || '');
-        try { sendResponse(r); } catch (e) {}
-      } catch (e) {
-        try { sendResponse({ ok: false, reason: 'error' }); } catch (_) {}
-      }
-    })();
-    return true;
-  }
+// ===== 5.20 急救工具直链 → src/app/rescue/ =====
+// 原先这里 215 行：360 的两页抓取 + 路径正则 + bu-data 解包 + 去重挑版本，
+// 火绒的五个服务器并行探测 + 倍增/二分找最高版本，外加「下载不成就退回备用直链」。
+// 现在拆成两层：
+//   · src/domain/rescue/  —— 文件名解析 / bu-data 解包 / 「最大存在版本」的二分（纯，零网络）
+//   · src/app/rescue/     —— 抓页面、探测存在性、发起下载、兜底（端口注入）
+// 本文件只注入宿主能力；SF_RESCUE_UA 仍留在这里（它是装配参数，不是逻辑）。
+// 旧实现原文见 .bak/20261202_2325_step5_20_resolver_rescue/background.js 1955-2169 行。
+const RESCUE = BG.RESCUE.createRescue({
+  fetch: fetch,
+  downloads: PF.downloads,
+  runtime: PF.runtime,
+  setTimeout: PORT_TIMEOUT,
+  clearTimeout: PORT_CLEAR_TIMEOUT,
+  AbortController: AbortController,
+  atob: atob,
+  TextDecoder: TextDecoder,
+  ua: SF_RESCUE_UA
 });
+const sfHandleFetchRescue = RESCUE.handle;
+
+// ===== 5.13：返回来源页域 → src/app/tabreturn/ =====
+//   对照表（内存 + storage.session + 最多 20 条）在 store.js；
+//   「关自己并激活来源页」的编排在 close-return.js；判定规则在 src/domain/tabreturn/。
+//   旧实现完整保留在 .bak/20261202_1320_step5_13_return_net/background.js 第 2818-2916 行。
+//
+//   这个域搬走后，tabs handler 的 rememberReturnTab / closeAndReturn 两个端口
+//   直接接到 _returnTabs / _returnClose —— 「端口指向本文件里的自由函数」这件事到此结束。
+
+// ===== 5.12：消息分支已按 handler 分组搬到 src/app/handlers/ =====
+// 九组各自一个文件、彼此零 import，只认编排层注入的端口（端口清单见各组文件头）。
+// 注册全部集中在文件末尾（装配完成之后），原因见那里的注释。
+// 旧实现完整保留在 .bak/20261202_1300_step5_12_handlers/background.js 第 2923-3470 行。
 
 // ★★ 2026-10-15 修（赞助者反馈：「拦截记录一直是『未知域名』和 NaN/NaN NaN:NaN」）
 //   根因是**发信方与收信方对字段位置的理解不一致**：
@@ -3347,323 +1788,139 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
 //      以最后一次为准，绝不重复计数；
 //   ② **仅 danger 计入「拦截风险网站」**（stats.warnings）：warn 只做页面内温和提示，
 //      不计入拦截数、也不写拦截记录（content 端已不再为 warn 上报 sf-detected）。
-function updateStats(data, hostnameFromMsg, sender) {
-  chrome.storage.local.get({ stats: { warnings: 0, blocks: 0, recent: [], suspicious: [], blockedTabs: {} } }, function (r) {
-    const stats = r.stats || { warnings: 0, blocks: 0, recent: [], suspicious: [], blockedTabs: {} };
-    const d = data || {};
-    const host = String(d.hostname || d.host || hostnameFromMsg || '').toLowerCase();
-    const level = d.level || 'safe';
-    const now = Date.now();
-    const tabId = (sender && sender.tab && typeof sender.tab.id === 'number') ? sender.tab.id : null;
-
-    // ── 去重：定位同标签近期记录 ──
-    const recent = stats.recent || [];
-    let idx = -1;
-    if (tabId != null) {
-      for (let i = recent.length - 1; i >= 0; i--) {
-        if (recent[i].tabId === tabId && (now - recent[i].time) < 15000) { idx = i; break; }
-      }
-    }
-
-    const entry = {
-      hostname: host,
-      score: (typeof d.score === 'number') ? d.score : null,
-      level: level,
-      time: now,                 // ★ 后台盖章，不以上报方为准
-      tabId: (tabId != null) ? tabId : undefined
-    };
-    if (idx >= 0) recent[idx] = entry;   // 覆盖同标签旧记录（防重复）
-    else recent.unshift(entry);            // 新记录
-    stats.recent = recent.slice(0, 30);
-
-    // ── 计数：仅 danger 计入「拦截风险网站」，且同一标签只计一次 ──
-    if (level === 'danger') {
-      const blockedTabs = stats.blockedTabs || {};
-      // 清理 24h 前的陈旧标记，避免 blockedTabs 无限增长
-      const DAY = 24 * 60 * 60 * 1000;
-      for (const k in blockedTabs) { if ((now - (blockedTabs[k] || 0)) > DAY) delete blockedTabs[k]; }
-      if (tabId != null) {
-        if (!blockedTabs[tabId]) { stats.warnings += 1; blockedTabs[tabId] = now; }
-      } else if (idx < 0) {
-        stats.warnings += 1;     // 无 tabId 时退化为「无旧记录才 +1」
-      }
-      stats.blockedTabs = blockedTabs;
-      // 同一域名若已记入「高危」（recent 的 danger 记录），则从「可疑」列表中剔除，
-      // 避免「同一域名同时出现在高危与可疑」（如 huorongsafe.com.cn 根页判危、子页曾判可疑）。
-      if (host && stats.suspicious && stats.suspicious.length) {
-        const before = stats.suspicious.length;
-        stats.suspicious = stats.suspicious.filter(function (s) { return (s.hostname || '').toLowerCase() !== host; });
-        if (stats.suspicious.length !== before) { /* 已剔除同名可疑记录 */ }
-      }
-    } else if (level === 'warn') {
-      // 可疑域名（warn）：记入「近期可疑域名记录」，不计入「拦截风险网站」计数、不触发下载拦截。
-      // 同一标签 15s 内不重复写入。
-      const suspicious = stats.suspicious || [];
-      let sIdx = -1;
-      if (tabId != null) {
-        for (let i = suspicious.length - 1; i >= 0; i--) {
-          if (suspicious[i].tabId === tabId && (now - suspicious[i].time) < 15000) { sIdx = i; break; }
-        }
-      }
-      const sEntry = {
-        hostname: host,
-        score: (typeof d.score === 'number') ? d.score : null,
-        level: 'warn',
-        time: now,
-        tabId: (tabId != null) ? tabId : undefined
-      };
-      if (sIdx >= 0) suspicious[sIdx] = sEntry;   // 覆盖同标签旧记录（防重复）
-      else suspicious.unshift(sEntry);            // 新记录
-      stats.suspicious = suspicious.slice(0, 50);
-    }
-    // 其它 level（safe / official / unknown）不计入任何统计。
-
-    chrome.storage.local.set({ stats });
-  });
-}
+// ===== 5.9：统计 —— 装配（记账规则在 domain，读写出口在 app）=====
+// 三条规则（后台盖章时间 / 同标签 15s 去重 / 仅 danger 计数）的实现连同旧注释
+// 完整保留在 .bak/20261202_0035_step5_9_icp_stats/background.js 第 3825-3914 行。
+// 这里是本文件**唯一**读写 storage.local.stats 的地方：三处旧读改写（检测上报 /
+// 页面级拦截计数 / 安装初始化）现在都走同一个工厂，默认值只出现一次。
+const _stats = BG.STATS.createStatsStore({
+  storage: PF.storage,
+  now: function () { return Date.now(); },
+  applyDetected: BG.STATS_PURE.applyDetected,
+  bumpBlocks: BG.STATS_PURE.bumpBlocks
+});
+// 薄壳：函数名与签名不变（sf-detected 分支按这个名字调用，测试也按它取）
+function updateStats(data, hostnameFromMsg, sender) { return _stats.record(data, hostnameFromMsg, sender); }
 
 // ===== 分析闸门：默认拒绝（检测未出前先堵死该标签全部下载）=====
-function holdDownload(tabId, item) {
-  if (!heldDownloads[tabId]) heldDownloads[tabId] = [];
-  heldDownloads[tabId].push({ id: item.id, url: item.url, filename: item.filename });
-  // 静默取消并擦除，避免下载栏出现「已取消」残影；判安后再静默重下
-  try { chrome.downloads.cancel(item.id); } catch (e) {}
-  try { chrome.downloads.erase(item.id); } catch (e) {}
-}
-function flushHeld(tabId) {
-  const held = heldDownloads[tabId];
-  if (!held || !held.length) return;
-  delete heldDownloads[tabId];
-  held.forEach(function (h) {
-    if (!h.url) return;
-    // blob:/data: 无法用 URL 静默重下 → 提示用户手动重新点击
-    if (/^(blob:|data:)/i.test(h.url)) {
-      try { safeTabMsg(tabId, { type: 'sf-download-allow-failed', url: h.url }); } catch (e2) {}
-      return;
-    }
-    reissuedUrls.add(h.url);
-    try { chrome.downloads.download({ url: h.url, filename: h.filename || '', saveAs: false }); } catch (e) {}
-  });
-}
-function resolveAnalysis(tabId, level) {
-  if (analysisTimers[tabId]) { clearTimeout(analysisTimers[tabId]); delete analysisTimers[tabId]; }
-  const danger = (level === 'danger');
-  analysisState[tabId] = danger ? 'danger' : 'safe';
-  if (danger) {
-    // 危险：保持取消已挂起下载，并向该标签弹警告
-    const held = heldDownloads[tabId];
-    if (held && held.length) {
-      held.forEach(function (h) {
-        // 闸门挂起期间的下载在判危后等同于「已拦截」，其载荷域名同样入库（#16）
-        try { dlBlacklistAdd(parseHost(h.url), { filename: h.filename, from: lastTopUrl[tabId] ? parseHost(lastTopUrl[tabId]) : '' }); } catch (e) {}
-        try { safeTabMsg(tabId, { type: 'sf-download-blocked', host: parseHost(h.url), url: h.url, filename: h.filename }); } catch (e) {}
-      });
-    }
-    delete heldDownloads[tabId];
-  } else {
-    flushHeld(tabId); // 安全：静默重下挂起下载
-  }
-}
-function armAnalysis(tabId) {
-  analysisState[tabId] = 'analyzing';
-  if (analysisTimers[tabId]) clearTimeout(analysisTimers[tabId]);
-  analysisTimers[tabId] = setTimeout(function () {
-    if (analysisState[tabId] === 'analyzing') {
-      analysisState[tabId] = 'safe';
-      flushHeld(tabId); // 失效开放：内容脚本无回应也按安全放行挂起下载
-    }
-    delete analysisTimers[tabId];
-  }, ANALYSIS_TIMEOUT_MS);
-}
+// ★ 2026-11-22：tabId 缺失时（网页 JS 匿名触发 / window.open / 新窗口下载常为 -1），
+//   用 initiator / referrer 反查「当前正在分析」的标签页，避免这段窗口期被绕过。
+//   命中多个时取第一个匹配的（同一 host 多标签同时分析的情形极少，且挂起只会更保守）。
+// ===== 4.2 闸门状态机 → src/domain/download/analysis-gate.js =====
+// 8 个函数的实现已下沉（状态转移 + 副作用端口注入）。4 张状态对象仍是 single source
+// （851-854 行），以引用注入工厂；本处只留薄壳，旧实现完整保留在备份的 5213-5335 行。
+function _analyzingTabBySource(item) { return _gate.analyzingTabBySource(item); }
+function holdDownload(tabId, item) { return _gate.hold(tabId, item); }
+function flushHeld(tabId) { return _gate.flush(tabId); }
+function dropHeld(tabId, reason) { return _gate.drop(tabId, reason); }
+function keepHeldPaused(tabId) { return _gate.keepPaused(tabId); }
+function resolveAnalysis(tabId, level) { return _gate.resolve(tabId, level); }
+function armAnalysis(tabId) { return _gate.arm(tabId); }
 
-// ===== 拦截下载：仅拦「危险且未放行站点」发起的下载 =====
-if (chrome.downloads && chrome.downloads.onCreated) {
-  chrome.downloads.onCreated.addListener(function (item) {
-    if (!item || !item.url) return;
-    // ★ 2026-11-20：解析器探测标签页触发的下载一律不落地。
-    //   探测只需读到「跳到哪个域名」，文件本身必须当场取消并擦除，避免为抓情报反而把木马存到磁盘。
-    try {
-      if (item.tabId != null && item.tabId >= 0 && _resolverProbes.has(item.tabId)) {
-        _resolverEnd(item.tabId, parseHost(item.url), item.url, 'download-blocked');
-        try { chrome.downloads.cancel(item.id); } catch (e) {}
-        try { chrome.downloads.erase(item.id); } catch (e) {}
-        return;
-      }
-    } catch (e) {}
-    // 判安后静默重下的下载（原被闸门挂起者）→ 直接放行，不再二次闸控
-    if (reissuedUrls.has(item.url)) { reissuedUrls.delete(item.url); return; }
-    // 本次下载用户已明确「仍要下载」→ 直接放行（避免重复拦截）
-    if (isAllowedDownload(item.url)) return;
-  // ★ 由扩展发起（byExtensionId）的下载：仅「本扩展自身」（静默重下/保存）直接放行；
-  //   其它扩展（迅雷/下载器接管类）发起的下载落入后续风险判定——凡是走 downloads API
-  //   才能转交外部下载器的，在这里掐断即可阻止其绕过浏览器的下载。
-  //   ⚠️ 2026-11-13 实测：**IDM 不受这条约束**。IDM Integration Module（6.43.x）的路径是
-  //   「document_start 内容脚本在 window 捕获阶段监听 mousedown/mouseup 抢走 URL →
-  //   runtime.connectNative('com.tonec.idm') → IDMMsgHost.exe / IDM.exe 自己发 HTTP 请求」，
-  //   真正的下载字节根本不经过浏览器下载栈，chrome.downloads.onCreated 要么不触发、
-  //   要么触发时 IDM 自己的 onCreated(cancel) 监听器已把 URL 交给原生进程了。
-  //   我们的页面级守卫挂 document（捕获）比 IDM 的 window（捕获）晚一拍，抢不过它；
-  //   MV3 又拿不到 webRequestBlocking，无法在网络层取消它的请求。
-  //   ⇒ 结论：**本扩展无法可靠拦截 IDM / 迅雷这类原生下载器**，只能在判定为高风险时
-  //   尽量移除 href / 置 pointer-events:none 并提示用户临时关闭「浏览器接管」。
-  //   这段逻辑保留，是为了兜住「用 downloads API 转交」的那类下载器，别当成 IDM 防线。
-  if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
-  // ★ 来源标签页已被「完全放行」(releasedHosts) 或处于「仍要下载」临时放行窗口 → 直接放过本次下载，
-  //   让没有 IDM 的用户也能通过浏览器自身完成下载（含自动学习的下载黑名单域）。
-  if (isTabTempAllowed(item.tabId)) return;
-  if (isSourceReleased(item)) return;
-      const host = parseHost(item.url);
-      // 先等云端名单就绪再取设置判定（见文件顶部 cloudReady 的说明）
-      Promise.all([getSettings(), cloudReady()]).then(function (r) {
-      const settings = r[0];
-      // ★ 分析闸门（2026-11-11：与「自动拦截下载」开关解耦）
-      //   判定未出结论前一律先挂起该标签的全部下载 —— 这是「默认拒绝」，不是「命中危险后的拦截」。
-      //   原实现把这段放在 settings.autoBlockDownloads 之后，用户一关那个开关，
-      //   木马就能在检测的 1–10 秒窗口里直接落地。现在只要求「扩展启用」。
-      if (settings.enabledGlobal && item.tabId && item.tabId >= 0 &&
-          analysisState[item.tabId] === 'analyzing') {
-        holdDownload(item.tabId, item);
-        return;
-      }
-      if (!settings.enabledGlobal || !settings.autoBlockDownloads) return;
-      // ★ 免费加成：Chrome 自带 Safe Browsing 已将该下载标记为恶意
-      //   （content=文件已知恶意 / url=网址已知恶意 / host=来源主机已知分发恶意二进制）
-      //   此判定常在 onCreated 时仍为 safe，云查完成后经 onChanged 返回，见下方 onChanged 兜底。
-      if (isMaliciousDanger(item.danger)) {
-        cancelDownload(item.id, host, item.tabId >= 0 ? [item.tabId] : [], item.url, item.filename);
-        return;
-      }
-      // ★ 名单判定顺序（2026-11-09 定版）：**任意黑名单 > 任意白名单**；
-      //   同色内部按「云端 > 扩展内置 > 自定义」归因（此处只影响提示，不影响是否取消）。
-      //   冲突时一律拦：云端白名单是远端可变数据，一旦误加/被投毒，不能让它开出一条
-      //   绕过样本 IOC 的下载通道。故黑名单**不再被任何白名单豁免**。
-      const srcHost = downloadSourceHost(item);
-      const srcUrl = downloadSourceUrl(item);
-      // 1) 云端黑名单（含通配 / 路径）：下载地址或来源页链接命中即拦
-      if (isCloudBadHost(host) || isCloudBadUrl(item.url) || (srcHost && isCloudBadUrl(srcUrl))) {
-        cancelDownload(item.id, host, item.tabId >= 0 ? [item.tabId] : [], item.url, item.filename);
-        return;
-      }
-      if (srcHost && isCloudBadHost(srcHost)) {
-        cancelDownload(item.id, srcHost, item.tabId >= 0 ? [item.tabId] : [], item.url, item.filename);
-        return;
-      }
-      // 2) 扩展内置黑名单（样本 IOC）
-      if (isBuiltinBadHost(host)) {
-        cancelDownload(item.id, host, item.tabId >= 0 ? [item.tabId] : [], item.url, item.filename);
-        return;
-      }
-      if (srcHost && isBuiltinBadHost(srcHost)) {
-        cancelDownload(item.id, srcHost, item.tabId >= 0 ? [item.tabId] : [], item.url, item.filename);
-        return;
-      }
-      // 3) 自定义黑名单（用户本机「规则与名单」）
-      if (hostMatch(host, settings.customBadDomains)) {
-        cancelDownload(item.id, host, item.tabId >= 0 ? [item.tabId] : [], item.url, item.filename);
-        return;
-      }
-      if (srcHost && hostMatch(srcHost, settings.customBadDomains)) {
-        cancelDownload(item.id, srcHost, item.tabId >= 0 ? [item.tabId] : [], item.url, item.filename);
-        return;
-      }
-      // 3.5) ★ 已知木马化投递物文件名（样本静态分析 IOC）：bzy.exe / shanlian_VPN_64.exe 等
-      //   命中即强制取消下载，不受「来源页是否判危」影响（无法读下载字节，文件名是最稳锚点）。
-      //   ★ 2026-11-09：从白名单之后提到白名单之前——白名单一旦命中就 return，原先排在
-      //   后面等于对所有放行站点（含云端「整站白名单」条目）彻底失效，这正是按主机放行
-      //   蓝奏云分发渠道后最需要补上的一道静态防线。IOC 是极小固定列表、误伤概率极低，
-      //   所以即使在白名单站点上也照拦；下面三处白名单 return（此处 / byExtensionId 分支 /
-      //   自动下载兜底）因此都自动受本检查约束。
-      if (isKnownBadFilename(item.filename) || isKnownBadFilename(item.url)) {
-        cancelDownload(item.id, host || srcHost || '', item.tabId >= 0 ? [item.tabId] : [], item.url, item.filename);
-        return;
-      }
-      // 4) 白名单放行：只有黑名单全不命中后才看（云端 / 内置 / 自定义，效果一致）
-      //    ★ 2026-11-09：路径白名单（主机名/路径）在这里生效——下载地址本身或来源页链接
-      //    命中路径条目即放行。它只覆盖那一个链接，不会让整个主机变成「可信下载源」，
-      //    所以没有并入 isTrustedDownloadHost / _dlBlProtected（那两处只认 host）。
-      if (isTrustedDownloadHost(host, settings)) return;
-      if (isCloudWhiteUrl(item.url) || (srcHost && isCloudWhiteUrl(srcUrl))) return;
-      // ★ 下载黑名单跨站复用（#16）：该载荷域名此前已因投递木马被拦过 → 直接取消。
-      //   不必等新落地页重新走一遍判危流程（银狐换落地页远比换载荷 CDN 勤快）。
-      //   受保护域名（GitHub/微软/官方/用户白名单）永不入库，故此处不会误伤正规下载源。
-      if (dlBlacklistHas(host)) {
-        cancelDownload(item.id, host, item.tabId >= 0 ? [item.tabId] : [], item.url, item.filename);
-        return;
-      }
-      // ★ 下载器/接管类扩展（byExtensionId 且非本扩展）发起的下载：
-      //   白名单 / 官方域名 / 可信下载源照常放行；其余高危文件（exe/zip/rar/网盘/脚本）
-      //   一律拦截并弹「询问放行」窗——这是对「迅雷/IDM 等绕过浏览器直接下载」的兜底拦截。
-      if (item.byExtensionId) {
-        if (hostMatch(host, settings.allowlist, 'customWhite')) return;
-        if (isCloudWhiteUrl(item.url) || (srcHost && isCloudWhiteUrl(srcUrl))) return;  // 路径白名单
-        if (srcHost && (SF.isOfficialDomain(srcHost) || hostMatch(srcHost, settings.allowlist, 'customWhite'))) return;
-        if (_dlBlProtected(host, settings)) return;   // TRUSTED_DOWNLOAD_HOSTS / 官方 / 用户白名单
-        if (isHighRiskFile(item.url)) {
-          cancelDownload(item.id, host || srcHost || '', item.tabId >= 0 ? [item.tabId] : [], item.url, item.filename, true);
-          return;
-        }
-        return;   // 非高危文件（视频/图片等）：交给下载器接管，不打扰
-      }
+// ===== 5.14 拦截主流程 → src/app/download/{intake,on-created}.js =====
+// 判定链 7 个同步早退 + 7 个异步早退的顺序、以及「先标记跳转链再取消」这类次序，
+//   连同每条早退挡的是哪个真实案例，完整保留在 on-created.js 的文件头里。
+// 21 个事实的字段清单（输入表）在 intake.js 的 MAIN_FACTS / SOURCE_FACTS。
+// 旧实现完整保留在 .bak/20261202_1410_step5_14_oncreated/background.js 第 2871-3033 行。
+//
+// 这里只做接线：每个端口的 body 都是一行转调，判断与动作都在别处。
+const _dlIntake = DLACT.createIntake({
+  isMaliciousDanger: isMaliciousDanger,
+  // 注意：这里**没有** parseHost —— 下载域在早退链之后先算好 host 再传进来，
+  //   保证「一次下载只解析一次 URL」且时序与旧实现一致（见 intake.js 的 collectMain）。
+  downloadSourceHost: downloadSourceHost,
+  downloadSourceUrl: downloadSourceUrl,
+  dlListTier: _dlListTier,
+  isKnownBadFilename: isKnownBadFilename,
+  isTrustedDownloadHost: isTrustedDownloadHost,
+  isCloudWhiteUrl: isCloudWhiteUrl,
+  dlBlacklistHas: dlBlacklistHas,
+  hostMatch: hostMatch,
+  isOfficialDomain: function (h) { return SF.isOfficialDomain(h); },
+  dlBlProtected: _dlBlProtected,
+  isHighRiskFile: isHighRiskFile,
+  sourceHostOf: sourceHostOf,
+  isTainted: isTainted,
+  classifyLink: function (u) { return SF.classifyLink(u); },
+  detectSpoof: function (h) { return SF.detectSpoof(h); },
+  navTimeOf: function (tabId) { return navCommitTime[tabId]; },
+  now: function () { return Date.now(); },
+  autoWindowMs: AUTO_WINDOW_MS
+});
 
-      // ★ 核心：只有当「发起下载的页面」被判定危险且未放行时才拦，否则一律放行
-      loadState().then(function (state) {
-        const src = sourceHostOf(item, state);
-        if (src.host) { cancelDownload(item.id, src.host, src.tabIds, item.url, item.filename); return; }
-        // ★ 跳转链兜底：本标签页曾由危险站跳转而来，且本次下载是可执行/网盘类 → 直接拦
-        //   （覆盖「B 站自身没独立判危、但其下载仍从被污染标签发起」的场景）
-        if (isTainted(state, item.tabId)) {
-          const t = SF.classifyLink(item.url);
-          if (t === 'exec' || t === 'cloud' || t === 'archive' || t === 'download') {
-            cancelDownload(item.id, host, [item.tabId], item.url, item.filename);
-            return;
-          }
-        }
-        // ★ 自动下载兜底：下载在内容脚本「判定→标记危险」之前就已触发
-        //   （覆盖「点进网站就下载」「服务端 Content-Disposition 强制下载」等抢跑场景）
-        // 文件本身在白名单 / 来源是可信官方域名 → 放行
-        if (hostMatch(host, settings.allowlist, 'customWhite')) return;
-        if (isCloudWhiteUrl(item.url) || (srcHost && isCloudWhiteUrl(srcUrl))) return;  // 路径白名单
-        if (srcHost && (SF.isOfficialDomain(srcHost) || hostMatch(srcHost, settings.allowlist, 'customWhite'))) return;
-        if (isHighRiskFile(item.url)) {
-          // 1) 来源域名自身像品牌仿冒（非官方）→ 直接拦，不依赖内容脚本判定
-          //    注意：必须先排除官方域名，否则 qq.com / www.moonshot.cn 等含品牌词的官网会被误判仿冒而误拦下载
-          if (srcHost && !SF.isOfficialDomain(srcHost) && SF.detectSpoof(srcHost)) {
-            markTainted(item, srcHost, state);
-            cancelDownload(item.id, srcHost, [item.tabId], item.url, item.filename);
-            return;
-          }
-          // 2) 页面刚载入（≤ 窗口期）就自动下高危文件 → 视为「自动下载」，直接拦
-          const t0 = (item.tabId && item.tabId >= 0) ? navCommitTime[item.tabId] : 0;
-          if (t0 && (Date.now() - t0) <= AUTO_WINDOW_MS) {
-            markTainted(item, srcHost || host, state);
-            cancelDownload(item.id, srcHost || host, [item.tabId], item.url, item.filename);
-            return;
-          }
-        }
-      });
-    });
-  });
+const _dlOnCreated = DLACT.createOnCreatedHandler({
+  parseHost: parseHost,
+  // ① 解析器探测页
+  resolverProbe: {
+    has: function (tabId) { return RESOLVER_FOLLOW.isProbe(tabId); },
+    end: RESOLVER_FOLLOW.end,
+    cancelAndErase: _cancelAndErase
+  },
+  // ② 静默重下的 URL 标记（判安后自己重发的那一条）
+  reissued: {
+    has: function (url) { return reissuedUrls.has(url); },
+    clear: function (url) { reissuedUrls.delete(url); }
+  },
+  // ③⑤⑥ 放行账本：本 URL / 本标签临时窗 / 站点完全放行
+  allowed: {
+    isAllowed: isAllowedDownload,
+    isTempTab: isTabTempAllowed,
+    isSourceReleased: isSourceReleased
+  },
+  // ④ 只放行本扩展自己发起的下载
+  isSelfExtension: function (id) { return id === PF.runtime.id; },
+  // 云端名单 + 设置 + 授权表 + 站点表，四份异步状态的就绪门
+  ready: function () { return Promise.all([getSettings(), cloudReady(), _authReady, _siteReady]); },
+  checkAutoDownload: checkAutoDownload,
+  warnSharedPayload: _warnSourceSharedPayload,
+  confirmHighRisk: confirmHighRiskDownload,
+  siteKeyOfItem: _siteKeyOfItem,
+  // ⑨ 分析闸门（四张状态对象仍是文件顶部的 single source，这里只给判定与挂起）
+  gate: {
+    analyzingTabOf: _analyzingTabBySource,
+    isAnalyzing: function (tabId) { return analysisState[tabId] === 'analyzing'; },
+    hasPass: function (id) { return _A.hasPass(id); },
+    clearPass: function (id) { _A.clearPass(id); },
+    hold: holdDownload
+  },
+  intake: _dlIntake,
+  guard: {
+    judgeMain: GUARD.judgeMainDownload,
+    judgeSource: GUARD.judgeSourceStage,
+    BLOCK: GUARD.MAIN_ACTION.BLOCK,
+    BLOCK_ASK: GUARD.MAIN_ACTION.BLOCK_ASK,
+    SKIP: GUARD.MAIN_ACTION.SKIP
+  },
+  cancelDownload: cancelDownload,
+  markTainted: markTainted,
+  noteUnattributed: _noteUnattributed,
+  loadState: loadState,
+  log: function (m) { try { console.log(m); } catch (e) {} }
+});
+
+if (PF.downloads && PF.downloads.onCreated) {
+  PF.downloads.onCreated.addListener(_dlOnCreated);
 }
 
 // ===== Chrome 自带 Safe Browsing 兜底：danger 常在下载「创建后」才经云查返回 =====
 //   例如 onCreated 时 danger 仍为 safe，数秒后 onChanged 才变为 content/url/host。
 //   这里监听 danger 变化，命中恶意判定时取消（未完成）或弹窗警告（已落地无法撤回）。
-if (chrome.downloads && chrome.downloads.onChanged) {
-  chrome.downloads.onChanged.addListener(function (delta) {
+if (PF.downloads && PF.downloads.onChanged) {
+  PF.downloads.onChanged.addListener(function (delta) {
     if (!delta || delta.id == null) return;
     if (!(delta.danger && delta.danger.current) || !isMaliciousDanger(delta.danger.current)) return;
     const id = delta.id;
     getSettings().then(function (settings) {
       if (!settings.enabledGlobal || !settings.autoBlockDownloads) return;
-      chrome.downloads.search({ id: id }, function (items) {
+      PF.downloads.search({ id: id }, function (items) {
         if (!items || !items.length) return;
         const it = items[0];
-        if (isAllowedDownload(it.url) || it.byExtensionId) return; // 用户已明确放行 / 扩展自身发起
+        if (isAllowedDownload(it.url, it.tabId) || it.byExtensionId) return; // 用户已明确放行 / 扩展自身发起
         // 「仍要下载」临时放行窗口 / 「完全放行」来源页：同样放过，避免 Safe Browsing 延迟判定又取消它
         if (isTabTempAllowed(it.tabId)) return;
         if (it.tabId && it.tabId >= 0 && lastTopUrl[it.tabId]) {
           const hh = parseHost(lastTopUrl[it.tabId]);
-          if (hh && releasedHostsCache[hh]) return;
+          if (hh && _tabState.releasedHost(hh)) return;
         }
         const tabIds = it.tabId >= 0 ? [it.tabId] : [];
         const h = parseHost(it.url);
@@ -3684,8 +1941,8 @@ if (chrome.downloads && chrome.downloads.onChanged) {
 }
 
 // ===== 检测银狐「跳转链」：危险站 A 自动跳转到新站 B 时，把 B 标记为污染 =====
-if (chrome.webNavigation && chrome.webNavigation.onCommitted) {
-  chrome.webNavigation.onCommitted.addListener(function (details) {
+if (PF.webNavigation && PF.webNavigation.onCommitted) {
+  PF.webNavigation.onCommitted.addListener(function (details) {
     if (details.frameId !== 0) return; // 只处理顶级框架
     const _navUrl = details.url || '';
     let _navProto = '';
@@ -3694,6 +1951,16 @@ if (chrome.webNavigation && chrome.webNavigation.onCommitted) {
     const tabId = details.tabId;
     // ★ 分析闸门：页面提交即进入「检测中」状态，该标签下载先默认拒绝（内容脚本回传判定后解除）
     armAnalysis(tabId);
+    // ★ 2026-11-23：记「跳转下载意图」——3s 内这个 tab 刚点过带下载语义的链接，
+    //   说明这次跳转是用户点下载带过来的（随后新页面自己开始下载属正常链路）。
+    try {
+      const _now = Date.now();
+      for (let i = _G.list().length - 1; i >= 0; i--) {
+        const g = _G.list()[i];
+        if (_now - g.at > 3000) break;
+        if (g.dl && g.tabId === tabId) { _A.setNavIntent(tabId, 2, _now); break; }
+      }
+    } catch (e) {}
     const url = _navUrl;
     let host = '';
     try { host = new URL(url).hostname.toLowerCase(); } catch (e) {}
@@ -3703,13 +1970,9 @@ if (chrome.webNavigation && chrome.webNavigation.onCommitted) {
     navCommitTime[tabId] = Date.now(); // 记录本次导航提交时间，供自动下载竞速判定使用
     prevTopUrl[tabId] = prev; // 记下「上一跳」页面，供下载来源归属回退使用
     loadState().then(function (state) {
-      const tab = state.dangerTabs[tabId];
-      const prevWasDanger = tab && !tab.released && tab.hostname && tab.hostname === prevHost;
-      // A(危险) → B(新域名)：标记 B 为跳转链污染（高风险）
-      if (prevWasDanger && host && host !== prevHost) {
-        state.dangerTabs[tabId] = { hostname: host, released: false, chained: true };
-        saveState(state);
-      }
+      // A(危险) → B(新域名)：标记 B 为跳转链污染（判据在 domain/tabstate/mutate.js 的 chainTo）
+      const r = BG.TABSTATE_PURE.chainTo(state, { tabId: tabId, host: host, prevHost: prevHost });
+      if (r.changed) saveState(r.state);
       lastTopUrl[tabId] = url;
     });
   });
@@ -3725,8 +1988,8 @@ if (chrome.webNavigation && chrome.webNavigation.onCommitted) {
 //   这里只负责后台闸门与 URL 记账，两边互为双保险。
 //   注：不在这里复刻「A(危险)→B(新域名) 跳转链污染」逻辑 —— SPA 路由通常同域内切换，
 //       跨域 pushState 会被浏览器拒绝，链污染只在整页跳转时才有意义。
-if (chrome.webNavigation && chrome.webNavigation.onHistoryStateUpdated) {
-  chrome.webNavigation.onHistoryStateUpdated.addListener(function (details) {
+if (PF.webNavigation && PF.webNavigation.onHistoryStateUpdated) {
+  PF.webNavigation.onHistoryStateUpdated.addListener(function (details) {
     if (details.frameId !== 0) return;                 // 只处理顶级框架
     const _sUrl = details.url || '';
     let _sProto = '';
@@ -3752,51 +2015,363 @@ if (chrome.webNavigation && chrome.webNavigation.onHistoryStateUpdated) {
     // 同一标签换了 host（少见：SPA 内二次跳转到别的域）→ 上一页的判危/放行状态作废，
     // 否则「仍要下载」的临时放行窗口会把新域也一并放开。
     loadState().then(function (state) {
-      const tab = state.dangerTabs[tabId];
-      if (!tab) return;
-      const tabHost = String(tab.hostname || '').toLowerCase();
-      if (tabHost && host && tabHost !== host) {
-        delete state.dangerTabs[tabId];
-        saveState(state);
-      }
+      // 5.10：「换 host 就作废判危状态」的判据在 domain/tabstate/mutate.js
+      const r = BG.TABSTATE_PURE.dropIfHostChanged(state, { tabId: tabId, host: host });
+      if (r.changed) saveState(r.state);
     });
   });
 }
 
 
 function cancelDownload(id, host, tabIds, url, filename, extBlock) {
-  // ★ 自动入库（#16）：把本次被拦下载的「载荷域名」记进下载黑名单，供后续跨站复用识别。
-  //   host 参数是「落地页/来源域名」，真正要记的是文件所在域名（parseHost(url)），
-  //   落地页只作来源元数据留档 —— 银狐换落地页比换载荷 CDN 勤快得多。
-  try { dlBlacklistAdd(parseHost(url), { filename: filename, from: host }); } catch (e) {}
-  chrome.downloads.cancel(id, function () {
-    chrome.storage.local.get({ stats: { warnings: 0, blocks: 0, recent: [] } }, function (r) {
-      const stats = r.stats || { warnings: 0, blocks: 0, recent: [] };
-      stats.blocks += 1;
-      chrome.storage.local.set({ stats });
-    });
-    // 不再使用系统通知（关掉浏览器后仍会在系统通知中心弹出）；改为在网页内「大弹窗」提示
-    // 把提示发到「发起下载的危险页面」对应的所有标签页（解决 item.tabId 为 -1 收不到提示的问题）
-    (tabIds || []).forEach(function (tid) {
-      if (tid != null && tid >= 0) {
-        try { safeTabMsg(tid, { type: extBlock ? 'sf-dl-ext-blocked' : 'sf-download-blocked', host: host, url: url, filename: filename }); } catch (e) {}
-      }
-    });
-  });
+  return _dlActions.cancelDownload(id, host, tabIds, url, filename, extBlock);
 }
 
-// 标签页关掉后清理其危险状态
-if (chrome.tabs && chrome.tabs.onRemoved) {
-  chrome.tabs.onRemoved.addListener(function (tabId) {
+// ===== 5.4 标签页状态清理 → src/app/tabs/state-cleanup.js =====
+// 清 7 张会话表 + dangerTabs 的逻辑作为 clearTab 回调留在编排层（它们是 single source），
+// app 工厂只负责「onRemoved 到来时调一次」。旧实现完整保留在备份的 5768-5782 行。
+TABS.createStateCleanup({
+  PF: PF,
+  clearTab: function (tabId) {
     if (lastTopUrl[tabId]) delete lastTopUrl[tabId];
     if (prevTopUrl[tabId]) delete prevTopUrl[tabId];
     if (navCommitTime[tabId]) delete navCommitTime[tabId];
     if (analysisState[tabId]) delete analysisState[tabId];
     if (analysisTimers[tabId]) { clearTimeout(analysisTimers[tabId]); delete analysisTimers[tabId]; }
     if (heldDownloads[tabId]) delete heldDownloads[tabId];
+    try { if (lastVerdictLevel[tabId]) delete lastVerdictLevel[tabId]; } catch (e) {}
     loadState().then(function (state) {
-      if (state.dangerTabs[tabId]) { delete state.dangerTabs[tabId]; saveState(state); }
+      const r = BG.TABSTATE_PURE.dropTab(state, tabId);
+      if (r.changed) saveState(r.state);
     });
+  }
+}).install();
+
+/* ==========================================================================
+ * 5.3：自动更新域（薄编排壳）
+ * --------------------------------------------------------------------------
+ * 本域逻辑已整体下沉到 bg/background-main.js：
+ *   · 纯逻辑  src/domain/autoupdate/   版本比较 / 名单结构识别（零宿主、零 CJK）
+ *   · 编排    src/app/autoupdate/      徽标 / 通知 / 版本检查 / 名单同步（端口注入）
+ *   · 端口    src/app/autoupdate/ports.js  storage / fetch / 定时器 / 时钟
+ * 这里只做三件事（编排者的职责）：
+ *   1) 实例化工厂，把宿主（PF / SFBG / fetch / setTimeout）显式注入；
+ *   2) 注册闹钟 / 通知点击 / 启动补偿事件，把回调指向工厂方法；
+ *   3) 把 auto-update 的四条消息分派给工厂方法。
+ * 单轮锁（sfAutoVerInFlight / sfAutoCloudInFlight）、90% 闸门（SF_AUTO_DUE_RATIO）、
+ * 写盘标记（sfAutoMarkRun）都随工厂下沉；变量名在本壳里保留，便于定位与测试锚点。
+ * ========================================================================== */
+const AUTO = BG.AUTO || {};
+const SF_AUTO_VER_ALARM = AUTO.VER_ALARM;         // 'sfAutoCheckUpdateAlarm'
+const SF_AUTO_CLOUD_ALARM = AUTO.CLOUD_ALARM;     // 'sfAutoCloudSyncAlarm'
+const SF_AUTO_VER_PERIOD = AUTO.VER_PERIOD;       // 360（6 小时）
+const SF_AUTO_CLOUD_PERIOD = AUTO.CLOUD_PERIOD;   // 1440（24 小时）
+const SF_AUTO_UPDATE_KEY = AUTO.UPDATE_KEY;
+const SF_AUTO_LAST_VER_KEY = AUTO.LAST_VER_KEY;
+const SF_AUTO_LAST_CLOUD_KEY = AUTO.LAST_CLOUD_KEY;
+const SF_AUTO_DUE_RATIO = AUTO.DUE_RATIO;         // 单一真源在 app/autoupdate/config.js；这里只是本域的引用名
+const SF_NOTIFY_UPDATE_KEY = AUTO.NOTIFY_UPDATE_KEY;
+const SF_NOTIFIED_VER_KEY = AUTO.NOTIFIED_VER_KEY;
+const SF_AUTO_CLOUD_KEYS = AUTO.CLOUD_KEYS;
+
+// 宿主端口：PF 就是 chrome（同一对象引用），fetch / 定时器 / 时钟显式注入给工厂。
+const AUTO_FLAGS = AUTO.createFlags(PF.storage, { now: function () { return Date.now(); }, ratio: SF_AUTO_DUE_RATIO });
+const AUTO_FETCH = AUTO.createFetchJson({
+  fetch: (typeof fetch === 'function') ? fetch : null,
+  AbortController: (typeof AbortController !== 'undefined') ? AbortController : null,
+  setTimeout: PORT_TIMEOUT, clearTimeout: PORT_CLEAR_TIMEOUT
+});
+// 清洗仍复用 analyzer / iocs（运行期全局，不进 bundle），以回调形式注入名单同步器。
+function _autoSanitize(arr, listKind) {
+  const A = (typeof self !== 'undefined' && self.SF_ANALYZER) || null;
+  if (!A || typeof A.sanitizeCloudDomains !== 'function') {
+    throw new Error('后台缺少 analyzer，已跳过（不写未经清洗的名单）');
+  }
+  return A.sanitizeCloudDomains(arr, { allowWild: true, listKind: listKind });
+}
+function _autoNormCorrect(arr) {
+  // 纯逻辑（输入形态解析 / 品牌清洗 / 去重 / 选主域名）已下沉 src/domain/autoupdate/correct.js；
+  // 这里只提供宿主能力：SF_IOCS 是 190 KB 运行期特征库，不进 bundle，故以参数注入。
+  const I = (typeof self !== 'undefined' && self.SF_IOCS) || null;
+  if (!I || typeof I.normalizeCorrectSites !== 'function') return [];
+  return BG.AUTO_CLOUD_PURE.normalizeCorrectSites(arr, I.normalizeCorrectSites.bind(I));
+}
+
+// 徽标：唯一出口 sfUpdateBadgeApply（保留函数锚点，真实逻辑在 AUTO.createBadge）
+const AUTO_BADGE = AUTO.createBadge({
+  action: PF.action, runtime: PF.runtime, storage: PF.storage,
+  t: function (zh, en) { return sfErrText(zh, en); },
+  normTag: BG.AUTO_VERSION.normTag, cmpVersion: BG.AUTO_VERSION.cmpVersion,
+  UPDATE_KEY: SF_AUTO_UPDATE_KEY
+});
+function sfUpdateBadgeApply(latest, local) { return AUTO_BADGE.apply(latest, local); }
+function sfUpdateBadgeRestore() { return AUTO_BADGE.restore(); }
+
+// 系统通知：独立开关 + 同版本只提醒一次
+const AUTO_NOTIFY = AUTO.createNotify({
+  notifications: PF.notifications, storage: PF.storage, runtime: PF.runtime, tabs: PF.tabs,
+  t: function (zh, en) { return sfErrText(zh, en); },
+  normTag: BG.AUTO_VERSION.normTag, cmpVersion: BG.AUTO_VERSION.cmpVersion,
+  NOTIFY_UPDATE_KEY: SF_NOTIFY_UPDATE_KEY, NOTIFIED_VER_KEY: SF_NOTIFIED_VER_KEY,
+  // 5.4：创建通知与「点击时认不认这条通知」共用同一个前缀（原来 notify.js 自己拼一份，
+  //   改动格式就会出现「通知弹得出来、点了没反应」）。
+  NID_PREFIX: NOTIFY_NS.UPDATE,
+  log: console.log.bind(console)
+});
+function sfUpdateNotify(latest, local) { return AUTO_NOTIFY.fire(latest, local); }
+function sfUpdateNotifyOpen(nid) { return AUTO_NOTIFY.open(nid); }
+
+// 版本检查编排
+const AUTO_CHECK = AUTO.createCheck({
+  flags: AUTO_FLAGS, fetchJson: AUTO_FETCH, releaseApi: AUTO.RELEASE_API,
+  headers: { 'Accept': 'application/vnd.github+json' }, timeoutMs: 12000,
+  UPDATE_KEY: SF_AUTO_UPDATE_KEY, LAST_VER_KEY: SF_AUTO_LAST_VER_KEY,
+  storage: PF.storage, runtime: PF.runtime,
+  normTag: BG.AUTO_VERSION.normTag, cmpVersion: BG.AUTO_VERSION.cmpVersion,
+  badge: AUTO_BADGE, notify: AUTO_NOTIFY,
+  verPeriod: SF_AUTO_VER_PERIOD, now: function () { return Date.now(); },
+  log: console.log.bind(console), warn: console.warn.bind(console)
+});
+// 单轮锁变量保留为锚点：真实锁在 AUTO_CHECK.isBusy() 内
+let sfAutoVerInFlight = null;
+async function sfAutoCheckUpdate(force) {
+  // 真实单轮锁在 AUTO_CHECK 内部；这里只维护同名锚点，且必须复位，否则并发后永久停在 true。
+  try { return await AUTO_CHECK.run(force); }
+  finally { sfAutoVerInFlight = AUTO_CHECK.isBusy() ? true : null; }
+}
+async function sfAutoCheckUpdateOnce() { return AUTO_CHECK.once(); }
+
+// 名单同步编排（sfAutoPull / sfAutoSameList 是锚点，真实逻辑在工厂内）
+const AUTO_CLOUD = AUTO.createCloudSync({
+  flags: AUTO_FLAGS, fetchJson: AUTO_FETCH, storage: PF.storage, runtime: PF.runtime,
+  CLOUD_KEYS: SF_AUTO_CLOUD_KEYS, CLOUD_API: AUTO.CLOUD_API, CLOUD_API_KEY: AUTO.CLOUD_API_KEY,
+  LAST_CLOUD_KEY: SF_AUTO_LAST_CLOUD_KEY, cloudPeriod: SF_AUTO_CLOUD_PERIOD,
+  extractDomains: BG.AUTO_CLOUD_PURE.extractDomains, sameList: BG.AUTO_CLOUD_PURE.sameList,
+  sanitize: _autoSanitize, normCorrect: _autoNormCorrect,
+  log: console.log.bind(console), warn: console.warn.bind(console), now: function () { return Date.now(); }
+});
+let sfAutoCloudInFlight = null;
+async function sfAutoPull(type) { return AUTO_CLOUD.pull(type); }
+async function sfAutoCloudSyncOnce(force) {
+  try { return await AUTO_CLOUD.run(force); }
+  finally { sfAutoCloudInFlight = AUTO_CLOUD.isBusy() ? true : null; }
+}
+// 旧实现（已下沉，正文保留在此注释中备查，不参与执行）：
+//   sfAutoPull(): fetchJson(CLOUD_API+'?type='+... ) → sfAutoExtractDomains → sfAutoSanitize(listKind)
+//   sfAutoCloudSyncOnce(): if (sfAutoCloudInFlight) busy → sfAutoDue(90%) → sfAutoCloudSyncOnceInner
+//   sfAutoCloudSyncOnceInner(): Promise.all([sfAutoPull('white'), sfAutoPull('black')]) 任一失败不写盘；
+//     sameW/sameB/sameC/sameE 比较后「if (!sameW) payload[SF_AUTO_CLOUD_KEYS.white] = white.list」只写变化项；
+//     sfAutoMarkRun(SF_AUTO_LAST_CLOUD_KEY) 只在两份都写成功后调用。
+
+// 写盘标记锚点：工厂内部只在「查到合法版本号 / 两份名单都写成功」后调用：
+//   sfAutoMarkRun(SF_AUTO_LAST_VER_KEY)   —— 版本检查成功
+//   sfAutoMarkRun(SF_AUTO_LAST_CLOUD_KEY) —— 名单同步两份都成功
+// 失败不写，下次启动 / 下个闹钟还会再试。真实执行由工厂负责，这里是锚点函数。
+function sfAutoMarkRun(key) { return AUTO_FLAGS.markRun(key); }
+void sfAutoMarkRun;
+
+// 闹钟：已存在就不动（保留原有周期与下次触发时间），只有缺了才创建
+function sfAutoEnsureAlarm(name, period, firstDelay) {
+  // 5.4：真实逻辑在 src/app/alarms/schedule.js（ensurePeriodic：存在即不重建）。
+  //   保留同名锚点，下面两行调用与测试断言不变。
+  ALARM_SCHED.ensurePeriodic(name, period, firstDelay);
+}
+sfAutoEnsureAlarm(SF_AUTO_VER_ALARM, SF_AUTO_VER_PERIOD, 2);
+sfAutoEnsureAlarm(SF_AUTO_CLOUD_ALARM, SF_AUTO_CLOUD_PERIOD, 5);
+// worker 每次唤醒先按缓存还原徽标（不联网），红点不会因 worker 重启消失
+sfUpdateBadgeRestore();
+
+// 5.4：登记进全局唯一的闹钟表（监听器在文件顶部只挂了一次）。
+ALARM_REG.define(SF_AUTO_VER_ALARM, function () { sfAutoCheckUpdate(); });
+ALARM_REG.define(SF_AUTO_CLOUD_ALARM, function () { sfAutoCloudSyncOnce(); });
+
+// 开机补偿：启动 / 安装 / 更新时各过一次 90% 闸门，补跑完立刻写时间戳去重。
+function sfAutoCatchUp(reason) {
+  try {
+    Promise.all([sfAutoCheckUpdate(false), sfAutoCloudSyncOnce(false)]).then(function (r) {
+      const v = r[0] || {}, c = r[1] || {};
+      if (v.skipped || c.skipped) {
+        console.log('[SilverFoxBlocker][' + reason + '补偿] 跳过：检查=' + (v.skipped || 'run') +
+          '，名单=' + (c.skipped || 'run'));
+      } else {
+        console.log('[SilverFoxBlocker][' + reason + '补偿] 已补跑本轮检查与名单同步');
+      }
+    }).catch(function (e) { console.warn('[SilverFoxBlocker][' + reason + '补偿] 失败：', e); });
+  } catch (e) {}
+}
+if (PF.runtime && PF.runtime.onStartup) {
+  PF.runtime.onStartup.addListener(function () { sfAutoCatchUp('启动'); });
+}
+if (PF.runtime && PF.runtime.onInstalled) {
+  PF.runtime.onInstalled.addListener(function (d) {
+    if (d && (d.reason === 'install' || d.reason === 'update')) sfAutoCatchUp('安装/更新');
   });
 }
 
+// 点通知主体 / 按钮 → 打开设置页「关于」（高亮版本行）
+// 5.4：路由规则在文件顶部的 NOTIFY_ROUTER 里注册（onClicked / onButton 各一条，
+//   且按钮只在 btnIndex===0 时才走），这里不再挂第二个监听器。
+
+// ===== 5.12：消息处理组的装配与注册（九组，各自一个文件、彼此零 import）=====
+// 为什么集中在文件末尾：端口里既有 function 声明（被提升，随手可用），也有 const
+//   （_stats / _tabState / NOTIFY / INTEL / ALARM_SCHED / AUTO_CHECK …）。写在文件前面会撞
+//   TDZ —— 注册本身不执行 handler，但 create*Handler(ports) 传参时要**求值**每个端口。
+//   dl-blacklist 当初能写在中段，是因为它只取 DL_BL.store 一个早期 const。
+//
+// 每个端口的 body 都是「一行转调」，不含判定：判定在 domain 或该域的 app 工厂里。
+// 一旦这里的某个 lambda 长出第二个 if，就说明有逻辑漏在编排层了。
+//
+// types 一律从 MSG.BY_HANDLER 取 —— 消息表是唯一真源，handler 自己不认识 type 清单。
+//   tools/test-msg-schema.js 会双向核对「表登记」与「各来源文件里的实现」，改一边不改另一边会红。
+const _intelResultCache = BG.INTEL.createResultCache();
+
+// 5.13：返回来源页域。两处细节都是踩过的坑：
+//   ① storage 写 `PF.storage && PF.storage.session` 而不是直接点下去 —— 平台层缺失时
+//      顶层属性访问会抛 TypeError，整个 service worker 起不来（5.10 在 tabstate 上踩过）；
+//   ② windows 端口可能整体不存在（无 windows 权限），此时退化为「只激活标签、不聚焦窗口」，
+//      由 close-return 判 null，而不是在这里塞一个空实现。
+const _returnTabs = BG.TABRETURN.createReturnTabsStore({
+  storage: PF.storage && PF.storage.session,
+  runtime: PF.runtime
+});
+const _returnClose = BG.TABRETURN.createCloseReturn({
+  store: _returnTabs,
+  tabs: {
+    get: function (id, cb) {
+      PF.tabs.get(id, function (t) { cb(PF.runtime.lastError, t); });
+    },
+    activate: function (id, cb) {
+      PF.tabs.update(id, { active: true }, function () { cb(PF.runtime.lastError); });
+    },
+    remove: function (id, cb) {
+      PF.tabs.remove(id, function () { cb(PF.runtime.lastError); });
+    }
+  },
+  windows: (PF.windows && PF.windows.update) ? {
+    focus: function (id, cb) {
+      PF.windows.update(id, { focused: true }, function () { cb(PF.runtime.lastError); });
+    }
+  } : null
+});
+
+// 「立即更新」→ 一次性 alarm 的映射。alarm 名是编排层的知识：handler 只给名单 id。
+function _fireManualAlarm(sourceId) {
+  if (sourceId === 'openphish') return ALARM_SCHED.fireOnce(ALARM_NAMES.opManual, 200);
+  if (sourceId === 'phishdestroy') return ALARM_SCHED.fireOnce(ALARM_NAMES.pdManual, 200);
+  if (sourceId === 'hagezi') return ALARM_SCHED.fireOnce(ALARM_NAMES.hgManual, 200);
+  return ALARM_SCHED.fireOnce(ALARM_NAMES.adlManualPrefix + sourceId, 200);
+}
+
+MSG_ROUTER.register(MSG.BY_HANDLER['tabs'], BG.HANDLERS.createTabsHandler({
+  openTab: function (opts, cb) {
+    PF.tabs.create(opts, function (tab) {
+      // ⚠️ cb 可能不存在（SF_OPEN_OPTIONS_SECTION 只开页面、不需要回执）——
+      //   无条件调 cb 会在 tabs.create 的回调里抛 TypeError（差分测试抓到的）。
+      if (typeof cb === 'function') cb(tab, PF.runtime.lastError);
+    });
+  },
+  selfBase: function () { return PF.runtime.getURL(''); },
+  // 5.13：这两个端口现在直接是域的出口，不再指向本文件里的自由函数。
+  rememberReturnTab: _returnTabs.remember,
+  closeAndReturn: _returnClose.run,
+  optionsBase: function () { return PF.runtime.getURL('ui/options.html'); },
+  removeTab: function (tabId, cb) {
+    PF.tabs.remove(tabId, function () { cb(PF.runtime.lastError); });
+  },
+  updateTab: function (tabId, opts) { PF.tabs.update(tabId, opts); }
+}));
+
+MSG_ROUTER.register(MSG.BY_HANDLER['rescue'], BG.HANDLERS.createRescueHandler({
+  handleFetchRescue: sfHandleFetchRescue
+}));
+
+MSG_ROUTER.register(MSG.BY_HANDLER['intel'], BG.HANDLERS.createIntelHandler({
+  getSettings: function () { return getSettings(); },
+  stripWww: BG.NET_PURE.stripWww,
+  regDomain: function (host) { return _regDomain(host); },
+  queryIcp: function (dom) { return queryIcp(dom); },
+  queryDomainAge: function (dom) { return queryDomainAge(dom); },
+  providers: THREAT_INTEL_PROVIDERS,
+  // 这两个函数来自另一个 script（密钥加密），可能整体缺失 —— 旧实现是 typeof 检查，
+  //   现在把检查挪到装配处：handler 里只判 null，不再依赖「全局有没有这个函数」。
+  looksEncrypted: (typeof sfLooksEncrypted === 'function') ? sfLooksEncrypted : null,
+  decryptKey: (typeof sfDecryptKey === 'function') ? sfDecryptKey : null,
+  resultCache: _intelResultCache,
+  foxApiLookup: function (h) { return foxApiLookup(h); }
+}));
+
+MSG_ROUTER.register(MSG.BY_HANDLER['dl-blacklist'], BG.HANDLERS.createDlBlacklistHandler({
+  store: DL_BL.store
+}));
+
+MSG_ROUTER.register(MSG.BY_HANDLER['verdict'], BG.HANDLERS.createVerdictHandler({
+  recordDetected: updateStats,
+  loadState: loadState,
+  saveState: saveState,
+  setDanger: BG.TABSTATE_PURE.setDanger,
+  isTainted: isTainted,
+  clearChain: BG.TABSTATE_PURE.clearChain,
+  release: BG.TABSTATE_PURE.release,
+  noteReleased: function (h) { _tabState.noteReleased(h); },
+  setLastVerdict: function (tabId, level) {
+    try { lastVerdictLevel[tabId] = level; } catch (e) {}
+  },
+  resolveAnalysis: resolveAnalysis
+}));
+
+MSG_ROUTER.register(MSG.BY_HANDLER['download'], BG.HANDLERS.createDownloadHandler({
+  noteGesture: noteUserGesture,
+  originOf: _originOfUrl,
+  getPending: function (tabId) { return _A.getPending(tabId); },
+  clearPending: function (tabId) { return _A.clearPending(tabId); },
+  cancelAndErase: _cancelAndErase,
+  authGrant: _authGrant,
+  authPersist: _authPersist,
+  siteMark: _siteMark,
+  siteKeyOfHost: _siteKeyOfHost,
+  parseHost: parseHost,
+  addAllowed: addAllowedDownload,
+  allowTabTemp: function (tabId, ms) { tempAllowedTabs[tabId] = Date.now() + ms; },
+  canDownload: function () { return !!(PF.downloads && PF.downloads.download); },
+  downloadUrl: function (url, cb) {
+    PF.downloads.download({ url: url }, function () {
+      const err = PF.runtime.lastError;
+      cb(err ? (err.message || err) : null);
+    });
+  },
+  searchByUrl: function (url, cb) {
+    PF.downloads.search({ url: url }, function (items) { cb(items); });
+  },
+  resumeDownload: function (id, cb) { return _resumeDownload(id, cb); },
+  tabMsg: safeTabMsg,
+  dlLearn: _dlLearn,
+  learnPayloadHosts: learnPayloadHosts,
+  followResolver: followResolver,
+  bumpBlocks: function () { _stats.bumpBlocks(); }
+}));
+
+MSG_ROUTER.register(MSG.BY_HANDLER['notify'], BG.HANDLERS.createNotifyHandler({
+  danger: function (payload) { NOTIFY.danger(payload); }
+}));
+
+MSG_ROUTER.register(MSG.BY_HANDLER['community'], BG.HANDLERS.createCommunityHandler({
+  invalidateSettings: function () { _settings.invalidate(); },
+  fireManual: _fireManualAlarm,
+  listsOn: communityListsOn,
+  getSource: function (id) { return INTEL.get(id); }
+}));
+
+MSG_ROUTER.register(MSG.BY_HANDLER['auto-update'], BG.HANDLERS.createAutoUpdateHandler({
+  checkUpdate: function (force) { return sfAutoCheckUpdate(force); },
+  cloudSync: function (force) { return sfAutoCloudSyncOnce(!!force); },
+  normTag: BG.AUTO_VERSION.normTag,
+  record: AUTO_CHECK.record
+}));
+
+// 5.2：全局唯一的 onMessage 监听器。返回值决定是否保持 sendResponse 通道；
+//   async 口径写在 msg-schema.js，由 tools/test-msg-schema.js 逐条核对。
+if (PF.runtime && PF.runtime.onMessage) {
+  PF.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+    return MSG_ROUTER.dispatch(msg, sender, sendResponse);
+  });
+}

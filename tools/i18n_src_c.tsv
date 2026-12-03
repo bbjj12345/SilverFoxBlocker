@@ -1,0 +1,39 @@
+﻿# 第三批：静态 HTML 收尾（零碎片段 + 首屏控件）
+SilverFoxBlocker · 设置	SilverFoxBlocker · Settings
+黑暗	Dark
+明亮	Light
+跟随系统	Follow system
+反转系统	Inverted system
+对	For a page 
+的页面，用一个	, the extension uses a
+重跑它自己的同源跳转端点（	to re-run that page's own same-origin redirect endpoint (
+命中风险时在 Windows 右下角弹出系统通知（toast），更易引起注意（默认开启）	Pop a Windows system notification (toast) in the lower-right corner on a hit — harder to miss (on by default)
+共 0 条	0 entries
+与	and
+通配符）	wildcards)
+可命中 cdn1 / cdn-bj），	matches cdn1 / cdn-bj),
+匹配单个字符，	matches a single character,
+等价于	is equivalent to
+；不支持跨级通配，也不能通配顶级域（	; cross-label wildcards and top-level wildcards are not supported (
+不会生效）。	does not take effect).
+：名单存在本地（storage.local），不再受浏览器 sync 单键 8KB（约 550 条）限制。	: lists are stored locally (storage.local) and are no longer limited by the browser's 8 KB per-key sync quota (about 550 entries).
+只发送上方输入框里的域名（每行一个），不会上传浏览记录。作者整理后会择优并入云端白名单。	Sends only the domains in the box above (one per line); no browsing history is uploaded. After review, the best entries may be merged into the cloud allowlist.
+可命中 7f3abot / xbot），	matches 7f3abot / xbot),
+匹配单个字符（	matches a single character (
+；不支持跨级通配，也不能通配顶级域，	; cross-label and top-level wildcards are not supported,
+（名单存在本地 storage.local，不受 sync 单键 8KB 限制；通配按尾部标签分桶查找，条数只影响内存）。	(lists are local in storage.local, free of the 8 KB sync limit; wildcards are looked up by trailing-label buckets, so the entry count only affects memory).
+只发送上方输入框里的域名（每行一个），不会上传浏览记录。作者复核后会择优并入云端黑名单。	Sends only the domains in the box above (one per line); no browsing history is uploaded. After review, the best entries may be merged into the cloud blocklist.
+> 自定义黑名单 > 三档白名单。	&gt; custom blocklist &gt; the three allowlists.
+360系统急救箱独立版64位	360 System Rescue standalone (64-bit)
+如果你的系统已经感染了银狐木马	If your system is already infected with the Silver Fox trojan and the Huorong anti-rootkit tool did not solve it, use the button on the right to fetch and download the latest 360 System Rescue. If Windows shows a compatibility prompt while it runs saying the driver cannot be loaded on this device, turn off "Memory integrity", restart, and run it again. When it finishes scanning, restart immediately for a thorough cleanup.
+如何下载hrkill_unsign.exe：	How do I download hrkill_unsign.exe:
+如何运行hrkill_unsign.exe：	How do I run hrkill_unsign.exe:
+下载入口是蓝奏云分享页，点击右侧按钮	The download entry is a Lanzou share page: the button opens it in a new tab and copies the access code to the clipboard so you can paste it there. If the clipboard is empty, type the code shown below.
+版本	Version
+云端名单	Cloud list
+云端黑名单、云端白名单	Cloud blocklist and cloud allowlist
+），所以	), so
+或	or
+误报	False positive
+漏报	Missed detection
+其他	Other

@@ -1,0 +1,63 @@
+/*
+ * src/app/autoupdate/ports.js —— 自动更新域的宿主端口（5.3）
+ *
+ * 把 PF.storage / fetch / 定时器 / 时钟收口成显式注入的依赖，
+ * 让 check / cloud 两个编排模块不碰任何宿主 API（R-2b 的 chrome.* 只在 platform）。
+ * 端口工厂彼此独立、无业务：读开关、读/写「上次成功」、时间闸门、带超时的 JSON fetch。
+ */
+
+/** 读两枚开关（老用户没有这两个键 → 默认开）与「上次跑成功」闸门。 */
+export function createFlags(storage, opts) {
+  const o = opts || {};
+  const now = o.now || function () { return Date.now(); };
+  const ratio = o.ratio == null ? 0.9 : Number(o.ratio);
+
+  function read(cb) {
+    try {
+      storage.sync.get({ autoCheckUpdate: true, autoCloudUpdate: true }, function (s) {
+        cb(!!(s && s.autoCheckUpdate !== false), !!(s && s.autoCloudUpdate !== false));
+      });
+    } catch (e) { cb(true, true); }
+  }
+
+  function lastRun(key) {
+    return new Promise(function (resolve) {
+      try {
+        storage.local.get({ [key]: 0 }, function (s) { resolve(Number(s && s[key]) || 0); });
+      } catch (e) { resolve(0); }
+    });
+  }
+
+  // 只在跑成功后调用：失败不写，下次启动 / 下个闹钟还会再试。
+  function markRun(key) {
+    try { storage.local.set({ [key]: now() }); } catch (e) {}
+  }
+
+  async function due(key, periodMin) {
+    const last = await lastRun(key);
+    if (!last) return true;
+    return (now() - last) >= periodMin * 60000 * ratio;
+  }
+
+  return { read: read, lastRun: lastRun, markRun: markRun, due: due };
+}
+
+/** 带超时的 JSON fetch。fetch / AbortController / 定时器全部由调用方注入。 */
+export function createFetchJson(deps) {
+  const d = deps || {};
+  const doFetch = d.fetch;
+  const AC = d.AbortController;
+  const setTimer = d.setTimeout;
+  const clearTimer = d.clearTimeout;
+
+  return async function fetchJson(url, opts, ms) {
+    const ctrl = new AC();
+    const timer = setTimer(function () { try { ctrl.abort(); } catch (e) {} }, ms || 12000);
+    try {
+      const res = await doFetch(url, Object.assign({ cache: 'no-store', signal: ctrl.signal }, opts || {}));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const text = await res.text();
+      try { return JSON.parse(text); } catch (e) { throw new Error('返回的不是合法 JSON'); }
+    } finally { clearTimer(timer); }
+  };
+}

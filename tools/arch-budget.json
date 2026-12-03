@@ -1,0 +1,13 @@
+{
+  "_why": "R-2b / R-7 的遗留存量预算：逐文件冻结，涨一处即让 R-13 变红。还掉存量后用 node tools/test-arch.js --budget-stamp 重录（重录前先确认变化都来自「删掉」而不是「挪走」）。",
+  "rules": {
+    "R-2b": {
+      "total": 0,
+      "files": {}
+    },
+    "R-7": {
+      "total": 0,
+      "files": {}
+    }
+  }
+}
