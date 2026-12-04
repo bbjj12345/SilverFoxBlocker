@@ -36,6 +36,7 @@ id = "112de06669d341c5acad07e950411df3"
 [vars]
 GITEE_OWNER = "bbjj12345"
 GITEE_REPO = "silver-fox-blocker-cloud"
+TURNSTILE_SITE_KEY = "0x4AAAAAAGVz3ovQlQiJuifk"
 # ============================================================================
 # ⚠️ 反馈接口的签名密钥 **不要** 写在这里（v1.13.11 起）
 #   POST 反馈现在只认 HMAC-SHA256 签名，密钥放在 Cloudflare Secret 里：
@@ -63,7 +64,7 @@ GITEE_REPO = "silver-fox-blocker-cloud"
 # TURNSTILE_ENFORCE = "soft"
 # TURNSTILE_SOFT_QUOTA = "3"
 # 旧：一行被注释掉的占位，容易被误以为已配置 —— 2026-11-27 取消注释，真实生效。
-TURNSTILE_SITE_KEY = "0x4AAAAAAGVz3ovQlQiJuifk"
+
 
 # 巡检结果邮件的收件人（可选）。
 # 默认发到 feedback@silverfoxblocker.dpdns.org，再由 Cloudflare Email Routing 转发到
