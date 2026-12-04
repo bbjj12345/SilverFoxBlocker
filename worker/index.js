@@ -1613,6 +1613,26 @@ var index_default = {
     }
 
     // ==========================================
+    // 脚本分发：GET /script
+    //   从 SCRIPT_STORE KV 读取脚本原文返回，供用户 irm 拉取。
+    //   不加 API Key 校验，因为目标就是让命令行直接拉取；
+    //   不参与 CORS 白名单，因为 irm 不带 Origin 头。
+    // ==========================================
+    if (request.method === "GET" && url.pathname === "/script") {
+      const script = await env.SCRIPT_STORE.get("script:emergency");
+      if (!script) {
+        return new Response("Not found", { status: 404 });
+      }
+      return new Response(script, {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff"
+        }
+      });
+    }
+
+    // ==========================================
     // 功能 A: 实时拉取并返回名单 (GET /list)
     //   主源 GitHub 私有仓库 → 备源 Gitee 私有镜像仓库
     //   加 ?diag=1 只回诊断信息（逐通道的尝试记录），不返回名单正文

@@ -90,3 +90,7 @@ invocation_logs = true
 # 每天 03:00 UTC（北京时间 11:00）跑一次名单存活巡检。
 # 注意 Cron 用 UTC：写成 "0 3 * * *" 就是北京时间 11:00，不是凌晨 3 点。
 crons = ["0 3 * * *"]
+
+[[kv_namespaces]]
+binding = "SCRIPT_STORE"
+id = "8293e28fd7ac4676b0022d1e7554714c"
