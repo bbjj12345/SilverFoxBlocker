@@ -1,7 +1,7 @@
 // 界面英文词典（由 tools/i18n_build.py 从 tools/i18n_src_*.tsv 生成，勿手改）
 // 键 = 界面里的中文原文；值 = 英文。匹配方式见 ui/i18n.js：整串精确匹配。
 // 本文件是 ESM 模块：只有 ui/i18n.js 一处 import 它（R-7 禁止挂 window.SF_*）。
-// 共 821 条；对应真实字符串 977 条，未覆盖 149 条。
+// 共 824 条；对应真实字符串 982 条，未覆盖 150 条。
 export const SF_I18N_EN = {
   "(空)": "(empty)",
   "* 匹配同一级域名内的任意字符（不跨 .），? 匹配单个字符；`*.foo.com` 等价于 `foo.com`。": "* matches any characters within one domain label (it does not cross “.”), ? matches a single character; `*.foo.com` is equivalent to `foo.com`.",
@@ -151,6 +151,7 @@ export const SF_I18N_EN = {
   "修改 hosts 文件。hosts 文件位于": "Edit the hosts file. It lives at",
   "修改后点击「保存设置」生效": "Press \"Save settings\" after editing for changes to take effect",
   "假冒官方话术": "Fake-official wording",
+  "先检查一下运行环境": "Check your setup first",
   "先自动保存本区块的名单开关（与点「保存设置」等效，只写这 6 个键），再强制抓取一次最新名单，不受「24 小时内已更新」限制；因此刚打开开关就可以直接点更新": "First saves this section's list switches automatically (same as Save settings, but only these 6 keys), then forces one fresh fetch of the latest lists, ignoring the once-per-24-hours limit — so you can click Update right after switching it on",
   "免费用户限额：每分钟 1 次、每周 10000 次、每月 30000 次。": "Free-tier limits: 1 per minute, 10,000 per week, 30,000 per month.",
   "免费用户限额：每分钟 4 次、每日 500 次。": "Free-tier limits: 4 per minute, 500 per day.",
@@ -532,6 +533,7 @@ export const SF_I18N_EN = {
   "漏报": "Missed detection",
   "火绒专杀官方下载直链（无签名版，按钮已自动获取最新版，可手动复制备用）：": "Huorong official direct link (unsigned build; the button has already resolved the latest version, and you can copy the link as a fallback):",
   "火绒恶性木马专杀工具（无签名版）": "Huorong anti-rootkit tool (unsigned build)",
+  "点「确定」前往「关于」页，再点「检查环境」即可看清。": "Press \"OK\" to open the About page, then run \"Check environment\".",
   "点击「创建凭据」→「API 密钥」。": "Click \"Create credentials\" → \"API key\".",
   "点击复制": "Click to copy",
   "点击复制提取码": "Click to copy the passcode",
@@ -760,6 +762,7 @@ export const SF_I18N_EN = {
   "顶级域通配": "Top-level wildcard",
   "项目仓库": "Project repository",
   "预算不够就干脆不发请求": "Skip the request outright when the budget is too low",
+  "首次使用建议先确认安装方式：商店版由浏览器自动更新，开发人员模式需要自己下载新包，两者的「检查更新」结果并不通用。": "It is worth confirming how this copy is installed: store builds update through the browser, while developer-mode copies must download new packages by hand — \"check for updates\" results are not interchangeable.",
   "验证组件 30 秒内没有加载出来，点击重试后仍未成功（多为网络问题）": "The verification widget did not load within 30 s and retrying did not help (usually a network issue)",
   "验证组件初始化失败（site key 与域名不匹配？）": "The verification widget failed to initialise (is the site key wrong for this domain?)",
   "验证组件未能加载": "The verification widget failed to load",

@@ -1318,6 +1318,17 @@ PF.runtime.onInstalled.addListener(function (details) {
   // 5.11：默认值只在 src/data/settings-defaults.js 出现一次；「缺省键补进去、已有值不动」在 store
   _settings.ensureDefaults();
   _stats.ensure();   // 5.9：统计默认值只在 src/app/stats/store.js 出现一次
+  /* 2026-12-04：首次安装标记 —— 设置页据此弹「先检查一下环境」。
+     只认 reason === 'install'：升级（update / browser_update）不写，
+     否则每个老用户升级后都会莫名其妙被问一次「你是什么装法」。
+     清理由设置页负责（点确定或取消都清），所以这个提示一辈子只出现一次。 */
+  try {
+    if (details && details.reason === 'install') {
+      PF.storage.local.set({ sfEnvPromptPending: true });
+    }
+  } catch (e) {
+    console.warn('[SilverFoxBlocker] 首次安装标记写入失败（只影响那条新手提示）：', e && e.message ? e.message : e);
+  }
   // 社区名单：仅在总开关与各名单开关都开启时预热内存，并在已启用时触发一次更新
   // （避免首次启用后 24h 内无名单可用；已更新的名单会被 maybeUpdate* 的 24h 幂等约束跳过）
   getSettings().then(function (s) {

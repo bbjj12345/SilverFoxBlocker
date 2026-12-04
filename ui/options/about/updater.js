@@ -932,6 +932,33 @@ export function createUpdater(port) {
     }, 80);
   }
 
+  /* 2026-12-04：把「检查环境」按钮所在的那一行滚进视野并闪两下。
+     首次安装提示的「确定」走这里 —— 它要的是「版本」行（检查环境在那里），
+     而 sfGoAboutUpdateRow 指向的是「本地版」下载行，两者不能混用。 */
+  function sfGoAboutEnvRow() {
+    const nav = findNavForTarget('about');
+    if (nav && !nav.classList.contains('active')) nav.click();
+    const btn = $('checkEnvBtn');
+    let row = null;
+    try { row = (btn && btn.closest) ? btn.closest('.about-row') : null; } catch (e) { row = null; }
+    if (!row) {
+      // 兜底：按 data-page-node-id 找到「版本」行的内容容器，再上溯到 .about-row
+      const wrap = document.querySelector('[data-page-node-id="SF_UC_VER_WRAP"]');
+      row = (wrap && wrap.parentNode && wrap.parentNode.classList &&
+        wrap.parentNode.classList.contains('about-row')) ? wrap.parentNode : null;
+    }
+    if (!row) return;
+    setTimeout(function () {
+      try { row.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      catch (e) { try { row.scrollIntoView(); } catch (e2) {} }
+      // 先摘再挂 + 强制重排：连点「确定」时动画也能从头再播一遍
+      row.classList.remove('is-flash');
+      void row.offsetWidth;
+      row.classList.add('is-flash');
+      setTimeout(function () { row.classList.remove('is-flash'); }, 3400);
+    }, 80);
+  }
+
   // 手动 / 自动两个入口的唯一出口
   function sfAnnounceNewVersion(latest, current, opts) {
     const tag = sfNormTag(latest);
@@ -1099,6 +1126,8 @@ export function createUpdater(port) {
      其余（探测、镜像、比较、伪横幅）都是实现细节，外部直接调会绕过「焦点安全 + 延后播报」那套时序。 */
   return {
     goAboutUpdateRow: sfGoAboutUpdateRow,
+    // 2026-12-04：首次安装提示的「确定」用它 —— 落到「版本」行（检查环境在那里）
+    goAboutEnvRow: sfGoAboutEnvRow,
     announceNewVersion: sfAnnounceNewVersion,
     bindUpdateModal: sfBindUpdateModal,
     watchAutoUpdate: sfWatchAutoUpdate,

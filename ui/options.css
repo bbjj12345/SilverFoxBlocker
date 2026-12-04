@@ -393,7 +393,9 @@ html.theme-light .dlbl-item .dx { border-color: rgba(0,0,0,.16); }
 .stat-box .c { font-size: calc(12px * var(--sf-scale)); opacity: .65; margin-top: 4px; }
 
 /* 关于 */
-.about-row { display: flex; gap: 14px; padding: 14px 4px; border-top: 1px solid rgba(255,255,255,.07); font-size: calc(13px * var(--sf-scale)); }
+/* 2026-12-04：关于页的分隔线由实线改成**虚线**（实线太像表格，虚线读作「分段」）。
+   原规则：border-top: 1px solid rgba(255,255,255,.07); —— 太淡，1080 宽下几乎看不见。 */
+.about-row { display: flex; gap: 14px; padding: 14px 4px; border-top: 1px dashed rgba(255,255,255,.16); font-size: calc(13px * var(--sf-scale)); }
 .about-row:first-of-type { border-top: none; }
 .about-row .ak { flex: 0 0 96px; opacity: .6; font-weight: 600; }
 .about-row .av { flex: 1; font-weight: 700; }
@@ -595,7 +597,11 @@ html.theme-light textarea { background: rgba(255,255,255,.7); border: 1px solid 
 html.theme-light textarea:focus { border-color: rgba(47,111,237,.55); box-shadow: 0 0 0 3px rgba(47,111,237,.16); }
 html.theme-light .stat-box { background: rgba(255,255,255,.7); border: 1px solid rgba(20,34,64,.1); }
 html.theme-light .stat-box .n { background: linear-gradient(135deg,#3a7bf0,#7a5cff); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
-html.theme-light .about-row { border-top: 1px solid rgba(20,34,64,.07); }
+html.theme-light .about-row { border-top: 1px dashed rgba(20,34,64,.18); }
+/* 2026-12-04：亮色主题下，版本行内部的通道虚线与商店行内部的分隔线也要换成深色，
+   否则白底上那条 rgba(255,255,255,.16) 等于不存在。 */
+html.theme-light .about-row .av.av-btns .upd-line,
+html.theme-light .about-row .av.av-btns .store-line + .store-line { border-top-color: rgba(20,34,64,.18); }
 html.theme-light .about-row .av a { color: #2f6fed; }
 html.theme-light .about-row .av .mirror-tag { background: rgba(20,34,64,.07); }
 html.theme-light .rescue-ico { background: rgba(27,166,114,.12); border: 1px solid rgba(27,166,114,.3); }
@@ -1926,7 +1932,9 @@ html.theme-light .about-row .av .about-note { opacity: .7; }
 /* 每条通道一行：按钮 + 右侧一组开关（自动检查更新 / 系统通知），结果提示掉到下一行整行铺开。
    2026-12-04 晚：三行各自带自己的开关（三组共六枚），所以开关组用 margin-left:auto 贴右，
    与按钮同一行；提示永远独占下一行，避免长句子把开关挤走。 */
-.about-row .av.av-btns .upd-line { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
+/* 2026-12-04：每条通道独占一行，行间用虚线切开（原来只有 margin-top，三条通道挤成一块）。
+   第一条（GitHub）也要有线：它与上面的「版本号 + 检查环境」是两类信息。 */
+.about-row .av.av-btns .upd-line { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(255,255,255,.16); }
 .about-row .av.av-btns .upd-line .about-note { flex: 1 1 100%; min-width: 0; }
 .about-row .av.av-btns .upd-toggles {
   margin-left: auto; display: flex; flex-direction: column; align-items: flex-end;
@@ -1938,7 +1946,8 @@ html.theme-light .about-row .av .about-note { opacity: .7; }
 .about-row .av.av-btns .upd-head .env-tip { flex: 1 1 100%; min-width: 0; }
 /* 扩展商店：两枚按钮各占一行（2026-12-04 新增 Chrome Web Store） */
 .about-row .av.av-btns .store-line { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.about-row .av.av-btns .store-line + .store-line { margin-top: 10px; }
+/* 2026-12-04：扩展商店的两条入口也用虚线分开（Edge / Chrome 各一行）。 */
+.about-row .av.av-btns .store-line + .store-line { margin-top: 12px; padding-top: 12px; border-top: 1px dashed rgba(255,255,255,.16); }
 /* 每条商店说明跟在它自己的按钮下面（两条并排会把长句挤成两列） */
 .about-row .av.av-btns .store-line .about-note { flex: 1 1 100%; min-width: 0; max-width: 120ch; }
 /* 「安装方式 / 浏览器 / 更新应走哪条通道」——比普通提示长，给它更宽的基准宽度 */
@@ -2089,6 +2098,19 @@ html.theme-light .about-row .auto-update-tip.is-fail { color: #c0392b; }
      2) 一行来源说明（手动检查 / 后台自动检查）；
      3) 「立即更新」跳过去之后，给「版本更新」行一个短暂的高亮呼吸，告诉用户入口在哪。 */
 .upd-modal { width: min(420px, 92vw); }
+/* 2026-12-04：首次安装提示。默认 .modal 只有 380px，这段说明有两句、会折成四行，放宽一点。
+   「取消」用中性次要按钮（.btn-ghost 在别处是危险/取消的红色，这里不是危险操作）。 */
+.env-modal { width: min(460px, 92vw); }
+/* 正文左对齐：两段说明居中排版时右边缘参差，读起来像标语；标题仍居中（继承 .modal h3）。 */
+.env-modal p { text-align: left; }
+.env-modal p + p { margin-top: -10px; }
+.env-modal .btn.env-secondary {
+  color: rgba(235, 242, 255, .88); background: rgba(255, 255, 255, .07);
+  border: 1px solid rgba(255, 255, 255, .16); box-shadow: none;
+}
+html.theme-light .env-modal .btn.env-secondary {
+  color: rgba(27, 35, 51, .82); background: rgba(20, 34, 64, .06); border-color: rgba(20, 34, 64, .16);
+}
 /* 「稍后」用中性次要按钮：.btn-ghost 在其它地方是「危险/取消」的红色，语义不对 */
 .upd-modal .btn.upd-secondary {
   color: rgba(235, 242, 255, .88); background: rgba(255, 255, 255, .07);

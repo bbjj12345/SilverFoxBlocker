@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.17.12**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.18.12**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 37 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,7 +21,23 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.17.12**，以 `m
 
 ---
 
-## 🆕 本次更新（v2.17.12）：代码结构重构（判定与拦截不变） / Structural refactor
+## 🆕 本次更新（v2.18.12）：首次安装引导 + 两处界面修正 / First-run prompt and two UI fixes
+
+**中文**
+
+- **首次安装会问一句「先检查一下运行环境」**：Chromium 线有两种装法 —— 商店版由浏览器自动更新，开发人员模式要自己下载新包，两者的「检查更新」结果并不通用，新用户常常查到新版本却装不上。现在首次安装后第一次打开设置页会弹一个提示：点「确定」跳到「关于 → 版本」，并把「检查环境」所在那一行滚进视野、闪两下；点「取消」或按 Esc 只是关掉。**只弹一次**：后台在 `onInstalled` 里按 `reason === 'install'` 写一个本地标记，点过任一按钮就清掉；升级不写，老用户不会被打扰。
+- **修掉「自动学习的下载黑名单」提示被警告浮层盖住**：判危页上「扩展嗅探到隐藏的分发域名」那条轻提示挂在 `<body>`，而告警浮层挂在 `<html>`，两者 z-index 都是 `2147483647`（上限）—— 同层级按文档顺序绘制，body 在前、浮层在后，于是浮层整块盖住提示，用户只看到一个模糊黑框一闪。现在提示也挂 `<html>`，且每次显示都挪到末尾（浮层会重绘、被页面摘掉后还会补挂，只在创建时挂一次迟早又被盖）。
+- **关于页的分隔线改成虚线**：原来的实线透明度只有 `.07`，1080 宽下基本看不见。现在行与行之间、版本的三条更新通道之间、扩展商店的两条入口之间都用虚线切开；亮色主题单独给深色虚线，否则白底上等于不存在。
+- 版本号同步到 **v2.18.12**。**不新增权限、不新增第三方、不新增请求目标**；新增的本地存储只有一个布尔键 `sfEnvPromptPending`（是否还需要弹那条首次安装提示），点过按钮即写为 `false`。
+
+**English**
+
+- **A first-run prompt asks you to check your setup.** This line has two ways to install — a store build updated by the browser, and a developer-mode copy that has to download new packages by hand. Their "check for updates" results are not interchangeable, and new users often found a newer version they could not install. The first time the settings page opens after installation, a dialog now offers two choices: **OK** jumps to *About → Version* and scrolls the row containing "Check environment" into view with a double flash; **Cancel** (or Esc) just closes it. It **appears once**: the background sets a local flag in `onInstalled` only when `reason === 'install'`, and either button clears it; upgrades never set it, so existing users are not interrupted.
+- **Fixed: the "auto-learned download blacklist" toast was hidden behind the warning overlay.** On a danger page the "hidden distribution domain identified" toast was appended to `<body>` while the warning overlay is appended to `<html>`; both use `z-index: 2147483647` (the maximum), and at equal z-index the document order decides — body comes first, so the overlay painted over the toast and all you saw was a faint dark box. The toast now also lives under `<html>` and is re-appended on every show (the overlay is repainted and re-mounted after the page wipes the DOM, so mounting once is not enough).
+- **About-page separators are now dashed.** The old solid line used an alpha of `.07` and was effectively invisible at 1080 px wide. Rows, the three update channels and the two store entries are now separated by dashed lines; the light theme gets its own dark dash.
+- Version bumped to **v2.18.12**. No new permissions, third parties or request targets; the only new stored value is a local boolean `sfEnvPromptPending`.
+
+## 🕘 上一版（v2.17.12）：代码结构重构（判定与拦截不变） / Previous release: structural refactor
 
 **中文**
 
@@ -409,7 +425,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.17.12.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.18.12.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -736,7 +752,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v2.17.12 (`manifest.json` is the source of truth) |
+| Current version | v2.18.12 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 37 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |

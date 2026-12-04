@@ -20,6 +20,9 @@ import { isEnglish } from './lang.js';
  * 旧实现原文见 .bak/20261203_2330_step5_32_notices_rerender_options_split/ui/options.js 的 16-657 行。
  */
 import { createUpdater } from './options/about/updater.js';
+/* 2026-12-04：首次安装后的「先检查一下环境」提示。它不是某个分区的子功能 ——
+   要在设置页一打开就弹，与当前停在哪个分区无关，所以单独一个模块。 */
+import { createEnvPrompt } from './options/env-prompt.js';
 import { createRescue } from './options/rescue/index.js';
 import { createStats } from './options/stats/index.js';
 import { createDlBlacklist } from './options/rules/dl-blacklist.js';
@@ -1463,6 +1466,28 @@ function escapeHtml(s) {
 }
 async function init() {
   // 首次引导（OOBE）初始化设置向导已移除：直接加载设置页
+
+  /* 2026-12-04：首次安装提示（先检查环境）。
+     放在最前面、且不 await 任何设置读取 —— 它只依赖 storage.local 的一个布尔键，
+     设置读失败时也应该照常出现（那正是最需要用户去「检查环境」的时候）。 */
+  try {
+    createEnvPrompt({
+      $: $,
+      readPending: function (cb) {
+        try {
+          PF.storage.local.get({ sfEnvPromptPending: false }, function (o) {
+            cb(!!(o && o.sfEnvPromptPending === true));
+          });
+        } catch (e) { cb(false); }
+      },
+      clearPending: function () {
+        try { PF.storage.local.set({ sfEnvPromptPending: false }); } catch (e) {}
+      },
+      openAboutEnv: function () { UPDATER.goAboutEnvRow(); }
+    }).init();
+  } catch (e) {
+    console.error('[SilverFoxBlocker][设置页] 首次安装提示初始化失败（其余功能不受影响）：', e);
+  }
 
   // 动态写入版本号（取自 manifest，避免硬编码遗漏导致内部页面版本滞后）
   try {

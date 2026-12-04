@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：2.17.12
+ *    版本：2.18.12
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -1452,15 +1452,20 @@
     let el = null;
     let timer = null;
     let lastAt = 0;
+    function host() {
+      return doc.documentElement || doc.body || null;
+    }
     function show(msg, force) {
       const t = now();
       if (!force && t - lastAt < debounceMs) return false;
       lastAt = t;
-      if (!el || !doc.body || !doc.body.contains(el)) {
+      const h = host();
+      if (!h) return false;
+      if (!el) {
         el = doc.createElement("div");
         el.className = "sf-toast";
-        (doc.body || doc.documentElement).appendChild(el);
       }
+      if (el.parentNode !== h || h.lastElementChild !== el) h.appendChild(el);
       el.textContent = translate ? translate(msg) : msg;
       el.style.setProperty("color", "#ffd9d9", "important");
       el.style.display = "block";
