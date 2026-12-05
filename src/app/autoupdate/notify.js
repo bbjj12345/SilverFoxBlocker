@@ -26,13 +26,16 @@ export function createNotify(port) {
     try { return (runtime.getManifest() || {}).version || ''; } catch (e) { return ''; }
   }
 
-  function fire(latest, local) {
+  /* 5.38：三条通道各有自己的通知开关（notifyGithub / notifyEdge / notifyChrome）。
+     notifyKey 由编排层按通道传入；缺省用 GitHub 那一枚（手动检查走的就是它）。 */
+  function fire(latest, local, notifyKey) {
     try {
       const tag = normTag(latest);
       let cur = normTag(local);
       if (!cur) { try { cur = normTag(manifestVersion()); } catch (e) { cur = ''; } }
       if (!tag || cmpVersion(tag, cur) <= 0) return;   // 同版本 / 线上更低：不打扰
-      storage.sync.get({ [UPDATE_KEY]: false }, function (s) {
+      const switchKey = notifyKey || UPDATE_KEY;
+      storage.sync.get({ [switchKey]: false }, function (s) {
         if (!s || s[UPDATE_KEY] !== true) return;      // 默认关
         storage.local.get({ [NOTIFIED_KEY]: '' }, function (o) {
           if (o && normTag(o[NOTIFIED_KEY]) === tag) return;  // 这一版已提醒过
@@ -56,6 +59,42 @@ export function createNotify(port) {
     } catch (e) {}
   }
 
+  /* 5.37：商店版专用的通知出口。
+     不能复用 fire(latest, local)：那条靠 tag 比较，而原生更新检查只回答「有没有」，
+     拿不到版本号，tag 为空会被 `if (!tag ...) return` 直接挡掉。
+     去重键改用「store-当前版本」：同一版本只提醒一次，装了新版自然重新允许提醒。 */
+  function fireStore(local, channel, notifyKey) {
+    try {
+      let cur = normTag(local);
+      if (!cur) { try { cur = normTag(manifestVersion()); } catch (e) { cur = ''; } }
+      if (!cur) return;
+      const switchKey = notifyKey || UPDATE_KEY;
+      const ch = channel || 'store';
+      storage.sync.get({ [switchKey]: false }, function (s) {
+        if (!s || s[switchKey] !== true) return;      // 默认关
+        storage.local.get({ [NOTIFIED_KEY]: '' }, function (o) {
+          const key = 'store-' + ch + '-' + cur;
+          if (o && String(o[NOTIFIED_KEY] || '') === key) return;
+          try {
+            if (!(notifications && notifications.create)) return;
+            notifications.create(NID_PREFIX + key, {
+              type: 'basic',
+              iconUrl: runtime.getURL('icons/icon128.png'),
+              title: t('SilverFoxBlocker：商店里已有新版本', 'SilverFoxBlocker: a newer version is on the store'),
+              message: t('当前 v' + cur + '。浏览器的扩展商店会自行下载并安装更新，无需手动操作；也可以点此打开「关于」页查看。',
+                         'You have v' + cur + '. The browser store downloads and installs the update by itself — no action needed. Click to open the About page.'),
+              priority: 1,
+              requireInteraction: false,
+              buttons: [{ title: t('查看更新', 'View update') }]
+            }, function () { void runtime.lastError; });
+            storage.local.set({ [NOTIFIED_KEY]: key });
+            log('[SilverFoxBlocker][更新通知] 已弹出商店更新通知：v' + cur);
+          } catch (e) {}
+        });
+      });
+    } catch (e) {}
+  }
+
   // 点通知主体 / 按钮 → 打开设置页「关于」（带高亮锚点）
   function open(nid) {
     if (!nid || nid.indexOf(NID_PREFIX) !== 0) return;
@@ -67,5 +106,5 @@ export function createNotify(port) {
     }
   }
 
-  return { fire: fire, open: open };
+  return { fire: fire, fireStore: fireStore, open: open };
 }

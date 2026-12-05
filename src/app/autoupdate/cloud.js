@@ -51,7 +51,8 @@ export function createCloudSync(port) {
   }
 
   function readFlag() {
-    return new Promise(function (r) { flags.read(function (_, cloud) { r(cloud); }); });
+    // 5.38：flags.read 的回调变成 { autoVer, autoCloud } 对象
+    return new Promise(function (r) { flags.read(function (f) { r(!!(f && f.autoCloud)); }); });
   }
 
   async function syncInner(force) {

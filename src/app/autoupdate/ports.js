@@ -6,7 +6,13 @@
  * 端口工厂彼此独立、无业务：读开关、读/写「上次成功」、时间闸门、带超时的 JSON fetch。
  */
 
-/** 读两枚开关（老用户没有这两个键 → 默认开）与「上次跑成功」闸门。 */
+/** 读开关与「上次跑成功」闸门。
+ *
+ * 5.37 / 5.38：更新检查按**通道**拆成三枚（GitHub / Edge / Chrome），六枚开关（含三枚通知）
+ *   默认全关 —— 扩展同时发在三个地方，默认开只会让多数用户白跑请求。
+ *   回调形状：{ autoVer: { github, edge, chrome }, autoCloud }。
+ *   云端名单与渠道无关，仍默认开（直接决定拦截覆盖率）。
+ */
 export function createFlags(storage, opts) {
   const o = opts || {};
   const now = o.now || function () { return Date.now(); };
@@ -14,10 +20,21 @@ export function createFlags(storage, opts) {
 
   function read(cb) {
     try {
-      storage.sync.get({ autoCheckUpdate: true, autoCloudUpdate: true }, function (s) {
-        cb(!!(s && s.autoCheckUpdate !== false), !!(s && s.autoCloudUpdate !== false));
+      storage.sync.get({
+        autoCheckGithub: false, autoCheckEdge: false, autoCheckChrome: false,
+        autoCloudUpdate: true
+      }, function (s) {
+        s = s || {};
+        cb({
+          autoVer: {
+            github: s.autoCheckGithub === true,
+            edge: s.autoCheckEdge === true,
+            chrome: s.autoCheckChrome === true
+          },
+          autoCloud: s.autoCloudUpdate !== false
+        });
       });
-    } catch (e) { cb(true, true); }
+    } catch (e) { cb({ autoVer: { github: false, edge: false, chrome: false }, autoCloud: true }); }
   }
 
   function lastRun(key) {

@@ -20,5 +20,9 @@ export const CLOUD_KEYS = {
   white: 'sfCloudWhite', black: 'sfCloudBlack',
   correct: 'sfCloudCorrect', exception: 'sfCloudException', meta: 'sfCloudListMeta'
 };
+/* 5.38：三条更新通道各自的开关键（auto = 自动检查，notify = 查到更新发通知）。
+   旧键 autoCheckUpdate / notifyOnUpdate 自 5.37 起不再读写，仅为兼容老存储保留常量。 */
+export const VER_AUTO_KEYS = { github: 'autoCheckGithub', edge: 'autoCheckEdge', chrome: 'autoCheckChrome' };
+export const VER_NOTIFY_KEYS = { github: 'notifyGithub', edge: 'notifyEdge', chrome: 'notifyChrome' };
 export const NOTIFY_UPDATE_KEY = 'notifyOnUpdate';
 export const NOTIFIED_VER_KEY = 'sfNotifiedVersion';
