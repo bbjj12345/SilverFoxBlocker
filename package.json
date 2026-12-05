@@ -1,0 +1,5 @@
+{
+  "//": "把 src/ 声明为 ESM 作用域：源码一律标准 ESM（ADR-0001），这样 Node 可以直接 import 单个模块做离线单测，无需先打包。注意本文件不要加 name/version，它不是 npm 包。",
+  "type": "module",
+  "private": true
+}
