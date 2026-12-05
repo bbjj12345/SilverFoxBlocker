@@ -240,6 +240,56 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     t('[5] 提示与横幅互不复用同一节点', !doc.getElementById('sf-banner'));
   }
 
+  /* ------------------------------------------------- 6. toast 必须浮在告警浮层之上 */
+  /* 回归（2026-12-04）：判危页上「已识别隐藏分发域名」的 toast 被浮层整块盖住，
+     用户只看到一个模糊黑框一闪。根因是挂载点不同（toast 在 body、浮层在 html）且
+     z-index 同为 2147483647 —— 同层级由文档顺序决定绘制，body 在前、浮层在后，于是浮层在上。
+     这里用 DOM 顺序当绘制顺序的代理：toast 必须是 <html> 的最后一个子节点。 */
+  {
+    resetDom();
+    const T = UI.loadIntoWindow(win, 'src/app/content/notices/toast.js').createToast({
+      doc: doc,
+      setTimeout: (fn) => win.setTimeout(fn, 0),
+      clearTimeout: (id) => win.clearTimeout(id),
+      now: () => Date.now(),
+      translate: (m) => m,
+      holdMs: 100
+    });
+    t('[6] toast 挂在 <html> 下（与浮层同一父节点）', (() => {
+      T.show('已识别隐藏分发域名：cdn.evil.test', true);
+      const el = doc.querySelector('.sf-toast');
+      return !!el && el.parentNode === doc.documentElement;
+    })());
+
+    /* 真正的 bug 形态：toast 先弹过一条（节点已存在），浮层随后挂上 —— 再弹的那条不能又被盖住 */
+    const ov = doc.createElement('div');
+    ov.className = 'sf-overlay';
+    ov.id = 'sf-overlay';
+    doc.documentElement.appendChild(ov);
+    t('[6] 浮层后挂时，再次 toast 会挪到末尾（不被浮层盖住）', (() => {
+      T.show('已识别隐藏分发域名：cdn2.evil.test', true);
+      const el = doc.querySelector('.sf-toast');
+      /* 绘制次序按文档顺序：toast 必须是 <html> 的最后一个子节点，且排在浮层之后。 */
+      const idx = (n) => Array.prototype.indexOf.call(doc.documentElement.children, n);
+      return !!el && doc.documentElement.lastElementChild === el && idx(el) > idx(ov);
+    })());
+
+    t('[6] 连续两次 show 只复用同一个节点', (() => {
+      const all = doc.querySelectorAll('.sf-toast');
+      return all.length === 1;
+    })());
+
+    /* 样式兜底：toast 的 z-index 必须是上限值，别在后来的改动里被压低 */
+    const css = require('fs').readFileSync(path.join(ROOT, 'content', 'content.css'), 'utf8');
+    t('[6] .sf-toast 的 z-index 与 .sf-overlay 同为 2147483647', (() => {
+      const pick = (cls) => {
+        const m = new RegExp('\\.' + cls + '\\s*\\{[^}]*z-index:\\s*(\\d+)', 'i').exec(css);
+        return m ? m[1] : '';
+      };
+      return pick('sf-toast') === '2147483647' && pick('sf-overlay') === '2147483647';
+    })());
+  }
+
   console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');
   process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => {

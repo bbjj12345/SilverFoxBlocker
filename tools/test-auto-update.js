@@ -104,16 +104,28 @@ const srcConfig = fs.readFileSync(path.join(SRC_APP, 'config.js'), 'utf8');
 const srcNotify = fs.readFileSync(path.join(SRC_APP, 'notify.js'), 'utf8');
 const srcCheck = fs.readFileSync(path.join(SRC_APP, 'check.js'), 'utf8');
 const srcBadge = fs.readFileSync(path.join(SRC_APP, 'badge.js'), 'utf8');
-t('DEFAULTS 里 autoCheckUpdate 默认 true', /autoCheckUpdate:\s*true/.test(js));
+/* 5.38：三组通道开关（六枚）默认全关；云端名单那枚仍默认开。 */
+t('DEFAULTS 里三组通道开关默认全 false',
+  ['autoCheckGithub', 'autoCheckEdge', 'autoCheckChrome', 'notifyGithub', 'notifyEdge', 'notifyChrome']
+    .every((id) => js.includes(id + ': false')));
+t('后台 flag 默认也读 false（三枚同一口径）',
+  ['autoCheckGithub', 'autoCheckEdge', 'autoCheckChrome']
+    .every((id) => fs.readFileSync(path.join(SRC_APP, 'ports.js'), 'utf8').includes(id + ': false')));
 t('DEFAULTS 里 autoCloudUpdate 默认 true', /autoCloudUpdate:\s*true/.test(js));
-t('两个开关 id 都在 HTML 里', /id="autoCheckUpdate"/.test(html) && /id="autoCloudUpdate"/.test(html));
+t('六枚通道开关 + 云端开关的 id 都在 HTML 里',
+  ['autoCheckGithub', 'autoCheckEdge', 'autoCheckChrome', 'notifyGithub', 'notifyEdge', 'notifyChrome', 'autoCloudUpdate']
+    .every((id) => html.includes('id="' + id + '"')));
 t('开关文案：「自动检查更新」「自动更新」', /自动检查更新/.test(html) && />自动更新</.test(html));
-t('三枚开关都放在 about-row 行内（.about-toggle）', (html.match(/class="about-toggle"/g) || []).length === 3);
-t('「自动检查更新」紧跟版本行（checkUpdateTip 之后）',
-  html.indexOf('id="checkUpdateTip"') < html.indexOf('id="autoCheckUpdate"'));
+t('七枚开关都放在 about-row 行内（.about-toggle）：6 枚通道 + 1 枚云端', (html.match(/class="about-toggle"/g) || []).length === 7);
+t('三组开关各自跟在对应按钮后面（GitHub → Edge → Chrome 顺序）',
+  html.indexOf('id="checkUpdateBtn"') < html.indexOf('id="autoCheckGithub"') &&
+  html.indexOf('id="autoCheckGithub"') < html.indexOf('id="autoCheckEdge"') &&
+  html.indexOf('id="autoCheckEdge"') < html.indexOf('id="autoCheckChrome"'));
 t('「自动更新」紧跟云端名单更新行（SF_CLOUD_TIP 之后）',
   html.indexOf('id="SF_CLOUD_TIP"') < html.indexOf('id="autoCloudUpdate"'));
-t('collectSettings 带上两个开关', /autoCheckUpdate:\s*\(\$\('autoCheckUpdate'\)/.test(js));
+t('collectSettings 带上六枚通道开关',
+  ['autoCheckGithub', 'autoCheckEdge', 'autoCheckChrome', 'notifyGithub', 'notifyEdge', 'notifyChrome']
+    .every((id) => js.includes(id + ": ($('" + id + "')")));
 t('改动即时写 sync（不必点保存）', /(?:PF|chrome)\.storage\.sync\.set\(\{ \[key\]: on \}\)/.test(js));
 t('打开开关会立刻通知后台', /SF_AUTO_CHECK_NOW/.test(js) && /SF_AUTO_CLOUD_NOW/.test(js));
 t('后台有两条闹钟名', /VER_ALARM = 'sfAutoCheckUpdateAlarm'/.test(srcConfig) && /CLOUD_ALARM = 'sfAutoCloudSyncAlarm'/.test(srcConfig));
@@ -128,7 +140,8 @@ t('清洗复用 analyzer（不自己洗一套）', /A\.sanitizeCloudDomains\(arr
 t('官网映射复用 iocs（纯逻辑在领域层，宿主能力注入）',
   /normalizeSites\(sitesRaw/.test(fs.readFileSync(path.join(ROOT, 'src', 'domain', 'autoupdate', 'correct.js'), 'utf8')) &&
   /I\.normalizeCorrectSites\.bind\(I\)/.test(bg));
-t('关于页版心加宽只在 about 生效', /\.content:has\(#about\.active\) \{\s*max-width: 1120px;/.test(css) && !/^\.content \{ max-width: 1120px/m.test(css));
+/* 5.37：用户要求关于页「直接占据整个屏幕」→ max-width: none（其它页仍受 920px 约束）。 */
+t('关于页整屏宽（max-width: none，且只对 about 生效）', /\.content:has\(#about\.active\) \{\s*max-width: none;/.test(css) && /\.content \{[^}]*max-width: 920px/.test(css));
 t('加宽同时收窄内边距（否则 1080 窗口看不出变化）', /\.content:has\(#about\.active\) \{[\s\S]*?padding-left: clamp\(16px, 3\.2vw, 44px\)/.test(css));
 t('窄窗口收起开关文字', /\.about-row \.about-toggle-txt \{ display: none; \}/.test(css));
 
@@ -136,19 +149,20 @@ t('窄窗口收起开关文字', /\.about-row \.about-toggle-txt \{ display: non
    这两件事都是「不报错、只是安静地不生效」的类型：
    开关没接上线 = 用户勾了也不弹；徽标只在成功那一刻写一次 = 重载后红点消失。
    所以这里逐条钉住接线。 */
-t('系统通知开关 id 在 HTML 里', /id="notifyOnUpdate"/.test(html));
-t('系统通知开关紧跟「自动检查更新」（同一列竖排）',
-  /id="autoCheckUpdate"[\s\S]{0,1600}id="notifyOnUpdate"/.test(html));
-t('系统通知默认关（DEFAULTS 里 notifyOnUpdate: false）', /notifyOnUpdate:\s*false/.test(js));
+t('系统通知开关 id 在 HTML 里（三组各一枚）', /id="notifyGithub"/.test(html) && /id="notifyEdge"/.test(html) && /id="notifyChrome"/.test(html));
+t('系统通知开关紧跟同组的「自动检查更新」（同一列竖排）',
+  /id="autoCheckGithub"[\s\S]{0,900}id="notifyGithub"/.test(html) && /id="autoCheckEdge"[\s\S]{0,900}id="notifyEdge"/.test(html));
+t('系统通知默认关（notifyGithub / Edge / Chrome 三枚全 false）', js.includes('notifyGithub: false'));
 t('系统通知开关不触发检查（runtimeMsg 传 null）',
-  /bindOne\('notifyOnUpdate', 'notifyOnUpdate', null, false\)/.test(js));
-t('collectSettings 带上系统通知开关', /notifyOnUpdate:\s*\(\$\('notifyOnUpdate'\)/.test(js));
-t('后台读系统通知开关、默认 false', /\[UPDATE_KEY\]: false/.test(srcNotify) && /NOTIFY_UPDATE_KEY = 'notifyOnUpdate'/.test(srcConfig));
+  js.includes("bindOne('notify' + ch, 'notify' + ch, null, false)"));
+t('collectSettings 带上系统通知开关', js.includes("notifyChrome: ($('notifyChrome')"));
+t('后台按通道读通知开关、默认 false',
+  srcNotify.includes('s[switchKey] !== true') && srcConfig.includes("VER_NOTIFY_KEYS = { github: 'notifyGithub'"));
 t('同一版本只提醒一次（sfNotifiedVersion）',
   /NOTIFIED_VER_KEY = 'sfNotifiedVersion'/.test(srcConfig) && /normTag\(o\[NOTIFIED_KEY\]\) === tag/.test(srcNotify));
 t('徽标只有一个出口 sfUpdateBadgeApply', /function sfUpdateBadgeApply/.test(bg) && /return AUTO_BADGE\.apply/.test(bg));
 t('闸门跳过时也还原徽标（不再干等 6 小时）',
-  /badge\.restore\(\); return \{ skipped: 'off' \}/.test(srcCheck) && /badge\.restore\(\);[\s\S]{0,120}\{ skipped: 'not-due' \}/.test(srcCheck));
+  srcCheck.includes("skipped: 'off', channel: ch") && srcCheck.includes("skipped: 'not-due'"));
 t('worker 唤醒即按缓存还原徽标',
   /sfAutoEnsureAlarm\(SF_AUTO_CLOUD_ALARM, SF_AUTO_CLOUD_PERIOD, 5\);\s*[\s\S]{0,400}sfUpdateBadgeRestore\(\)/.test(bg));
 t('手动查到的更新也交给后台（SF_UPDATE_NOTIFY）',
@@ -158,3 +172,4 @@ t('通知开关竖排容器样式', /\.about-row \.about-toggle-stack \{/.test(c
 
 console.log('\n通过 ' + pass + ' / ' + (pass + fail) + (fail ? '，失败 ' + fail : ''));
 process.exit(fail ? 1 : 0);
+

@@ -161,6 +161,11 @@ const _watchAt = js.lastIndexOf('function sfWatchAutoUpdate');
    结束标记改用模块尾部的导出注释 —— 原来靠「云端名单同步」那段说明，它已随云名单搬走了。 */
 const _watchEnd = js.indexOf('/* 对外这几个：页面初始化', _watchAt);
 const watchBlock = js.slice(_watchAt, _watchEnd);
+/* 5.37：sfUpdBootCheck 会先问一句「我是不是商店版」（sfInstallEnv），
+   这段 helper 在 slice 区间之外，必须一起带进来，否则 eval 出 ReferenceError。 */
+const _envAt = js.indexOf('const SF_STORE_IDS');
+const _envEnd = js.indexOf('  try {\n    (function initCheckUpdate', _envAt);   // 到 initCheckUpdate 的 try 之前（不能把 try 切进来）
+const envSrc = js.slice(_envAt, _envEnd);
 const cmpSrc = js.slice(js.indexOf('function sfNormTag'), js.indexOf('// 直连 api.github.com 读 tag'));
 const normSrc = js.slice(js.indexOf('function sfNormTag'), js.indexOf('function sfCmpVersion'));
 
@@ -262,7 +267,7 @@ function makeEnv(opts) {
 
   const factory = new Function(
     'document', 'chrome', 'hasStorageLocal', 'sfOwnVersion', 'findNavForTarget', '$', 'setTimeout',
-    'var PF = chrome;\n' + normSrc + '\n' + cmpSrc + '\n' + block + '\n' + watchBlock +
+    'var PF = chrome;\n' + normSrc + '\n' + cmpSrc + '\n' + envSrc + '\n' + block + '\n' + watchBlock +
     '\nreturn { announce: sfAnnounceNewVersion, bind: sfBindUpdateModal, watch: sfWatchAutoUpdate, ' +
     'consider: sfUpdConsider, hide: sfUpdHide, busy: function () { return { bar: $("updateBusy"), shield: $("updateShield"), root: document.documentElement.classList.contains("upd-busy-on") }; }, ' +
     'state: function () { return _sfUpdDismissed; } };'
@@ -370,7 +375,8 @@ function makeEnv(opts) {
 
 // —— 3.5 每次页面加载都会问后台「到点了没」并走伪横幅 ——
 {
-  const e = makeEnv({ store: { sfAutoUpdate: { latest: '1.15.0' } } });
+  // 5.37 起「自动检查更新」默认关，这一档要显式打开（关着的两档见 3.11 / 3.12）
+  const e = makeEnv({ sync: { autoCheckGithub: true }, store: { sfAutoUpdate: { latest: '1.15.0' } } });
   e.api.bind();
   e.api.watch();
   t('页面加载后横幅显示', e.els.updateBusy.hidden === false);
@@ -390,7 +396,7 @@ function makeEnv(opts) {
 
 // —— 3.6 横幅到点自动收（后台迟迟不回也要能收） ——
 {
-  const e = makeEnv({ store: {}, holdMessage: true });
+  const e = makeEnv({ sync: { autoCheckGithub: true }, store: {}, holdMessage: true });
   e.api.bind();
   e.api.watch();
   t('后台没回应时横幅先显示', e.els.updateBusy.hidden === false);
@@ -401,7 +407,7 @@ function makeEnv(opts) {
 
 // —— 3.7 Esc 可立刻撤掉横幅（不等到点） ——
 {
-  const e = makeEnv({ holdMessage: true });
+  const e = makeEnv({ sync: { autoCheckGithub: true }, holdMessage: true });
   e.api.bind();
   e.api.watch();
   t('横幅已显示', e.els.updateBusy.hidden === false);
@@ -448,7 +454,7 @@ function makeEnv(opts) {
 
 // —— 3.11 自动检查关着 → 不显示横幅、不发内部消息（不白挡用户 0.5 秒） ——
 {
-  const e = makeEnv({ sync: { autoCheckUpdate: false }, holdMessage: true });
+  const e = makeEnv({ sync: { autoCheckGithub: false }, holdMessage: true });
   e.api.bind();
   e.api.watch();
   t('自动检查关着 → 横幅不出现', e.els.updateBusy.hidden === true);
@@ -457,7 +463,7 @@ function makeEnv(opts) {
 
 // —— 3.12 自动检查关着，但已存着更高版本 → 仍然弹（只是不走横幅） ——
 {
-  const e = makeEnv({ sync: { autoCheckUpdate: false }, store: { sfAutoUpdate: { latest: '1.16.0' } } });
+  const e = makeEnv({ sync: { autoCheckGithub: false }, store: { sfAutoUpdate: { latest: '1.16.0' } } });
   e.api.bind();
   e.api.watch();
   t('开关关着也能用已存的结果提醒', e.els.updateModal.classList.contains('show'));

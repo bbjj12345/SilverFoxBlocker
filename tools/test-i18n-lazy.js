@@ -98,6 +98,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await wait(40);
     t('[1] 中文界面：不做任何查表（stats.nodes === 0）', NS.SFI18N.stats.nodes === 0, String(NS.SFI18N.stats.nodes));
     t('[1] 中文界面：侧栏仍是中文', /关于/.test(doc.querySelector('.sidebar').textContent));
+    t('[1] 中文界面：方案卡 href 保持中文目录',
+      /plans\/index\.html$/.test(doc.getElementById('toolsPlansCard').getAttribute('href')));
     const before = NS.SFI18N.stats.nodes;
     NS.SFI18N.localizeSection('behavior');
     t('[1] 中文界面：localizeSection 不做事', NS.SFI18N.stats.nodes === before, String(NS.SFI18N.stats.nodes));
@@ -112,6 +114,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   t('[2] 常驻区·侧栏首屏就翻（About / Protection statistics）',
     /About/.test(sidebar) && /Protection statistics/.test(sidebar), sidebar.slice(0, 100));
   t('[2] 常驻区·<title> 首屏就翻', !CN.test(doc.title || ''), doc.title);
+
+  /* 2026-12-05：方案页的英文版是另一份静态 html；入口 href 必须跟着语言走。 */
+  const plansCard = doc.getElementById('toolsPlansCard');
+  t('[2] 英文界面：方案卡 href 指向 plans/index.en.html',
+    plansCard && /plans\/index\.en\.html$/.test(plansCard.getAttribute('href')),
+    plansCard ? plansCard.getAttribute('href') : '卡片不存在');
 
   const detect = doc.getElementById('detect');
   const behavior = doc.getElementById('behavior');
