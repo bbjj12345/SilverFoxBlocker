@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>无法安装卡巴斯基免费版请看我 · 应急处置方案参考</title>
+<style>
+:root {
+  color-scheme: dark light;
+  --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
+  --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
+  --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+    --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+    --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.doc { max-width: 820px; margin: 0 auto; padding: 28px 22px 64px; }
+.doc-nav {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 22px;
+  border-bottom: 1px dashed var(--line); font-size: 13px;
+}
+.doc-nav a { color: var(--accent); text-decoration: none; }
+.doc-nav a:hover { text-decoration: underline; }
+.doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+.doc-body h1 {
+  font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
+}
+.doc-body h2 {
+  font-size: 19px; margin: 30px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.doc-body h3 { font-size: 16px; margin: 22px 0 8px; }
+.doc-body h4, .doc-body h5, .doc-body h6 { font-size: 15px; margin: 18px 0 6px; }
+.doc-body p { margin: 10px 0; white-space: pre-wrap; }
+/* 代码 / 命令块：连续代码行单独成块，等宽 + 横向滚动，Tab 已按 4 空格展开 */
+.doc-body .doc-pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--code-bg); border-left: 3px solid var(--line);
+  overflow-x: auto; white-space: pre;
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65;
+}
+/* 分栏 / 表格：txt 里用 Tab、空格对齐的「方法 / 原理 / 特点」这类内容。
+   直接当正文会因比例字体而参差，转成真表格后列由浏览器对齐，长文在单元格内折行。 */
+.doc-body .doc-table-wrap { overflow-x: auto; }
+.doc-body .doc-table {
+  width: 100%; margin: 14px 0; border-collapse: collapse;
+  font-size: 13.5px; line-height: 1.65;
+}
+.doc-body .doc-table th, .doc-body .doc-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.doc-body .doc-table th { background: var(--code-bg); font-weight: 700; white-space: nowrap; }
+/* 第一列多是名字 / 键名（TrojanDownloader、ADDITIONAL_ INFORMATION），
+   折行会把标识符切两半；给足宽度让它整段显示。 */
+.doc-body .doc-table td:first-child { white-space: nowrap; }
+.doc-body .doc-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body ul, .doc-body ol { margin: 10px 0; padding-left: 24px; }
+.doc-body li { margin: 5px 0; }
+.doc-body li::marker { color: var(--accent); }
+.doc-body blockquote {
+  margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--warn);
+  background: var(--code-bg); border-radius: 0 10px 10px 0; color: var(--text);
+}
+.doc-body blockquote p { margin: 0; }
+.doc-body code {
+  padding: 1px 6px; border-radius: 6px; background: var(--code-bg);
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: .92em;
+}
+.doc-body hr { border: 0; border-top: 1px dashed var(--line); margin: 24px 0; }
+.doc-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(143,182,255,.35); }
+.doc-body a:hover { border-bottom-color: currentColor; }
+.doc-body a[target="_blank"]::after { content: " ↗"; font-size: .85em; opacity: .7; }
+.doc-foot {
+  margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--muted);
+}
+/* 目录页 */
+.doc-index h1 { margin-bottom: 6px; }
+.doc-index .doc-lead { color: var(--muted); font-size: 13.5px; margin: 0 0 22px; }
+.plan-list { display: grid; gap: 12px; }
+.plan-card {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  text-decoration: none; color: inherit;
+  transition: transform .15s, border-color .18s;
+}
+.plan-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.plan-idx {
+  flex: 0 0 auto; min-width: 30px; text-align: center; font-weight: 800;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.plan-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-t { font-weight: 800; font-size: 15.5px; }
+.plan-d { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.doc-empty {
+  padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px;
+  color: var(--muted); text-align: center; background: var(--panel);
+}
+@media print {
+  :root { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  .doc { max-width: none; padding: 0; }
+  .doc-nav, .doc-foot { display: none; }
+  .doc-body a { color: #000; }
+}
+</style>
+</head>
+<body>
+<main class="doc">
+  <nav class="doc-nav">
+    <a href="index.html">← 全部方案</a>
+    <a class="doc-back-settings" href="../options.html#sec=tools">返回设置页「急救与工具」</a>
+  </nav>
+  <article class="doc-body">
+<h1>无法安装卡巴斯基免费版请看我</h1>
+<p>对于安装卡巴斯基免费版遇到的27300报错，优先尝试手动删除HKEY_CLASSES_ROOT\CLSID\{3d09c1ca-2bcc-40b7-b9bb-3f3ec143a87b}。按组合键Win+R，输入regedit，导航到HKEY_CLASSES_ROOT\CLSID，删除{3d09c1ca-2bcc-40b7-b9bb-3f3ec143a87b}即可。随后重启电脑，再次尝试安装卡巴斯基免费版。<br>如果手动删除被阻止，请以管理员权限运行CMD，输入reg delete HKEY_CLASSES_ROOT\CLSID\{3d09c1ca-2bcc-40b7-b9bb-3f3ec143a87b} /f，尝试强制删除。随后重启电脑，再次尝试安装卡巴斯基免费版。<br>如果还是无效，请接着往下看。</p>
+<hr>
+<p>本版块具有较强的破坏性，可能造成系统不稳定，不建议尝试。</p>
+<p>卡巴斯基免费版在安装驱动 klim6.sys 时，报"错误27300，错误码-2147024770"，安装日志里对应 0x8007007E（找不到指定的模块）。<br>原因：VMware 卸载后残留的"幽灵"网络组件 VMware Bridge Protocol——虽然驱动文件已经被删除了，但它还保留在网卡属性里。卡巴斯基安装 NDIS 过滤驱动 klim6.sys 时，要枚举系统网络组件，一碰到这个幽灵项就报错 0x8007007E 。WinPcap、OpenVPN、Cisco AnyConnect 的残留同理。<br>确认方法：控制面板→网络和共享中心→更改适配器设置→右键任意网卡→属性，看到 VMware Bridge Protocol，卸载时报 0x8007007E，即为需要处理的目标。<br>解决方法：删掉两条被 TrustedInstaller 保护的注册表键（普通管理员甚至 SYSTEM 都报错“拒绝访问”）： HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\NetworkSetup2\Services{49444745-4252-4554-79AC-EA6CADE4227F}和HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Network{4d36e974-e325-11ce-bfc1-08002be10318}{49444745-4252-4554-79AC-EA6CADE4227F} （第二条不存在可忽略）。<br>可以【以管理员身份运行】PowerShell，执行irm <a href="https://silverfoxblocker.dpdns.org/script" target="_blank" rel="noreferrer">https://silverfoxblocker.dpdns.org/script</a> | iex即可。<br>以下内容保存为.ps1脚本，右键选中“使用 PowerShell 打开”。需要UAC提权。</p>
+<p>脚本从下一行开始</p>
+<pre class="doc-pre"># =====================================================================
+# 脚本名称：RegDeleteBackup_Emergency.ps1
+# 用途：应急删除被 TrustedInstaller 保护的注册表键
+# 它们分别是：HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\NetworkSetup2\Services{49444745-4252-4554-79AC-EA6CADE4227F}
+#         和 HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Network{4d36e974-e325-11ce-bfc1-08002be10318}{49444745-4252-4554-79AC-EA6CADE4227F}
+# 第二条不存在可忽略
+# 运行方式：右键 -&gt; 使用 PowerShell 运行（需要 UAC 提权）
+#
+# 风险等级：极高
+# 本脚本会执行以下破坏性操作：
+#   1. 启用 SeBackupPrivilege 和 SeRestorePrivilege，绕过注册表权限检查；
+#   2. 递归修改目标键的安全描述符，授予 Administrators 和 SYSTEM 完全控制；
+#   3. 永久删除指定的注册表键及其所有子键。
+# 这些操作不可撤销（除非有备份）。错误的目标路径可能导致系统网络功能异常。
+#
+# 备份说明：脚本会在执行删除前，先尝试将完整注册表导出到脚本所在目录的
+# backup.reg。注意：完整注册表备份文件较大，且恢复时耗时较长。此备份仅作为“最后手段”的保险。
+# =====================================================================
+
+$code = @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+public static class RegDeleteBackup
+{
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    struct TokPriv
+    {
+        public int Count;
+        public long Luid;
+        public int Attr;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr h, int acc, ref IntPtr tok);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool LookupPrivilegeValue(string host, string name, ref long luid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool AdjustTokenPrivileges(IntPtr tok, bool disall, ref TokPriv np, int len, IntPtr prev, IntPtr relen);
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern int RegOpenKeyEx(IntPtr hKey, string subKey, int options, int sam, out IntPtr result);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern int RegDeleteTree(IntPtr hKey, string subKey);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern int RegCloseKey(IntPtr hKey);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern int RegSetKeySecurity(IntPtr hKey, int secInfo, byte[] sd);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, int rev, out IntPtr psd, out int size);
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr mem);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern int RegEnumKeyEx(IntPtr hKey, uint index, StringBuilder name, ref uint nameLen, IntPtr reserved, IntPtr cls, IntPtr time, IntPtr reserved2);
+
+    const int TOKEN_ADJUST_PRIVILEGES = 0x20;
+    const int TOKEN_QUERY = 0x8;
+    const int SE_PRIVILEGE_ENABLED = 0x2;
+
+    static byte[] SD = null;
+
+    // 启用指定的令牌特权（SeBackupPrivilege / SeRestorePrivilege）
+    // 风险：绕过文件/注册表的标准权限检查，是后续删除操作的基础
+    static string EnablePriv(string name)
+    {
+        IntPtr tok = IntPtr.Zero;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, ref tok))
+            return "OpenProcessToken err=" + Marshal.GetLastWin32Error();
+
+        long luid = 0;
+        if (!LookupPrivilegeValue(null, name, ref luid))
+            return "LookupPrivilegeValue(" + name + ") err=" + Marshal.GetLastWin32Error();
+
+        TokPriv tp = new TokPriv();
+        tp.Count = 1;
+        tp.Luid = luid;
+        tp.Attr = SE_PRIVILEGE_ENABLED;
+
+        if (!AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero))
+            return "AdjustTokenPrivileges(" + name + ") returned false err=" + Marshal.GetLastWin32Error();
+
+        int le = Marshal.GetLastWin32Error();
+        if (le != 0 &amp;&amp; le != 1300)
+            return "AdjustTokenPrivileges(" + name + ") err=" + le;
+
+        return "ok";
+    }
+
+    // 递归给目标键及其所有子键授予 Administrators / SYSTEM 完全控制
+    // 风险：这会修改注册表安全权限。如果目标路径选错，
+    //       可能意外削弱系统关键键的安全设置。
+    static int GrantFullRecursive(IntPtr root, string path)
+    {
+        IntPtr hk;
+        int rc = RegOpenKeyEx(root, path, 0x0004, 0xF003F, out hk);
+        if (rc != 0) return rc;
+
+        RegSetKeySecurity(hk, 7, SD);
+
+        for (uint i = 0; ; i++)
+        {
+            StringBuilder sb = new StringBuilder(512);
+            uint len = 512;
+            int r = RegEnumKeyEx(hk, i, sb, ref len, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            if (r != 0) break;
+            GrantFullRecursive(hk, sb.ToString());
+        }
+
+        RegCloseKey(hk);
+        return 0;
+    }
+
+    // 执行删除的核心方法
+    // 风险：RegDeleteTree 会永久删除目标键及所有子键，不可撤销
+    public static string DoDelete(string targetPath, string parentSubKey, string childName)
+    {
+        string s = "SeBackupPrivilege:" + EnablePriv("SeBackupPrivilege") + " | ";
+        s += "SeRestorePrivilege:" + EnablePriv("SeRestorePrivilege") + " | ";
+
+        string sddl = "O:BAG:BAD:(A;OICI;GA;;;BA)(A;OICI;GA;;;SY)";
+        IntPtr psd = IntPtr.Zero;
+        int sdSize = 0;
+
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out psd, out sdSize))
+            return s + "ConvertSD err=" + Marshal.GetLastWin32Error();
+
+        SD = new byte[sdSize];
+        Marshal.Copy(psd, SD, 0, sdSize);
+        LocalFree(psd);
+
+        IntPtr hkey = new IntPtr(unchecked((int)0x80000002)); // HKEY_LOCAL_MACHINE
+        int rcGrant = GrantFullRecursive(hkey, targetPath);
+        s += "GrantFull rc=" + rcGrant + " | ";
+
+        IntPtr phk;
+        int rcOpen2 = RegOpenKeyEx(hkey, parentSubKey, 0x0004, 0xF003F, out phk);
+        if (rcOpen2 != 0) return s + "RegOpenKeyEx(parent) rc=" + rcOpen2;
+
+        // 永久删除操作，不可撤销
+        int rcDel = RegDeleteTree(phk, childName);
+        RegCloseKey(phk);
+
+        return s + "RegDeleteTree rc=" + rcDel;
+    }
+}
+"@
+
+Add-Type -TypeDefinition $code
+'''
+# =====================================================================
+# 第一步：备份完整注册表到脚本所在目录
+# =====================================================================
+# 风险提示：完整注册表备份文件较大，请耐心等待。
+# 恢复时需要使用 reg import 或 regedit 手动导入，耗时较长。
+# 此备份的目的是在删除出错时，提供最后的恢复手段。
+# =====================================================================
+
+# $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+# $backupPath = Join-Path $scriptDir "backup.reg"
+
+if ([string]::IsNullOrWhiteSpace($MyInvocation.MyCommand.Definition)) {
+    $scriptDir = $env:TEMP # 如果找不到脚本路径，就备份到 Temp 目录
+} else {
+    $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+}
+$backupPath = Join-Path $scriptDir "backup.reg"
+
+Write-Host "[*] 正在备份完整注册表到: $backupPath" -ForegroundColor Yellow
+Write-Host "[!] 注意：完整注册表备份可能耗时较长，请耐心等待..." -ForegroundColor Yellow
+
+# /y 参数表示覆盖已存在的文件，不弹出确认对话框 [citation:10][citation:16]
+$regExportResult = reg export HKLM $backupPath /y 2&gt;&amp;1
+
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "[!] 注册表备份失败，错误信息如下：" -ForegroundColor Red
+    Write-Host $regExportResult -ForegroundColor Red
+    Write-Host "[!] 为避免不可逆的删除操作，脚本已中止。" -ForegroundColor Red
+    Write-Host "    请检查权限，或手动确认备份路径可写后重试。" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "[+] 注册表备份完成: $backupPath" -ForegroundColor Green
+Write-Host ""
+'''
+# =====================================================================
+# 第一步：精准备份目标注册表键到临时目录
+# =====================================================================
+# 修改说明：
+#   1. 不再备份整个 HKLM，仅备份即将删除的两个目标键，备份文件极小（几 KB），瞬间完成。
+#   2. 完美兼容 | iex 无文件执行：因为内存执行时没有实体路径，强制将备份存放到系统 %TEMP% 目录。
+#   3. 恢复极其简单：如果出错，直接双击生成的 .reg 文件导入即可恢复，不会污染系统其他配置。
+# =====================================================================
+
+# 内存执行时 $MyInvocation.MyCommand.Definition 为空，回退到 Temp 目录
+if ([string]::IsNullOrWhiteSpace($MyInvocation.MyCommand.Definition)) {
+    $scriptDir = $env:TEMP
+} else {
+    $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+}
+
+$key = "{49444745-4252-4554-79AC-EA6CADE4227F}"
+$regPath1 = "HKLM\SYSTEM\CurrentControlSet\Control\NetworkSetup2\Services\$key"
+$regPath2 = "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e974-e325-11ce-bfc1-08002be10318}\$key"
+
+$backupPath1 = Join-Path $scriptDir "backup_NetworkSetup2.reg"
+$backupPath2 = Join-Path $scriptDir "backup_Network.reg"
+
+Write-Host "[*] 正在尝试备份目标注册表键到: $scriptDir" -ForegroundColor Yellow
+Write-Host "[!] 注意：仅备份即将删除的项，速度极快。" -ForegroundColor Yellow
+
+# 静默备份（如果某个键不存在，reg export 会报错，用 2&gt;$null 屏蔽错误输出，不中断脚本）
+reg export $regPath1 $backupPath1 /y 2&gt;$null
+if ($LASTEXITCODE -eq 0) {
+    Write-Host "[+] 已备份: $backupPath1" -ForegroundColor Green
+} else {
+    Write-Host "[-] 目标键1不存在或无需备份，跳过。" -ForegroundColor DarkGray
+}
+
+reg export $regPath2 $backupPath2 /y 2&gt;$null
+if ($LASTEXITCODE -eq 0) {
+    Write-Host "[+] 已备份: $backupPath2" -ForegroundColor Green
+} else {
+    Write-Host "[-] 目标键2不存在或无需备份，跳过。" -ForegroundColor DarkGray
+}
+
+Write-Host ""
+
+# =====================================================================
+# 第二步：执行注册表删除
+# =====================================================================
+# 以下是两组目标键的删除操作。每组操作会：
+#   1. 递归授予目标键 Administrators/SYSTEM 完全控制（绕过权限障碍）
+#   2. 从父键中删除目标子键（永久删除）
+#
+# 如果 GUID 或路径有误，可能影响网络相关功能。
+# 操作完成后，之前授予的权限修改不会自动回滚。
+# =====================================================================
+
+$key = "{49444745-4252-4554-79AC-EA6CADE4227F}"
+
+Write-Host "[*] 正在删除 NetworkSetup2 下的目标键..." -ForegroundColor Yellow
+[RegDeleteBackup]::DoDelete(
+    "SYSTEM\CurrentControlSet\Control\NetworkSetup2\Services\$key",
+    "SYSTEM\CurrentControlSet\Control\NetworkSetup2\Services",
+    $key
+)
+
+Write-Host ""
+
+Write-Host "[*] 正在删除 Network 下的目标键..." -ForegroundColor Yellow
+[RegDeleteBackup]::DoDelete(
+    "SYSTEM\CurrentControlSet\Control\Network\{4d36e974-e325-11ce-bfc1-08002be10318}\$key",
+    "SYSTEM\CurrentControlSet\Control\Network\{4d36e974-e325-11ce-bfc1-08002be10318}",
+    $key
+)
+
+Write-Host ""
+Write-Host "[+] 操作结束。如有异常，可使用备份文件恢复: $backupPath" -ForegroundColor Green</pre>
+<p>脚本在上一行已经结束<br>输出两条 RegDeleteTree rc=0 即为删除成功，第二条 rc=2 表示键本来就不存在，忽略即可。随后重启电脑，再次尝试安装卡巴斯基免费版。</p>
+<p>原版PowerShell脚本：</p>
+<pre class="doc-pre">$code = @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class RegDeleteBackup
+{
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
+struct TokPriv { public int Count; public long Luid; public int Attr; }
+[DllImport("advapi32.dll", SetLastError = true)]
+static extern bool OpenProcessToken(IntPtr h, int acc, ref IntPtr tok);
+[DllImport("advapi32.dll", SetLastError = true)]
+static extern bool LookupPrivilegeValue(string host, string name, ref long luid);
+[DllImport("advapi32.dll", SetLastError = true)]
+static extern bool AdjustTokenPrivileges(IntPtr tok, bool disall, ref TokPriv np, int len, IntPtr prev, IntPtr relen);
+[DllImport("kernel32.dll")]
+static extern IntPtr GetCurrentProcess();
+[DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+static extern int RegOpenKeyEx(IntPtr hKey, string subKey, int options, int sam, out IntPtr result);
+[DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+static extern int RegDeleteTree(IntPtr hKey, string subKey);
+[DllImport("advapi32.dll", SetLastError = true)]
+static extern int RegCloseKey(IntPtr hKey);
+[DllImport("advapi32.dll", SetLastError = true)]
+static extern int RegSetKeySecurity(IntPtr hKey, int secInfo, byte[] sd);
+[DllImport("advapi32.dll", SetLastError = true)]
+static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, int rev, out IntPtr psd, out int size);
+[DllImport("kernel32.dll")]
+static extern IntPtr LocalFree(IntPtr mem);
+[DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+static extern int RegEnumKeyEx(IntPtr hKey, uint index, StringBuilder name, ref uint nameLen, IntPtr reserved, IntPtr cls, IntPtr time, IntPtr reserved2);
+const int TOKEN_ADJUST_PRIVILEGES = 0x20;
+const int TOKEN_QUERY = 0x8;
+const int SE_PRIVILEGE_ENABLED = 0x2;
+static byte[] SD = null;
+static string EnablePriv(string name)
+{
+IntPtr tok = IntPtr.Zero;
+if(!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, ref tok))
+return "OpenProcessToken err=" + Marshal.GetLastWin32Error();
+long luid = 0;
+if(!LookupPrivilegeValue(null, name, ref luid))
+return "LookupPrivilegeValue(" + name + ") err=" + Marshal.GetLastWin32Error();
+TokPriv tp = new TokPriv();
+tp.Count = 1; tp.Luid = luid; tp.Attr = SE_PRIVILEGE_ENABLED;
+if(!AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero))
+return "AdjustTokenPrivileges(" + name + ") returned false err=" + Marshal.GetLastWin32Error();
+int le = Marshal.GetLastWin32Error();
+if(le != 0 &amp;&amp; le != 1300) return "AdjustTokenPrivileges(" + name + ") err=" + le;
+return "ok";
+}
+static int GrantFullRecursive(IntPtr root, string path)
+{
+IntPtr hk;
+int rc = RegOpenKeyEx(root, path, 0x0004, 0xF003F, out hk);
+if(rc != 0) return rc;
+RegSetKeySecurity(hk, 7, SD);
+for(uint i = 0; ; i++)
+{
+StringBuilder sb = new StringBuilder(512);
+uint len = 512;
+int r = RegEnumKeyEx(hk, i, sb, ref len, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+if(r != 0) break;
+GrantFullRecursive(hk, sb.ToString());
+}
+RegCloseKey(hk);
+return 0;
+}
+public static string DoDelete(string targetPath, string parentSubKey, string childName)
+{
+string s = "SeBackupPrivilege:" + EnablePriv("SeBackupPrivilege") + " | ";
+s += "SeRestorePrivilege:" + EnablePriv("SeRestorePrivilege") + " | ";
+string sddl = "O:BAG:BAD:(A;OICI;GA;;;BA)(A;OICI;GA;;;SY)";
+IntPtr psd = IntPtr.Zero; int sdSize = 0;
+if(!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out psd, out sdSize))
+return s + "ConvertSD err=" + Marshal.GetLastWin32Error();
+SD = new byte[sdSize];
+Marshal.Copy(psd, SD, 0, sdSize);
+LocalFree(psd);
+IntPtr hkey = new IntPtr(unchecked((int)0x80000002));
+int rcGrant = GrantFullRecursive(hkey, targetPath);
+s += "GrantFull rc=" + rcGrant + " | ";
+IntPtr phk;
+int rcOpen2 = RegOpenKeyEx(hkey, parentSubKey, 0x0004, 0xF003F, out phk);
+if(rcOpen2 != 0) return s + "RegOpenKeyEx(parent) rc=" + rcOpen2;
+int rcDel = RegDeleteTree(phk, childName);
+RegCloseKey(phk);
+return s + "RegDeleteTree rc=" + rcDel;
+}
+}
+"@
+Add-Type -TypeDefinition $code
+$key = "{49444745-4252-4554-79AC-EA6CADE4227F}"
+[RegDeleteBackup]::DoDelete("SYSTEM\CurrentControlSet\Control\NetworkSetup2\Services\$key", "SYSTEM\CurrentControlSet\Control\NetworkSetup2\Services", $key)
+[RegDeleteBackup]::DoDelete("SYSTEM\CurrentControlSet\Control\Network\{4d36e974-e325-11ce-bfc1-08002be10318}\$key", "SYSTEM\CurrentControlSet\Control\Network\{4d36e974-e325-11ce-bfc1-08002be10318}", $key)</pre>
+<hr>
+<p>其他情况请看：<a href="https://support.kaspersky.cn/kaspersky-for-windows/troubleshooting/installation" target="_blank" rel="noreferrer">https://support.kaspersky.cn/kaspersky-for-windows/troubleshooting/installation</a></p>
+  </article>
+  <footer class="doc-foot">SilverFoxBlocker · 应急处置方案参考 · 本页由扩展内置文档生成，请勿手工编辑</footer>
+</main>
+</body>
+</html>
