@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.18.12**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.19.12**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 37 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,21 +21,29 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.18.12**，以 `m
 
 ---
 
-## 🆕 本次更新（v2.18.12）：首次安装引导 + 两处界面修正 / First-run prompt and two UI fixes
+## 🆕 本次更新（v2.19.12）：首次安装引导 / 中英双语的急救工具与方案页 / First-run prompt, bilingual rescue tools and playbooks
 
 **中文**
 
 - **首次安装会问一句「先检查一下运行环境」**：Chromium 线有两种装法 —— 商店版由浏览器自动更新，开发人员模式要自己下载新包，两者的「检查更新」结果并不通用，新用户常常查到新版本却装不上。现在首次安装后第一次打开设置页会弹一个提示：点「确定」跳到「关于 → 版本」，并把「检查环境」所在那一行滚进视野、闪两下；点「取消」或按 Esc 只是关掉。**只弹一次**：后台在 `onInstalled` 里按 `reason === 'install'` 写一个本地标记，点过任一按钮就清掉；升级不写，老用户不会被打扰。
 - **修掉「自动学习的下载黑名单」提示被警告浮层盖住**：判危页上「扩展嗅探到隐藏的分发域名」那条轻提示挂在 `<body>`，而告警浮层挂在 `<html>`，两者 z-index 都是 `2147483647`（上限）—— 同层级按文档顺序绘制，body 在前、浮层在后，于是浮层整块盖住提示，用户只看到一个模糊黑框一闪。现在提示也挂 `<html>`，且每次显示都挪到末尾（浮层会重绘、被页面摘掉后还会补挂，只在创建时挂一次迟早又被盖）。
 - **关于页的分隔线改成虚线**：原来的实线透明度只有 `.07`，1080 宽下基本看不见。现在行与行之间、版本的三条更新通道之间、扩展商店的两条入口之间都用虚线切开；亮色主题单独给深色虚线，否则白底上等于不存在。
-- 版本号同步到 **v2.18.12**。**不新增权限、不新增第三方、不新增请求目标**；新增的本地存储只有一个布尔键 `sfEnvPromptPending`（是否还需要弹那条首次安装提示），点过按钮即写为 `false`。
+- **应急处置方案页的四处修复**：① 文档里「网址紧接中文」时链接会把后面的字一起吞掉（如 `…/recoverykey寻找恢复密钥`）——裸网址现在遇到汉字即截断；② `【Ventoy文档】` 这类不带 `.txt` 的引用也成链；③ `# =====` 这种只有符号的「标题」渲染成分隔线，标题回落到文件名；④ Tab / 空格对齐的分栏内容（方法 / 原理 / 特点、火绒报毒名表）转成真表格，列由浏览器对齐，不再出现断行后的锯齿。目录页另外加了「0.网盘」一条。
+- **「其他急救工具」收录 10 件，并整页支持英文**：Ventoy、FirPE、Kaspersky Rescue Disk、Dr.Web LiveDisk、奇安信顽固病毒专杀、Dr.Web CureIt!、ESET Online Scanner、F-Secure Online Scanner、HitmanPro、Emsisoft Emergency Kit。沿用「银狐急救」的卡片与下载 / 复制直链逻辑（清单单一来源在 `ui/options/rescue/tools.js`）：7 件有官方固定直链，点按钮即下载；Ventoy / FirPE / Dr.Web CureIt! 官方只给下载页，走普通外链。卡片里的介绍、优点、不足（含 ESET 的整篇使用步骤）全部进了英文词典，切到 English Version 后这一页不再夹中文。
+- **「急救与工具」再加两张入口卡：在线分析平台 / 反勒索平台**：前者收录 13 个多引擎扫描与沙箱服务平台（VirusTotal、微步云沙箱、ANY.RUN、卡巴 OpenTIP、VirScan、Jotti、奇安信 / 360 / 深信服 / 安恒云沙箱、Hybrid Analysis、国家计算机病毒协同分析平台、OPSWAT MetaDefender），后者收录 8 个勒索家族查询与解密工具库（NoMoreRansom、ID Ransomware、VenusEye、360 / 奇安信勒索搜索、Avast / Emsisoft / 卡巴解密器）。两页沿用「其他急救工具」的卡片结构（介绍 / 优点 / 不足 / 登录要求），右侧按钮在新标签页打开官网；**纯静态外链、零脚本、不进下载表**，删掉这两段其余功能不受影响。文案同样中英双语（另加「不要支付赎金」提醒）。
+- **「应急处置方案参考」整套有了英文版**：21 篇方案各配一份同名 `xxx.en.txt`，生成 `xxx.en.html` 与英文目录 `index.en.html`；英文界面下卡片由 `data-href-en` 自动指向英文目录，页首可在「中文 / English」之间互切。`.en.txt` 里的站内链接照常写中文文件名，生成时自动改指 `.en.html`；某篇没译文就回退中文页，不造死链。**为什么不靠浏览器翻译**：这些页是 `chrome-extension://` 下的静态文件，Chrome / Edge 的内置翻译对这种协议不启用，所以英文版只能是生成期产物（`tools/plans_build.py`，只给有译文的方案生成）。
+- 版本号同步到 **v2.19.12**。**不新增权限、不新增第三方**；新增的下载目标只有 Emsisoft 官方直链 `dl.emsisoft.com`（仅点击「下载工具」时请求）；新增的本地存储只有一个布尔键 `sfEnvPromptPending`（是否还需要弹那条首次安装提示），点过按钮即写为 `false`。
 
 **English**
 
 - **A first-run prompt asks you to check your setup.** This line has two ways to install — a store build updated by the browser, and a developer-mode copy that has to download new packages by hand. Their "check for updates" results are not interchangeable, and new users often found a newer version they could not install. The first time the settings page opens after installation, a dialog now offers two choices: **OK** jumps to *About → Version* and scrolls the row containing "Check environment" into view with a double flash; **Cancel** (or Esc) just closes it. It **appears once**: the background sets a local flag in `onInstalled` only when `reason === 'install'`, and either button clears it; upgrades never set it, so existing users are not interrupted.
 - **Fixed: the "auto-learned download blacklist" toast was hidden behind the warning overlay.** On a danger page the "hidden distribution domain identified" toast was appended to `<body>` while the warning overlay is appended to `<html>`; both use `z-index: 2147483647` (the maximum), and at equal z-index the document order decides — body comes first, so the overlay painted over the toast and all you saw was a faint dark box. The toast now also lives under `<html>` and is re-appended on every show (the overlay is repainted and re-mounted after the page wipes the DOM, so mounting once is not enough).
 - **About-page separators are now dashed.** The old solid line used an alpha of `.07` and was effectively invisible at 1080 px wide. Rows, the three update channels and the two store entries are now separated by dashed lines; the light theme gets its own dark dash.
-- Version bumped to **v2.18.12**. No new permissions, third parties or request targets; the only new stored value is a local boolean `sfEnvPromptPending`.
+- **Four fixes on the playbook pages.** (1) A URL followed immediately by Chinese text used to swallow that text into the link (`…/recoverykey` + `寻找恢复密钥`); bare URLs now stop at the first CJK character. (2) References written without the `.txt` suffix, such as `【Ventoy文档】`, are now linked too. (3) Symbol-only `# =====` lines render as a rule instead of becoming the page title. (4) Tab/space aligned columns (method / principle / feature tables, virus-name tables) become real tables, so wrapped rows stay aligned. The index page also gained a "0. Netdisk" entry.
+- **"Other rescue tools" now lists ten tools and is fully available in English**: Ventoy, FirPE, Kaspersky Rescue Disk, Dr.Web LiveDisk, Qianxin, Dr.Web CureIt!, ESET Online Scanner, F-Secure Online Scanner, HitmanPro and Emsisoft Emergency Kit. They reuse the Silver Fox card and download logic (one catalogue in `ui/options/rescue/tools.js`): seven have fixed official links and download on click, while Ventoy, FirPE and CureIt! only offer a download page and open as ordinary external links. Every overview, pros and cons list — including ESET's full walkthrough — now has an English dictionary entry, so switching to English Version leaves no Chinese on the page.
+- **Two more entry cards: "Online analysis" and "Ransomware help".** The first lists 13 multi-engine scanning and sandbox services (VirusTotal, ThreatBook, ANY.RUN, Kaspersky OpenTIP, VirScan, Jotti, Qianxin / 360 / Sangfor / DBAPPSecurity sandboxes, Hybrid Analysis, the national collaborative platform, OPSWAT MetaDefender); the second lists 8 ransomware family lookups and decryptor libraries (NoMoreRansom, ID Ransomware, VenusEye, 360 and Qianxin search, the Avast / Emsisoft / Kaspersky decryptors). Both reuse the "Other rescue tools" card layout (overview, pros, cons, sign-in requirements) and the button opens the official site in a new tab. They are **plain static links with no script and no download-table entry**, so removing either section leaves everything else working. Copy is bilingual too, including a "do not pay the ransom" reminder.
+- **The playbooks now have a full English edition**: each of the 21 playbooks has a matching `xxx.en.txt`, and the generator emits `xxx.en.html` plus an English index, `index.en.html`. In English UI the card follows `data-href-en` straight to the English index, and every page has a 中文 / English switch. Internal links in an `.en.txt` keep the Chinese file name and are rewritten to `.en.html` at build time; a playbook without a translation falls back to the Chinese page instead of a dead link. **Why not rely on browser translation:** these are static `chrome-extension://` pages, and Chrome/Edge's built-in translation is disabled for that scheme, so the English edition has to be produced at build time (`tools/plans_build.py`, only for playbooks that have a translation).
+- Version bumped to **v2.19.12**. No new permissions or third parties; the only new download target is Emsisoft's official link `dl.emsisoft.com` (requested only when "Download tool" is clicked); the only new stored value is a local boolean `sfEnvPromptPending`.
 
 ## 🕘 上一版（v2.17.12）：代码结构重构（判定与拦截不变） / Previous release: structural refactor
 
@@ -76,6 +84,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 | **威胁情报（可选）** | VirusTotal、URLhaus、NetAPI、Google Safe Browsing 四项，命中后横幅显示依据；VT 可展开逐引擎检出。另有 FoxAPI（银狐防护云端名单）：不显示横幅，仅作评分判据（未收录 +45 分） | 关闭 | 是（开启后） |
 | **社区黑名单（可选）** | OpenPhish、PhishDestroy、HaGeZi TIF、uBlock Origin - Badware risks、Dandelion Sprout 五份，每日自动更新，本地比对；后三份用布隆过滤器位图 | 关闭 | 是（开启后） |
 | **银狐急救** | 360 急救箱 / 火绒专杀 / KVRT / AdwCleaner / SoftcnKiller / **SilverFoxCleaner（自制银狐专杀，试验阶段）** 的官方下载与查杀顺序引导；hosts 修复、关闭内存完整性等分步说明 | 可用 | 是（点击时） |
+| **应急处置方案参考 / 其他急救工具** | 「急救与工具」页的两枚新入口。前者在**新标签页**打开本机生成的方案目录：每篇 `ui/plans/*.txt` 生成同名的**自包含** `.html`（内嵌样式、无脚本、可打印），方案页之间用普通超链接互跳；每篇另配 `xxx.en.txt` 生成 `xxx.en.html`，英文界面下直接打开英文目录，页首可互切中英文。格式与生成命令见 `ui/plans/README.md`。后者复用「银狐急救」的卡片结构与下载 / 复制直链逻辑，现已收录 Ventoy、FirPE、Kaspersky Rescue Disk、Dr.Web LiveDisk、奇安信顽固病毒专杀、Dr.Web CureIt!、ESET / F-Secure Online Scanner、HitmanPro、Emsisoft Emergency Kit 共 10 件；整页文案（含 ESET 使用步骤）随语言开关切换中英文；另有**在线分析平台**（13 个多引擎扫描 / 沙箱服务）与**反勒索平台**（8 个勒索家族查询与解密工具库）两页，同为卡片结构、按钮只在新标签页打开官网，零脚本 | 可用（方案随扩展内置） | 否（纯本地页面；工具只在点击时下载或打开官网） |
 | **统计与界面** | 拦截/告警计数、近期记录、逐站评分；**黑暗 / 明亮 / 跟随系统 / 反转系统**四种明暗模式 + 5 套配色（classic / gold / neon / mist / space，另有隐藏彩蛋）+ 自定义主题导入、自定义背景、字号缩放；规则与名单可导出为 JSON 或导入他人分享的配置 | 开启 | 否 |
 | **反馈与上报** | GitHub / Gitee Issue 预填、邮件反馈（经自建 Worker）、把自定义名单发给作者 | 需手动点击 | 是（点击时） |
 | **版本更新** | 三个查询入口：**从 GitHub 检查更新**（四级接力：直连 GitHub → api.github.com → 公共反代 → Gitee）、**从 Microsoft Edge Add-ons 扩展商店检查更新**、**从 Chrome Web Store 扩展商店检查更新**（后两者走浏览器原生 `runtime.requestUpdateCheck`，不经过第三方、也不新增权限，代价是拿不到版本号、只能报「有没有」）。下方 **本地版** 给 GitHub / Gitee / 蓝奏云三个下载入口，**商店版** 说明商店会自己更新。**三条通道各自带一组开关**（「自动检查更新」+「检查到更新时发送系统通知」，共六枚，**默认全关**）：开启后按装法选通道 —— 商店版问浏览器自己的商店（不发请求）、开发人员模式每 6 小时读一次公开版本号，同一版本只提醒一次。**「检查环境」**读 `manifest.update_url`、扩展 ID 与 UA，回答「商店安装还是开发人员模式」「Chrome 还是 Edge」，并且**只打开与装法匹配的那一枚**「自动检查更新」。**手动检查与自动检查共用同一套判定，任一方查到新版本都会弹「发现新版本」窗**（最新版本 / 当前版本 + 「立即更新」/「稍后」）。非商店版每次打开设置页会先显示约 0.5~2.2 秒的「正在检查更新……」伪横幅（顶部胶囊 + 透明挡板，只挡鼠标、Esc 可撤；商店版拿不到版本号，不挂这条横幅） | 开关默认关闭（开启后：商店版由浏览器查自己的商店、不发请求；开发人员模式每 6 小时查 GitHub，启动时若已过期会补查一次） | 是（开发人员模式且开关打开时） |
@@ -425,7 +434,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.18.12.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.19.12.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -752,7 +761,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v2.18.12 (`manifest.json` is the source of truth) |
+| Current version | v2.19.12 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 37 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
