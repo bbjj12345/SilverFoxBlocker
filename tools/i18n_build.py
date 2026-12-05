@@ -21,31 +21,65 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CN = re.compile(r'[\u4e00-\u9fa5]')
 
 
+VOID_TAGS = {'br', 'img', 'input', 'hr', 'meta', 'link', 'source', 'area',
+             'base', 'col', 'embed', 'param', 'track', 'wbr'}
+
+
+def _decode_entities(t):
+    return (t.replace('&nbsp;', ' ').replace('&lt;', '<').replace('&gt;', '>')
+            .replace('&quot;', '"').replace('&#39;', "'").replace('&#10;', '\n')
+            .replace('&amp;', '&'))
+
+
 def html_text_nodes(path):
     s = io.open(path, encoding='utf-8').read()
     s = re.sub(r'<!--[\s\S]*?-->', '', s)
     s = re.sub(r'<(script|style)[\s\S]*?</\1>', '', s, flags=re.I)
     out = []
-    for p in re.split(r'<[^>]+>', s):
-        # ★ 2026-11-30：HTML 实体要解码成真实字符——DOM 里 textContent 拿到的是
-        #   「>」，若键里留着「&gt;」就永远匹配不上（表现为「这一整段没翻译」）。
-        p = (p.replace('&nbsp;', ' ').replace('&lt;', '<').replace('&gt;', '>')
-              .replace('&quot;', '"').replace('&#39;', "'").replace('&#10;', '\n')
-              .replace('&amp;', '&'))
-        t = re.sub(r'\s+', ' ', p).strip()
+
+    def emit(txt):
+        t = re.sub(r'\s+', ' ', _decode_entities(txt)).strip()
         if t and CN.search(t):
             out.append(t)
-    # ★ 2026-11-30：属性里的文案也要收。侧栏的 data-title / data-desc 会被 options.js
-    #   写进页头（secTitle / secDesc），title / placeholder 则是鼠标提示与输入框占位——
-    #   它们同样是用户能看到的字，之前只收文本节点，于是「检测维度与命中后的处置方式」
-    #   这类页头副标题永远匹配不上。
-    for m in re.finditer(r'(?:title|placeholder|aria-label|alt|data-title|data-desc)="([^"]*)"', s):
-        v = (m.group(1).replace('&nbsp;', ' ').replace('&lt;', '<').replace('&gt;', '>')
-             .replace('&quot;', '"').replace('&#39;', "'").replace('&#10;', '\n')
-             .replace('&amp;', '&'))
-        v = re.sub(r'\s+', ' ', v).strip()
-        if v and CN.search(v):
-            out.append(v)
+
+    # ★ 2026-12-05：`data-i18n-skip` 的子树在运行时**不翻译**（ui/i18n.js 的
+    #   walkText 见到就整块跳过，用于照搬作者原文的长篇说明）。生成器原先不认这个
+    #   属性，于是要求为这些「永远不会被翻译」的段落准备译文——既抄不完，也会让
+    #   词典里堆满死键。这里按标签出入栈跳过整棵子树，顺带连它的 title / alt 一起跳。
+    stack = []          # [(tag, entered_skip)]
+    skip = 0
+    pos = 0
+    for m in re.finditer(r'<[^>]+>', s):
+        if skip == 0:
+            emit(s[pos:m.start()])
+        tag = m.group(0)
+        nm = re.match(r'</?\s*([a-zA-Z0-9]+)', tag)
+        pos = m.end()
+        if not nm:
+            continue
+        name = nm.group(1).lower()
+        if tag.startswith('</'):
+            while stack:
+                top, ent = stack.pop()
+                if ent:
+                    skip -= 1
+                if top == name:
+                    break
+            continue
+        # 标签自身的属性（title / placeholder / aria-label…）也是用户能看到的字。
+        # 必须在 VOID 判定**之前**收：`<input placeholder="在此输入口令…">` 没有结束标签，
+        # 先 continue 就把占位符整条丢了（表现为英文界面下输入框还写着中文）。
+        if skip == 0:
+            for am in re.finditer(r'(?:title|placeholder|aria-label|alt|data-title|data-desc)="([^"]*)"', tag):
+                emit(am.group(1))
+        if tag.endswith('/>') or name in VOID_TAGS:
+            continue
+        ent = 'data-i18n-skip' in tag
+        stack.append((name, ent))
+        if ent:
+            skip += 1
+    if skip == 0:
+        emit(s[pos:])
     return out
 
 
@@ -179,8 +213,23 @@ def collect():
     keys = set()
     for f in ('ui/options.html', 'ui/popup.html', 'ui/no-correct-site.html'):
         keys.update(html_text_nodes(os.path.join(ROOT, f)))
-    for f in ('ui/options.js', 'ui/popup.js', 'ui/theme-mode.js', 'ui/no-correct-site.js'):
+    js_files = ['ui/options.js', 'ui/popup.js', 'ui/theme-mode.js', 'ui/no-correct-site.js']
+    # ★ 2026-12-04（5.37）：设置页在 5.32~5.35 已按分区拆成 ui/options/**/*.js 与 ui/kit/*.js，
+    #   这些模块里的界面文案（状态行、更新提示…）同样是用户能看到的字。不扫它们，
+    #   就会出现「新加的文案收不到键 → 英文界面里整条留在中文」。
+    #   递归扫 ui/ 下所有 .js，跳过产物本身（i18n-en.js 是输出，host.js / lang.js 是构建产物）。
+    SKIP_JS = {'i18n-en.js', 'i18n.js', 'host.js', 'lang.js'}
+    for dirpath, _dirs, files in os.walk(os.path.join(ROOT, 'ui')):
+        for name in sorted(files):
+            if not name.endswith('.js') or name in SKIP_JS:
+                continue
+            rel = os.path.relpath(os.path.join(dirpath, name), ROOT).replace('\\', '/')
+            if rel not in js_files:
+                js_files.append(rel)
+    for f in js_files:
         p = os.path.join(ROOT, f)
+        if not os.path.exists(p):
+            continue
         keys.update(js_literals(p))
         keys.update(regex_literals(p))
     return keys

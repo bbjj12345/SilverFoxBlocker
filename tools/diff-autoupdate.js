@@ -65,12 +65,18 @@ for (const [a, b] of lists) eq('sameList ' + JSON.stringify(a) + '/' + JSON.stri
 /* ------------------------------------------------ B. 编排层（check） */
 function fakeDeps(log) {
   let clock = 1700000000000;
-  const store = { autoCheckUpdate: true, autoCloudUpdate: true, sfNotifiedVersion: '' };
+  /* 5.38：开关从两枚布尔变成「三通道对象」——差分的两侧喂同一份形状。 */
+  const store = { autoCheckGithub: true, autoCheckEdge: false, autoCheckChrome: false, autoCloudUpdate: true, sfNotifiedVersion: '' };
   const local = {};
   return {
     log: function () {},
     flags: {
-      read: function (cb) { cb(store.autoCheckUpdate, store.autoCloudUpdate); },
+      read: function (cb) {
+        cb({
+          autoVer: { github: store.autoCheckGithub, edge: store.autoCheckEdge, chrome: store.autoCheckChrome },
+          autoCloud: store.autoCloudUpdate
+        });
+      },
       due: async function () { return true; },
       markRun: function (k) { log.push('markRun:' + k); }
     },
@@ -91,7 +97,13 @@ function fakeDeps(log) {
       apply: function (l, c) { log.push('badge.apply:' + l + '/' + c); return true; },
       restore: function () { log.push('badge.restore'); }
     },
-    notify: { fire: function (l, c) { log.push('notify.fire:' + l + '/' + c); } },
+    notify: {
+      fire: function (l, c) { log.push('notify.fire:' + l + '/' + c); },
+      fireStore: function (l, ch) { log.push('notify.fireStore:' + l + '/' + ch); }
+    },
+    // 5.38：通道与通知开关键由编排层注入（这里固定走 GitHub，与差分场景一致）
+    channel: function () { return 'github'; },
+    notifyKeys: { github: 'notifyGithub', edge: 'notifyEdge', chrome: 'notifyChrome' },
     verPeriod: 360, cloudPeriod: 1440,
     now: function () { return clock; },
     warn: function () {}, info: function () {}
@@ -109,10 +121,11 @@ function fakeDeps(log) {
 
   // 用例 2：开关关 → 跳过并还原徽标
   const l2 = [];
-  const d2 = fakeDeps(l2); d2.flags.read = function (cb) { cb(false, true); };
+  const d2 = fakeDeps(l2);
+  d2.flags.read = function (cb) { cb({ autoVer: { github: false, edge: false, chrome: false }, autoCloud: true }); };
   const c2 = NEW.AUTO.createCheck(d2);
   const r2 = await c2.run();
-  eq('check.run 关开关跳过', r2, { skipped: 'off' });
+  eq('check.run 关开关跳过', r2, { skipped: 'off', channel: 'github' });
   eq('check.run 关开关还原徽标', l2, ['badge.restore']);
 
   // 用例 3：网络失败 → 不改状态、不 markRun
@@ -147,7 +160,7 @@ function fakeDeps(log) {
     const black = opts.black || ['bad.com'];
     return {
       flags: {
-        read: function (cb) { cb(true, true); },
+        read: function (cb) { cb({ autoVer: { github: true, edge: false, chrome: false }, autoCloud: true }); },
         due: async function () { return true; },
         markRun: function (k) { log.push('markRun:' + k); }
       },

@@ -26,6 +26,7 @@ import json
 import os
 import re
 import zipfile
+from urllib.parse import unquote
 
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(SRC)
@@ -114,6 +115,9 @@ def check_deps(manifest):
                 u = mth.group(1)
                 if u.startswith(('http', '//', 'data:', 'mailto', '#')):
                     continue
+                # href 里允许百分号编码（生成页的方案名是中文，写 HTML 时按 URL 规范编码），
+                # 这里先解码再对文件系统 —— 否则会把 %E4%… 当成真实文件名判「缺失」。
+                u = unquote(u)
                 rel = os.path.relpath(os.path.normpath(os.path.join(root, u)), SRC)
                 chk(rel.replace('\\', '/'), 'html:%s' % f)
 
