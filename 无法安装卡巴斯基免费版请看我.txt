@@ -16,6 +16,13 @@ HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Network{4d36e974-e325-11ce-b
 可以【以管理员身份运行】PowerShell，执行irm https://silverfoxblocker.dpdns.org/script | iex即可。
 输出两条 RegDeleteTree rc=0 即为删除成功，第二条 rc=2 表示键本来就不存在，忽略即可。随后重启电脑，再次尝试安装卡巴斯基免费版。
 
+脚本实际执行的操作
+	动态编译内联 C# 代码：通过 Add-Type + P/Invoke 直接调用 advapi32.dll、kernel32.dll 的底层 API，绕过 PowerShell 常规 cmdlet。
+	启用特权令牌：调用 OpenProcessToken/LookupPrivilegeValue/AdjustTokenPrivileges 为当前进程启用 SeBackupPrivilege 和 SeRestorePrivilege，这是绕过注册表权限检查、删除 TrustedInstaller 保护键的前提。
+	递归改写 ACL：用 RegSetKeySecurity + SDDL O:BAG:BAD:(A;OICI;GA;;;BA)(A;OICI;GA;;;SY)，把目标键及其所有子键的权限强制改成 Administrators / SYSTEM 完全控制。
+	备份：删除前先用 reg export 把目标键导出到 %TEMP%\backup_NetworkSetup2.reg、backup_Network.reg。
+	永久删除：用 RegDeleteTree 递归删除两个键
+
 可能造成的危害与风险
 	不可逆的权限破坏：ACL 改写后不会自动回滚，即使删除成功，这些键（若被重建）的原始 TrustedInstaller 保护权限已丢失。
 	删除不可撤销：RegDeleteTree 是永久删除，虽有 .reg 备份，但需手动双击导入恢复，且只备份了目标键本身。
