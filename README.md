@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.19.13**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.20.14**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 37 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,7 +21,29 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.19.13**，以 `m
 
 ---
 
-## 🆕 本次更新（v2.19.13）：工具页每行都有说明 / 方案页跟随扩展明暗 / A note per row, playbooks follow the app theme
+## 🆕 本次更新（v2.20.14）：30 秒没选就真的取消 / 备案号只对 .cn 说话 / Auto-cancel after 30 s, ICP filing only for .cn
+
+**中文**
+
+- **「暂停等确认」30 秒后真的取消，而不是只收走提示条**：以前到点只把页面上的确认条 remove 掉，下载仍停在「已暂停」——没有入口、也不会被取消，用户下次在浏览器下载栏点「继续」，文件照样落地，等于假拦截。现在到点 = 没确认 = 不要这个文件：页面先收起提示条，再通知后台取消这条下载并擦除条目，**超时同样计入一次「拦截下载」**。确认条的标题改成「已暂停一个可执行文件下载（30 秒内不选择将自动取消）」，正文注明「需要时请回到页面重新点击下载」。
+- **页面关了也不会漏**：暂停成功时就把「这条只等到什么时候」写进 `chrome.storage.session`（只存下载 id、到期时刻与来源域名 / 文件名），并挂一个一次性 alarm 兜底；后台每次启动先恢复这批记录、把已经过期的立刻收尾。取消前按原口径复查（`lastError` → `search`）：**已经下完**或**已被 IDM / 迅雷等下载器接走**时不谎报「已取消」，也不计拦截次数，只如实提示「其实已经下完 / 未能取消，请到下载器里取消」。
+- **「缺备案号(ICP)」只对 .cn 域名说话**：ICP 备案是**境内注册域名**的法定义务，而代码此前把「已判域名仿冒」也算成「中国语境」，于是对 `app-vivaldi.com` 这类全英文的境外品牌站也要扣 18 分、文案还写「该站点疑似面向国内用户」——这是事实错误（代码从来没有用页面语言或服务器位置判断「面向谁」）。现在非 .cn 站点一律不参与这项；依据文案改成「域名以 .cn 结尾（境内注册域名依法需要备案），但页面未找到 ICP 备案号」。
+- **非 .cn 的仿冒站那 18 分并入「域名仿冒」**（60 → 78）：不是把分数丢掉，而是换一条理由说同一件事。这样**总分逐点不变**（60 + 18 = 78），「仅域名仿冒、其他信号都弱」的页面仍落在危险线 72 之上，判定分档不漂；卡片上从两条理由变成一条，依据末尾补一句「（该域名未找到 ICP 备案佐证）」。
+- **权威备案查询也收窄**：只有「页面自己展示了备案号」「.cn 查不到备案标识」「**.cn 且已判仿冒**」三种情况才发起。境外站点不再把注册域发给国内备案接口白等 8–10 秒，也少一次第三方请求。
+- **设置页「检测与拦截」加了一段说明**：把「国内站点 / 国际站点」的判定差别写清楚（.cn 才要求备案、境外站不按备案计分、仿冒分值 78 是怎么来的、查询在什么情况下发起），各项维度的小字说明同步改写。
+- 版本号同步到 **v2.20.14**。**不新增权限、不新增第三方**。新增的本地存储只有一个会话键 `sfDlHolds`（`storage.session`：下载 id、到期时刻、来源域名与文件名，关浏览器即失效）；新增一个一次性 alarm 名字 `sfDlHoldExpire`；网络请求**只减不增**（境外站点不再触发备案查询）。
+
+**English**
+
+- **"Paused, waiting for you" now really cancels after 30 seconds** instead of just removing the bar. The old timer only removed the on-page bar; the download stayed *paused* — no entry point, no cancellation — so clicking "resume" in the browser's download list later still delivered the file (a fake block). Now the timeout means "no choice = you do not want this file": the page hides the bar, then asks the background to cancel the download and erase the entry, and **the timeout also counts as one blocked download**. The bar's title now reads "An executable download was paused (auto-cancelled in 30 s if you do not choose)", with a line telling you to click download again if you still need it.
+- **Closing the page no longer skips the cleanup.** When the pause succeeds, the deadline is written to `chrome.storage.session` (only the download id, the deadline, the source host and the filename) and a one-shot alarm is set as a backstop; on every service-worker start the background restores those records and settles anything already expired. Before cancelling it re-checks exactly as before (`lastError` → `search`): if the file **already finished** or was **already taken over by IDM / Thunder / NDM**, it does not pretend to have blocked it, does not count it, and tells you plainly instead.
+- **The "missing ICP filing" signal now speaks only about .cn.** An ICP filing is a legal requirement for **mainland-registered domains**, but the old rule also treated "judged as brand impersonation" as mainland context — so an all-English overseas brand site such as `app-vivaldi.com` lost 18 points and was told it "appears aimed at mainland users", which is simply false (the code never inferred the audience from page language or server location). Non-.cn sites are no longer scored here, and the wording now says what is actually checked: "the domain ends in .cn (mainland registrations must file), but no ICP filing number was found".
+- **Those 18 points moved into "domain impersonation" (60 → 78) for non-.cn sites** — same fact, one reason instead of two. The **total score is unchanged point for point** (60 + 18 = 78), so pages flagged for impersonation alone still sit above the 72 danger line and no verdict tiers shift; the card now shows a single reason, with "(no ICP filing corroboration for this domain)" appended to the evidence.
+- **The authoritative filing lookup is narrower too**: it now runs only when the page shows a filing number, when a .cn site shows no filing marker, or when a **.cn** site is judged an impersonation. Overseas sites are no longer sent to a mainland filing API (saving the 8–10 s wait and one third-party request).
+- **Settings → Detection & blocking gained a paragraph** explaining the domestic / international split (.cn-only filing checks, why overseas sites are not scored on filing, where the 78 comes from, and when the lookup runs); the per-dimension descriptions were rewritten to match.
+- Version bumped to **v2.20.14**. **No new permissions, no new third parties.** The only new stored value is a session key `sfDlHolds` (`storage.session`: download id, deadline, source host and filename — gone when the browser closes); one new one-shot alarm name `sfDlHoldExpire`; network requests only went **down** (overseas sites no longer trigger a filing lookup).
+
+## 🕘 上一版（v2.19.13）：工具页每行都有说明 / 方案页跟随扩展明暗 / A note per row, playbooks follow the app theme
 
 **中文**
 
@@ -112,7 +134,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 ### 一、本地检测与拦截（默认全部开启）
 
 - **实时网页分析**：解析 DOM 结构、下载入口、话术特征，而不是只比对域名黑名单。
-- **判定顺序（先名单、后联网）**：先查六类名单（云端 / 扩展内置 / 自定义，各有黑、白两份）与三层“例外”（云端 / 内置 / 自定义，可推翻对应层级的黑名单），命中即按名单处理，均为本地查表、毫秒级，不发起任何外部请求；未命中才**并行**查询 ICP 备案与域名年龄，并保证**页面加载完成后 5 秒内**给出结论（超时即以现有信息判定，ICP / 年龄仅作加分项）。
+- **判定顺序（先名单、后联网）**：先查六类名单（云端 / 扩展内置 / 自定义，各有黑、白两份）与三层“例外”（云端 / 内置 / 自定义，可推翻对应层级的黑名单），命中即按名单处理，均为本地查表、毫秒级，不发起任何外部请求；未命中才**并行**查询**按需**发起的 ICP 备案核验与域名年龄（ICP 只在 `.cn` 或页面自己写了备案号时才查），并保证**页面加载完成后 5 秒内**给出结论（超时即以现有信息判定，ICP / 年龄仅作加分项）。
 - **名单优先级（宁可杀错，不可放过）**：**任意黑名单 > 任意白名单**；同色内部按 **云端 > 扩展内置 > 自定义** 归因。即同一域名只要出现在任一黑名单里就判危并拦截，即使同时出现在白名单里也不豁免——避免远端可变的云端白名单被误加或投毒后开出一条绕过样本 IOC 的通道。该顺序在页面判定、评分引擎、下载拦截三条链路上完全一致。
 - **三层「例外」（2026-11-23）**：白名单只能「在没有任何黑名单命中时」生效，压不住误报；例外则是**能主动推翻黑名单**的放行层，判定顺序为 **云端例外 > 云端黑名单 > 扩展内置例外 > 扩展内置黑名单 > 自定义例外 > 自定义黑名单 > 三档白名单**。三层各管一件事：**云端例外**由作者随云端名单下发，用来热修「云端通配误伤知名企业官网」这类大面积误报（不必等发版）；**内置例外**写死在 `rules/iocs.js` 的 `EXCEPTION_DOMAINS`，处理内置黑名单的已知冲突；**自定义例外**在「规则与名单 → 自定义恶意域名黑名单」页里由用户自己填，用来拯救被自己写错的黑名单误伤的站点。刻意**不**让用户例外推翻云端/内置黑名单——否则钓鱼站只要诱导用户点一次「信任」就能突破整条防线。例外同样支持精确 / 后缀 / 通配 /（云端例外还支持）路径，但不允许通配顶级域：它是放行侧，一条写宽的例外等于给半个互联网开免检通道。三种途径的具体写法、操作步骤与排查方法见下文《🩹 如何添加例外》。
 - **名单粒度（域名 / 链接两级）**：云端黑、白名单都支持纯主机名（`example.com`，覆盖该域名及其全部子域）与「主机名/路径」（`wwavz.lanzout.com/b01gigjayb`）两种写法，后者只对匹配的链接及其子路径生效（前缀须落在 `/` 边界，`/b01gigjayb2` 不命中；只比对 pathname，忽略查询串与锚点）。路径条目在**页面判定与下载拦截**两条链路上同时生效，适合「只信任某个网盘分享链接、同站其它页面照常检测」的场景。
@@ -151,7 +173,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 - **拦截任意下载入口**：`<a>` / `<button>` / `<div>` 等任意元素；同时覆盖 JS 程序化下载（`window.open` / `a.click` / `blob` / `location` 跳转）。
 - **自动下载竞速兜底**：`<meta refresh>`、服务端强制下载（`Content-Disposition: attachment`）等「自动下载」场景也能拦截。
 - **分析期下载入口置灰**：判定尚未出结论时，页面上识别得出的下载入口统一降透明度 + 去饱和（`cursor: not-allowed`），只改视觉、不摘 `href`、不禁用事件——真正的边界仍是点击拦截与后台闸门；判定一结束立刻原样恢复。
-- **「无手势」自动下载拦截（增强）**：扩展自己维护一份「用户手势」时序（内容脚本在真实点击 / 回车时上报时间戳，只认 `isTrusted`，页面脚本合成的 `a.click()` 不算）。高危文件在**没有对应手势**时一律先暂停：分析期内 1.5 秒、分析结束后 4 秒的窗口；分「强手势」（点在链接 / 按钮 / `[download]` 上）与「弱手势」（滚页面、点空白、别的标签页操作），只有强手势能作为放行依据。
+- **「无手势」自动下载拦截（增强）**：扩展自己维护一份「用户手势」时序（内容脚本在真实点击 / 回车时上报时间戳，只认 `isTrusted`，页面脚本合成的 `a.click()` 不算）。高危文件在**没有对应手势**时一律先暂停：分析期内 1.5 秒、分析结束后 4 秒的窗口；分「强手势」（点在链接 / 按钮 / `[download]` 上）与「弱手势」（滚页面、点空白、别的标签页操作），只有强手势能作为放行依据。**图片 / 音视频 / 字体等静态资源不参与这条判定**（2026-12-15）：右键「图片另存为」这类浏览器 UI 保存在系统保存对话框上停留的时间必然超过手势窗口，过去会被当成「页面自己开始的自动下载」拦掉、还计入「拦截下载」；现在这类文件直接放行且不计数，`exe` / 压缩包 / 网盘分发仍按原规则走首站确认与授权。
 - **下载授权模型（每页 + 每站首次）**：本页确认过一次后，本页后续下载不再逐条询问（刷新 / 跳转即撤销）；新标签页若与父页同站，会继承父页授权。此外**每个站点第一次**下载可执行文件时必须再确认一次——这条优先于所有「用户意图」判定，因为流氓站正是用假的「下载」按钮骗取那一次点击。记录只存本机（`storage.local`），180 天后过期，点「保持拦截」不会写入。
 - **下载闸门：暂停 / 继续，而不是取消 / 重下（v1.13.8）**：命中闸门时用 `chrome.downloads.pause()` 挂住**同一条**下载，用户点「继续下载」时用 `resume()` 让它接着跑；不再像旧实现那样 `cancel` + `erase` 之后再 `chrome.downloads.download({url})` 重新发一次请求。改的原因（实测三条）：① 重发出来的是「扩展发起的下载」，页面上没有 `mousedown → mouseup → click` 这条事件链，IDM / 迅雷 / Rayburst 这类把点击链上报给原生进程的下载器完全收不到信号，结果浏览器自己下完、下载器毫无反应；② 重发丢掉了原请求的 `Referer` 与 `Cookie`，需要站内鉴权的直链会 403；③ 取消发生在响应头解析前后，`Content-Disposition` 里的文件名拿不到，重下只能退化成 URL 末段——表现就是「下到一个乱码文件，手动补 `.zip` 后缀才正常」。现在下载栏里看到的是「已暂停」，判定安全后自动续传同一条，判定危险才真正取消并擦除。
 - **与第三方下载器的协作（v1.13.8，逐个实测）**：本机核对了 IDM 6.43.18、NeatDownloadManager、Free Download Manager、AB Download Manager、Gopeed、Motrix、BitComet、迅雷、Ghost Downloader、Rayburst Connect 以及三个 qBittorrent 扩展的接管路径。结论是**普通下载两边互不干扰**（它们各自走原生通道与 `downloads` 事件，本扩展只读不抢）；只有「本扩展主动暂停的那一条」可能被下载器抢先 `cancel + erase` 接走——这种情况下扩展**不再弹确认条**，只提示「该下载已被 IDM / 迅雷 等下载器接管」，避免用户点「继续下载」后与下载器里那份撞成重复下载；「继续下载」时也会先确认同 URL 是否已有在跑的下载，有就不再重放。
@@ -322,6 +344,8 @@ A **refactor release** — no new detection capability. The changes are in code 
 
 刻意**不让**自定义例外推翻云端 / 内置黑名单：否则钓鱼站只要骗你点一次「信任」，就能绕过整条防线。
 
+**云端例外的粒度（2026-12-14）**：`exceptions` 里**显式写了 `www.`** 的条目只放行那一台主机，不再等价于主域及其全部子域。于是「黑名单写 `*.example.com` 拦整族、例外里逐台放行 `www.example.com` / `pay.example.com`」可以同时成立；不带 `www.` 的写法（`pay.example.com`）仍是后缀语义，连它的子域一起放行。白名单与黑名单里的 `www.` 保持旧语义（剥掉 = 整站），以免一次语法改动悄悄缩小既有名单的覆盖面。
+
 ### 最常用的一条：加自定义例外
 
 1. 打开设置页：点工具栏图标 → 齿轮（或在 `chrome://extensions` 里点本扩展的「扩展程序选项」）。
@@ -452,7 +476,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.19.13.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.20.14.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -489,7 +513,7 @@ SilverFoxBlocker/
 | # | 目标 | 触发条件 | 发送内容 |
 |---|---|---|---|
 | 1 | `rdap.org` 及各注册局 RDAP | 页面未命中名单、进入评分流程时（用于域名年龄加分） | 注册域名（如 `example.com`，不含路径/参数） |
-| 2 | `uapis.cn` / `cn.apihz.cn`（ICP 备案查询） | 未命中名单，且：页面出现备案号需验真伪 / `.cn` 域名未找到备案号 / 已检出域名仿冒 | 域名；可在设置 → 检测维度关闭 |
+| 2 | `uapis.cn` / `cn.apihz.cn`（ICP 备案查询） | 未命中名单，且：页面出现备案号需验真伪 / `.cn` 域名未找到备案号 / **`.cn` 且已检出域名仿冒**（境外域名不查：本来就不需要中国备案） | 域名；可在设置 → 检测维度关闭 |
 | 3 | 当前页面已引用的资源 | 下载发现层解析脚本跳转、`.txt` 藏链、meta refresh、iframe 时 | 无（只在页面上下文内按需读取，不发往作者服务器、不带跨域凭据） |
 | 3b | 该**已判危**页面自己的同源跳转端点（以及它 302 到的新域名） | 页面判危、下载入口被禁用后自动触发；每页 ≤2 个、5 秒超时、1 分钟去重 | 无新增第三方：等价于你自己点一下那个链接；不附带参数、标识或本地数据，只观察最终落点；可在「拦截行为 → 运行时取链探测」关闭 |
 
@@ -779,7 +803,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v2.19.13 (`manifest.json` is the source of truth) |
+| Current version | v2.20.14 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 37 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
@@ -906,7 +930,7 @@ Every destination the extension can reach is listed here. Items marked *(off)* m
 | Target | When | What is sent |
 |---|---|---|
 | `rdap.org` and registry RDAP servers | page is scored (domain-age signal) | registrable domain only |
-| `uapis.cn`, `cn.apihz.cn` | ICP number needs verification; can be disabled in Settings → Detection | domain only |
+| `uapis.cn`, `cn.apihz.cn` | ICP number needs verification, a `.cn` site has no filing marker, or a `.cn` site is judged an impersonation (overseas domains are never sent) | domain only |
 | resources the current page already references | hidden-resource discovery (script redirects, `.txt` link stashes, meta refresh, iframes) | nothing leaves the page context; no cross-site credentials |
 | the blocked page's own same-origin redirect endpoint | after the page is judged dangerous; ≤2 per page, 5 s timeout, 1 min de-duplication | equivalent to you clicking that link yourself; no extra parameters, identifiers or local data |
 | `www.virustotal.com` | VirusTotal enabled (off) | base64url of the domain or URL |
