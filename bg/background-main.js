@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：2.19.12
+ *    版本：2.20.14
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -97,6 +97,22 @@ var SFBundleBackground = (() => {
     } catch (e) {
       return "";
     }
+  }
+  var ASSET_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|svg|avif|ico|heic|heif|tiff?|psd|raw|cr2|nef|mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|wav|ogg|oga|opus|woff2?|ttf|otf|eot)$/;
+  var ASSET_MIME_RE = /^(image|audio|video|font)\//;
+  var HAS_EXT_RE = /\.[a-z0-9]{1,8}$/;
+  function isLowRiskAsset(item) {
+    if (!item) return false;
+    const name = String(item.filename || "").toLowerCase();
+    if (name) {
+      const base = name.replace(/^.*[\\/]/, "");
+      if (ASSET_EXT_RE.test(base)) return true;
+      if (HAS_EXT_RE.test(base)) return false;
+    }
+    const mime = String(item.mime || "").toLowerCase().split(";")[0].trim();
+    if (mime && ASSET_MIME_RE.test(mime)) return true;
+    const f = fileOfUrl(item.url);
+    return !!f && ASSET_EXT_RE.test(f);
   }
 
   // src/domain/download/gesture.js
@@ -648,6 +664,7 @@ var SFBundleBackground = (() => {
     const siteKey = f.siteKey || "";
     if (f.byExtensionOther) return { action: AUTO_ACTION.SKIP, reason: "ext-other", siteKey };
     if (!f.highRisk) {
+      if (f.assetSave) return { action: AUTO_ACTION.SKIP, reason: "asset", siteKey };
       if (f.enabledGlobal && f.analyzing && !f.strongGesture) {
         return { action: AUTO_ACTION.BLOCK, reason: "analysis", siteKey };
       }
@@ -857,6 +874,8 @@ var SFBundleBackground = (() => {
     { type: "sf-leave", dir: "in", async: false, domain: "tabs", handler: "tabs" },
     { type: "sf-gesture", dir: "in", async: false, domain: "download", handler: "download" },
     { type: "sf-exe-deny", dir: "in", async: false, domain: "download", handler: "download" },
+    /* 2026-12-14：暂停确认条 30 秒到点（用户没点任何按钮）→ 后台真的取消这条下载 */
+    { type: "sf-exe-timeout", dir: "in", async: false, domain: "download", handler: "download" },
     { type: "sf-allow-download", dir: "in", async: true, domain: "download", handler: "download" },
     { type: "sf-record-blocked-download", dir: "in", async: false, domain: "download", handler: "download" },
     { type: "sf-learn-payload", dir: "in", async: true, domain: "download", handler: "download" },
@@ -883,6 +902,7 @@ var SFBundleBackground = (() => {
     { type: "sf-dl-checking", dir: "out", domain: "download" },
     { type: "sf-dl-taken-over", dir: "out", domain: "download" },
     { type: "sf-exe-confirm", dir: "out", domain: "download" },
+    { type: "sf-dl-timeout-cancelled", dir: "out", domain: "download" },
     { type: "sf-allow-note", dir: "out", domain: "download" },
     { type: "sf-download-blocked", dir: "out", domain: "download" },
     { type: "sf-dl-ext-blocked", dir: "out", domain: "download" },
@@ -1030,6 +1050,53 @@ var SFBundleBackground = (() => {
     if (x.length !== y.length) return false;
     for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
     return true;
+  }
+  var CLOUD_VERSION_KEYS = ["version", "updatedAt", "updated_at", "publishedAt", "published_at", "distDate", "date", "at"];
+  function _validYmd(y, m, d) {
+    if (y < 2e3 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return "";
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return "";
+    return String(y) + "-" + (m < 10 ? "0" : "") + m + "-" + (d < 10 ? "0" : "") + d;
+  }
+  function cloudDateOf(value) {
+    if (value == null) return "";
+    if (typeof value === "number") {
+      if (!isFinite(value) || value <= 0) return "";
+      const dt2 = new Date(value > 1e12 ? value : value * 1e3);
+      if (isNaN(dt2.getTime())) return "";
+      return _validYmd(dt2.getFullYear(), dt2.getMonth() + 1, dt2.getDate());
+    }
+    const s = String(value).trim();
+    if (!s) return "";
+    let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+    if (m) return _validYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+    if (m) return _validYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    const t = Date.parse(s);
+    if (isNaN(t)) return "";
+    const dt = new Date(t);
+    return _validYmd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+  }
+  function cloudVersionOf(obj) {
+    if (obj == null) return "";
+    if (typeof obj === "string" || typeof obj === "number") return cloudDateOf(obj);
+    if (typeof obj !== "object") return "";
+    for (let i = 0; i < CLOUD_VERSION_KEYS.length; i++) {
+      const k = CLOUD_VERSION_KEYS[i];
+      if (obj[k] == null || obj[k] === "") continue;
+      const d = cloudDateOf(obj[k]);
+      if (d) return d;
+    }
+    return "";
+  }
+  function cloudVersionOlder(a, b) {
+    return !!a && !!b && String(a) < String(b);
+  }
+  function cloudStoredVersion(entry) {
+    if (!entry || typeof entry !== "object") return "";
+    const v = cloudDateOf(entry.version);
+    if (v) return v;
+    return cloudDateOf(Number(entry.updated) || 0);
   }
 
   // src/domain/autoupdate/correct.js
@@ -1197,11 +1264,23 @@ var SFBundleBackground = (() => {
         const res = await doFetch(url, Object.assign({ cache: "no-store", signal: ctrl.signal }, opts || {}));
         if (!res.ok) throw new Error("HTTP " + res.status);
         const text = await res.text();
+        let out;
         try {
-          return JSON.parse(text);
+          out = JSON.parse(text);
         } catch (e) {
           throw new Error("返回的不是合法 JSON");
         }
+        if (out && (typeof out === "object" || typeof out === "function")) {
+          try {
+            Object.defineProperty(out, "__sfMeta", {
+              value: { status: res.status, headers: res.headers || null },
+              enumerable: false,
+              configurable: true
+            });
+          } catch (e) {
+          }
+        }
+        return out;
       } finally {
         clearTimer(timer);
       }
@@ -1563,6 +1642,15 @@ var SFBundleBackground = (() => {
     const sameList2 = p.sameList;
     const sanitize = p.sanitize;
     const normCorrect = p.normCorrect;
+    const cloudVersionOf2 = p.cloudVersionOf || function() {
+      return "";
+    };
+    const cloudStoredVersion2 = p.cloudStoredVersion || function() {
+      return "";
+    };
+    const cloudVersionOlder2 = p.cloudVersionOlder || function(a, b) {
+      return !!a && !!b && String(a) < String(b);
+    };
     const log = p.log || function() {
     };
     const warn = p.warn || function() {
@@ -1571,11 +1659,24 @@ var SFBundleBackground = (() => {
       return Date.now();
     };
     let inFlight = null;
+    function respHeader(json, name) {
+      try {
+        const meta = json && json.__sfMeta;
+        const h = meta && meta.headers;
+        return h && typeof h.get === "function" ? h.get(name) : null;
+      } catch (e) {
+        return null;
+      }
+    }
     async function pull(type) {
       const isWhite = type === "white";
       const name = isWhite ? "白名单" : "黑名单";
       const url = CLOUD_API2 + "?type=" + (isWhite ? "white" : "black") + "&_=" + now();
       const json = await fetchJson(url, { headers: { "X-API-Key": CLOUD_API_KEY2 } }, 15e3);
+      if (String(respHeader(json, "X-Data-Stale") || "") === "1") {
+        throw new Error(name + "：服务端返回旧缓存副本（X-Data-Stale），已拒绝写入");
+      }
+      const listVersion = cloudVersionOf2(json) || cloudVersionOf2(respHeader(json, "X-List-Version")) || cloudVersionOf2(respHeader(json, "Last-Modified"));
       const raws = extractDomains2(json);
       if (!raws) throw new Error(name + "：返回的结构无法识别（找不到域名数组）");
       const r = sanitize(raws, isWhite ? "cloudWhite" : "cloudBlack");
@@ -1586,7 +1687,18 @@ var SFBundleBackground = (() => {
       const excRes = isWhite ? sanitize(json && Array.isArray(json.exceptions) ? json.exceptions : [], "cloudException") : { list: [], dropped: [], wild: [] };
       r.exceptions = excRes.list || [];
       r.source = "云端接口";
+      r.version = listVersion;
       return r;
+    }
+    function versionReject(label, candVer, prevVer) {
+      if (!prevVer) return "";
+      if (!candVer) {
+        return label + "：名单缺少分发日期，无法确认不早于上次更新的 " + prevVer + "，已拒绝写入";
+      }
+      if (cloudVersionOlder2(candVer, prevVer)) {
+        return label + "：名单分发日期 " + candVer + " 早于上次更新的 " + prevVer + "，已拒绝写入";
+      }
+      return "";
     }
     function readFlag() {
       return new Promise(function(r) {
@@ -1616,6 +1728,14 @@ var SFBundleBackground = (() => {
             [CLOUD_KEYS2.meta]: {}
           }, resolve);
         });
+        const prevMeta = cur[CLOUD_KEYS2.meta] || {};
+        const prevWhiteVer = cloudStoredVersion2(prevMeta.white);
+        const prevBlackVer = cloudStoredVersion2(prevMeta.black);
+        const tooOld = versionReject("白名单", white.version, prevWhiteVer) || versionReject("黑名单", black.version, prevBlackVer);
+        if (tooOld) {
+          warn("[SilverFoxBlocker][自动更新] " + tooOld);
+          return { ok: false, error: tooOld, rejected: "older" };
+        }
         const diff = function(prev, next) {
           const ps = new Set(prev || []), ns = new Set(next);
           return {
@@ -1648,6 +1768,8 @@ var SFBundleBackground = (() => {
           correct: (white.correct || []).length,
           exceptions: (white.exceptions || []).length,
           source: white.source || "云端接口",
+          // 2026-12-16：记录本次写入所依据的名单分发日期（YYYY-MM-DD）
+          version: white.version || "",
           auto: true
         };
         meta.black = {
@@ -1661,8 +1783,11 @@ var SFBundleBackground = (() => {
           paths: black.paths || 0,
           drops: black.dropped.slice(0, 40),
           source: black.source || "云端接口",
+          // 2026-12-16：同上
+          version: black.version || "",
           auto: true
         };
+        meta.dist = white.version && black.version ? white.version > black.version ? white.version : black.version : white.version || black.version || prevMeta.dist || "";
         const payload = { [CLOUD_KEYS2.meta]: meta };
         if (!sameW) payload[CLOUD_KEYS2.white] = white.list;
         if (!sameC) payload[CLOUD_KEYS2.correct] = white.correct || [];
@@ -1673,8 +1798,8 @@ var SFBundleBackground = (() => {
         });
         if (runtime.lastError) throw new Error(runtime.lastError.message || "写入失败");
         flags.markRun(LAST_CLOUD_KEY2);
-        log("[SilverFoxBlocker][自动更新] 已同步：黑 " + black.list.length + " 条（新增 " + db.added + " / 移除 " + db.removed + "），白 " + white.list.length + " 条（新增 " + dw.added + " / 移除 " + dw.removed + "），官网映射 " + (white.correct || []).length + " 条");
-        return { ok: true, white: white.list.length, black: black.list.length };
+        log("[SilverFoxBlocker][自动更新] 已同步：黑 " + black.list.length + " 条（新增 " + db.added + " / 移除 " + db.removed + "），白 " + white.list.length + " 条（新增 " + dw.added + " / 移除 " + dw.removed + "），官网映射 " + (white.correct || []).length + " 条" + (meta.dist ? "，名单日期 " + meta.dist : ""));
+        return { ok: true, white: white.list.length, black: black.list.length, version: meta.dist || "" };
       } catch (e) {
         warn("[SilverFoxBlocker][自动更新] 写入失败：", e && e.message ? e.message : e);
         return { ok: false, error: String(e && e.message ? e.message : e) };
@@ -3077,9 +3202,12 @@ var SFBundleBackground = (() => {
     createConfirmFlow: () => createConfirmFlow,
     createDlNotifier: () => createDlNotifier,
     createEraser: () => createEraser,
+    createExpireFlow: () => createExpireFlow,
+    createHoldDeadlines: () => createHoldDeadlines,
     createIntake: () => createIntake,
     createOnCreatedHandler: () => createOnCreatedHandler,
     createPauser: () => createPauser,
+    createSaveProbe: () => createSaveProbe,
     createSiteFirstStore: () => createSiteFirstStore,
     factKeys: () => factKeys
   });
@@ -3154,6 +3282,14 @@ var SFBundleBackground = (() => {
     function allowNote(tabId, host, filename, reason) {
       tabMsg(tabId, { type: "sf-allow-note", host, filename, reason });
     }
+    function holdExpired(tabId, host, filename, stage) {
+      tabMsg(tabId, {
+        type: "sf-dl-timeout-cancelled",
+        host,
+        filename: filename || "",
+        stage: stage || "cancelled"
+      });
+    }
     function learned(tabIds, host, via) {
       each(tabIds, function(tid) {
         try {
@@ -3182,6 +3318,7 @@ var SFBundleBackground = (() => {
       takenOver,
       exeConfirm,
       allowNote,
+      holdExpired,
       learned,
       blocked
     };
@@ -3361,6 +3498,19 @@ var SFBundleBackground = (() => {
               at: now()
             });
             p.authPersist();
+          } catch (e) {
+          }
+        }
+        if (tid != null && tid >= 0 && p.hold && item.id != null) {
+          try {
+            p.hold.arm({
+              id: item.id,
+              tabId: tid,
+              host,
+              filename,
+              url: item.url || "",
+              siteKey: siteKey || ""
+            }, 3e4);
           } catch (e) {
           }
         }
@@ -3791,17 +3941,17 @@ var SFBundleBackground = (() => {
     const S = p.siteFirst;
     const schedule = p && p.setTimeout || setTimeout;
     const DEBOUNCE_MS = p && p.debounceMs || 300;
-    const KEY2 = "sfSiteFirstSeen";
+    const KEY3 = "sfSiteFirstSeen";
     let timer = null;
     function hydrate() {
       return new Promise(function(res) {
         try {
           if (!local) return res();
           const defaults = {};
-          defaults[KEY2] = {};
+          defaults[KEY3] = {};
           local.get(defaults, function(r) {
             try {
-              S.hydrate(r && r[KEY2] || {});
+              S.hydrate(r && r[KEY3] || {});
             } catch (e) {
             }
             res();
@@ -3822,18 +3972,265 @@ var SFBundleBackground = (() => {
         try {
           if (!local) return;
           const out = {};
-          out[KEY2] = S.prune();
+          out[KEY3] = S.prune();
           local.set(out);
         } catch (e) {
         }
       }, DEBOUNCE_MS);
     }
     return {
-      KEY: KEY2,
+      KEY: KEY3,
       hydrate,
       seen,
       mark
     };
+  }
+
+  // src/app/download/hold-deadline.js
+  function createHoldDeadlines(p) {
+    const session = p && p.session || null;
+    const alarms = p && p.alarms || null;
+    const now = p && p.now || function() {
+      return Date.now();
+    };
+    const ALARM = p && p.alarmName || "sfDlHoldExpire";
+    const K = p && p.key || "sfDlHolds";
+    const MAX2 = p && p.max || 24;
+    const mem = /* @__PURE__ */ Object.create(null);
+    function list() {
+      return Object.keys(mem).map(function(k) {
+        return mem[k];
+      });
+    }
+    function count() {
+      return Object.keys(mem).length;
+    }
+    function flush() {
+      if (!session || !session.set) return;
+      try {
+        const out = {};
+        out[K] = mem;
+        session.set(out);
+      } catch (e) {
+      }
+    }
+    function syncAlarm() {
+      if (!alarms) return;
+      try {
+        const all = list();
+        if (!all.length) {
+          if (alarms.clear) alarms.clear(ALARM, function() {
+          });
+          return;
+        }
+        let earliest = all[0].at;
+        for (let i = 1; i < all.length; i++) if (all[i].at < earliest) earliest = all[i].at;
+        if (!alarms.create) return;
+        alarms.create(ALARM, { when: Math.max(now() + 1e3, earliest + 1e3) });
+      } catch (e) {
+      }
+    }
+    function arm(rec, ms) {
+      if (!rec || rec.id == null) return 0;
+      const at = now() + (typeof ms === "number" && ms > 0 ? ms : 3e4);
+      mem[rec.id] = {
+        id: rec.id,
+        tabId: rec.tabId == null ? null : rec.tabId,
+        host: rec.host || "",
+        filename: rec.filename || "",
+        url: rec.url || "",
+        siteKey: rec.siteKey || "",
+        at
+      };
+      const keys = Object.keys(mem);
+      if (keys.length > MAX2) {
+        keys.sort(function(a, b) {
+          return mem[a].at - mem[b].at;
+        });
+        while (keys.length > MAX2) delete mem[keys.shift()];
+      }
+      flush();
+      syncAlarm();
+      return at;
+    }
+    function disarm(id) {
+      if (id == null || !mem[id]) return false;
+      delete mem[id];
+      flush();
+      syncAlarm();
+      return true;
+    }
+    function due(t) {
+      const ts = typeof t === "number" ? t : now();
+      return list().filter(function(r) {
+        return r.at <= ts;
+      }).sort(function(a, b) {
+        return a.at - b.at;
+      });
+    }
+    function prune(ids) {
+      if (!ids || !ids.length) return;
+      let changed = false;
+      for (let i = 0; i < ids.length; i++) {
+        if (mem[ids[i]]) {
+          delete mem[ids[i]];
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      flush();
+      syncAlarm();
+    }
+    function clear() {
+      Object.keys(mem).forEach(function(k) {
+        delete mem[k];
+      });
+      flush();
+      syncAlarm();
+    }
+    function hydrate() {
+      return new Promise(function(res) {
+        try {
+          if (!session || !session.get) return res();
+          const defs = {};
+          defs[K] = {};
+          session.get(defs, function(r) {
+            try {
+              const saved = r && r[K] || {};
+              Object.keys(saved).forEach(function(k) {
+                if (!mem[k] && saved[k] && typeof saved[k].at === "number") mem[k] = saved[k];
+              });
+              syncAlarm();
+            } catch (e) {
+            }
+            res();
+          });
+        } catch (e) {
+          res();
+        }
+      });
+    }
+    return {
+      KEYS: { holds: K },
+      arm,
+      disarm,
+      due,
+      prune,
+      clear,
+      list,
+      count,
+      hydrate,
+      syncAlarm
+    };
+  }
+
+  // src/app/download/expire.js
+  function createExpireFlow(p) {
+    const downloads = p.downloads;
+    const runtime = p.runtime;
+    const cancelAndErase = p.cancelAndErase;
+    const stat = p.stat;
+    const notify = p.notify;
+    const log = p.log || function() {
+    };
+    function expire(rec) {
+      if (!rec || rec.id == null) return false;
+      const id = rec.id;
+      const tid = rec.tabId == null ? null : rec.tabId;
+      function finish(blocked, why) {
+        if (!blocked) {
+          try {
+            if (tid != null && tid >= 0) notify.holdExpired(tid, rec.host || "", rec.filename || "", why || "cancel-failed");
+          } catch (e) {
+          }
+          log("[auto-dl] 超时取消未生效（" + (why || "") + "）：" + (rec.url || ""));
+          return;
+        }
+        try {
+          cancelAndErase(id);
+        } catch (e) {
+        }
+        try {
+          stat.bumpOnce();
+        } catch (e) {
+        }
+        try {
+          if (tid != null && tid >= 0) notify.holdExpired(tid, rec.host || "", rec.filename || "", "cancelled");
+        } catch (e) {
+        }
+        log("[auto-dl] 30 秒未确认，已自动取消下载：" + (rec.url || ""));
+      }
+      try {
+        downloads.cancel(id, function() {
+          const err = runtime.lastError;
+          if (!err) {
+            finish(true);
+            return;
+          }
+          try {
+            downloads.search({ id }, function(items) {
+              const it = items && items[0];
+              if (!it) {
+                finish(false, "gone");
+                return;
+              }
+              if (it.state === "complete") {
+                finish(false, "complete");
+                return;
+              }
+              if (it.state === "interrupted") {
+                finish(true);
+                return;
+              }
+              finish(false, "cancel-failed");
+            });
+          } catch (e) {
+            finish(false, "search-failed");
+          }
+        });
+      } catch (e) {
+        finish(false, "throw");
+      }
+      return true;
+    }
+    return { expire };
+  }
+
+  // src/app/download/save-probe.js
+  var KEY = "sfDlSaveProbe";
+  var MAX = 20;
+  var THROTTLE_MS = 6e4;
+  function createSaveProbe(p) {
+    const storage = p.storage;
+    const now = typeof p.now === "function" ? p.now : function() {
+      return Date.now();
+    };
+    const log = typeof p.log === "function" ? p.log : function() {
+    };
+    const lastAt = /* @__PURE__ */ new Map();
+    function note(rec) {
+      try {
+        if (!rec || !rec.url) return;
+        if (rec.highRisk) return;
+        const t = now();
+        const url = String(rec.url);
+        const prev = lastAt.get(url);
+        if (prev && t - prev < THROTTLE_MS) return;
+        lastAt.set(url, t);
+        if (lastAt.size > 200) lastAt.clear();
+        storage.local.get({ [KEY]: [] }, function(r) {
+          try {
+            const arr = r && Array.isArray(r[KEY]) ? r[KEY] : [];
+            arr.unshift(Object.assign({ at: t }, rec));
+            storage.local.set({ [KEY]: arr.slice(0, MAX) });
+          } catch (e) {
+          }
+        });
+      } catch (e) {
+        log("[dl-probe] 记录失败：" + (e && e.message ? e.message : e));
+      }
+    }
+    return { note, KEY };
   }
 
   // src/app/dl-learn/index.js
@@ -3885,14 +4282,14 @@ var SFBundleBackground = (() => {
     const now = p.now || function() {
       return Date.now();
     };
-    const KEY2 = p.key || "dlBlacklist";
+    const KEY3 = p.key || "dlBlacklist";
     const isShared = p.isSharedStorageHost;
     const pruneBlacklist2 = p.pruneBlacklist;
     let map = null;
     let loading = null;
     function save() {
       try {
-        storage.local.set({ [KEY2]: map || {} });
+        storage.local.set({ [KEY3]: map || {} });
       } catch (e) {
       }
     }
@@ -3907,8 +4304,8 @@ var SFBundleBackground = (() => {
       if (loading) return loading;
       loading = new Promise(function(resolve) {
         try {
-          storage.local.get({ [KEY2]: {} }, function(r) {
-            map = r && r[KEY2] || {};
+          storage.local.get({ [KEY3]: {} }, function(r) {
+            map = r && r[KEY3] || {};
             prune();
             resolve(map);
           });
@@ -4826,11 +5223,11 @@ var SFBundleBackground = (() => {
     const now = p.now;
     const applyDetected2 = p.applyDetected;
     const bumpBlocksPure = p.bumpBlocks;
-    const KEY2 = p.key || "stats";
+    const KEY3 = p.key || "stats";
     const DEFAULTS2 = p.defaults || { warnings: 0, blocks: 0, recent: [] };
     function read(cb) {
-      storage.local.get({ [KEY2]: DEFAULTS2 }, function(r) {
-        cb(r && r[KEY2] || DEFAULTS2);
+      storage.local.get({ [KEY3]: DEFAULTS2 }, function(r) {
+        cb(r && r[KEY3] || DEFAULTS2);
       });
     }
     function record(data, hostnameFromMsg, sender) {
@@ -4845,17 +5242,17 @@ var SFBundleBackground = (() => {
           tabId,
           now: now()
         });
-        storage.local.set({ [KEY2]: next });
+        storage.local.set({ [KEY3]: next });
       });
     }
     function bumpBlocks2() {
       read(function(prev) {
-        storage.local.set({ [KEY2]: bumpBlocksPure(prev) });
+        storage.local.set({ [KEY3]: bumpBlocksPure(prev) });
       });
     }
     function ensure() {
-      storage.local.get({ [KEY2]: DEFAULTS2 }, function(r) {
-        if (!r[KEY2]) storage.local.set({ [KEY2]: DEFAULTS2 });
+      storage.local.get({ [KEY3]: DEFAULTS2 }, function(r) {
+        if (!r[KEY3]) storage.local.set({ [KEY3]: DEFAULTS2 });
       });
     }
     return { record, bumpBlocks: bumpBlocks2, ensure };
@@ -4959,7 +5356,7 @@ var SFBundleBackground = (() => {
   }
 
   // src/app/tabreturn/store.js
-  var KEY = "sfReturnTabs";
+  var KEY2 = "sfReturnTabs";
   function createReturnTabsStore(p) {
     const o = p || {};
     const storage = o.storage || null;
@@ -4969,7 +5366,7 @@ var SFBundleBackground = (() => {
       try {
         if (!storage) return;
         const payload = {};
-        payload[KEY] = map;
+        payload[KEY2] = map;
         storage.set(payload, function() {
           if (runtime) void runtime.lastError;
         });
@@ -5005,10 +5402,10 @@ var SFBundleBackground = (() => {
       try {
         if (storage) {
           const q = {};
-          q[KEY] = {};
+          q[KEY2] = {};
           storage.get(q, function(r) {
             if (runtime) void runtime.lastError;
-            const m = r && r[KEY];
+            const m = r && r[KEY2];
             if (m && typeof m === "object") map = m;
             useMemory();
           });
@@ -5250,7 +5647,7 @@ var SFBundleBackground = (() => {
   function createAgeCache(p) {
     const now = p.now;
     const TTL = p.ttl || 6 * 60 * 60 * 1e3;
-    const MAX = p.max || 500;
+    const MAX2 = p.max || 500;
     const map = /* @__PURE__ */ new Map();
     function get(domain) {
       const e = map.get(domain);
@@ -5259,7 +5656,7 @@ var SFBundleBackground = (() => {
     }
     function set(domain, days) {
       map.set(domain, { days, ts: now() });
-      if (map.size > MAX) {
+      if (map.size > MAX2) {
         const first = map.keys().next().value;
         if (first !== void 0) map.delete(first);
       }
@@ -5778,6 +6175,10 @@ var SFBundleBackground = (() => {
         if (tid != null) {
           try {
             const pd = p.getPending(tid);
+            try {
+              if (pd && pd.id != null && p.hold) p.hold.disarm(pd.id);
+            } catch (e0) {
+            }
             if (pd && pd.id != null) p.cancelAndErase(pd.id);
           } catch (e) {
           }
@@ -5793,6 +6194,33 @@ var SFBundleBackground = (() => {
         }
         return;
       }
+      if (msg.type === "sf-exe-timeout") {
+        const tid = sender.tab ? sender.tab.id : null;
+        let r = { ok: false, reason: "no_pending" };
+        if (tid != null) {
+          try {
+            const pd = p.getPending(tid);
+            if (pd && pd.id != null) {
+              try {
+                if (p.hold) p.hold.disarm(pd.id);
+              } catch (e0) {
+              }
+              try {
+                p.clearPending(tid);
+              } catch (e1) {
+              }
+              r = p.expireHeld(pd, tid) || { ok: true };
+            }
+          } catch (e) {
+            r = { ok: false, reason: "error" };
+          }
+        }
+        try {
+          sendResponse(r);
+        } catch (e) {
+        }
+        return;
+      }
       if (msg.type === "sf-allow-download") {
         const url = msg && msg.url ? String(msg.url).trim() : "";
         let pendingId = null;
@@ -5803,6 +6231,10 @@ var SFBundleBackground = (() => {
         }
         if (pendingId == null && msg && msg.dlId != null) {
           pendingId = typeof msg.dlId === "number" ? msg.dlId : null;
+        }
+        try {
+          if (pendingId != null && p.hold) p.hold.disarm(pendingId);
+        } catch (e0) {
         }
         if (msg && msg.grantPage && sender.tab && sender.tab.id != null) {
           p.authGrant(sender.tab.id, (msg.origin || "").toLowerCase() || p.originOf(sender.tab.url));
@@ -6947,6 +7379,26 @@ var SFBundleBackground = (() => {
     return m ? parseInt(m[1], 10) : null;
   }
 
+  // src/domain/rescue/msert.js
+  var MSERT_PAGE = "https://learn.microsoft.com/en-us/defender-endpoint/safety-scanner-download";
+  var MSERT_TEXT_64 = "Download Microsoft Safety Scanner (64-bit)";
+  function parseMsertUrl(html) {
+    if (!html || typeof html !== "string") return "";
+    const at = html.indexOf(MSERT_TEXT_64);
+    if (at < 0) return "";
+    const head = html.slice(Math.max(0, at - 2e3), at);
+    const reTag = /<a\b([^>]*)>/g;
+    let tag = null, m;
+    while (m = reTag.exec(head)) tag = m[1];
+    if (!tag) return "";
+    const h = /\bhref\s*=\s*"([^"]*)"/i.exec(tag) || /\bhref\s*=\s*'([^']*)'/i.exec(tag);
+    if (!h) return "";
+    let url = h[1].trim();
+    if (url.charAt(0) === "/") url = "https://learn.microsoft.com" + url;
+    if (url.indexOf("http://") === 0 || url.indexOf("https://") === 0) return url;
+    return "";
+  }
+
   // src/app/rescue/index.js
   var SF_360_SOURCES = [
     { name: "官网", url: "https://weishi.360.cn/jijiuxiang/index.html" },
@@ -7092,6 +7544,50 @@ var SFBundleBackground = (() => {
         fallback: false
       };
     }
+    async function resolveFwlink(url) {
+      if (!url) return "";
+      const ok = function(u) {
+        return typeof u === "string" && /^https:\/\/definitionupdates\.microsoft\.com\//i.test(u) ? u : "";
+      };
+      try {
+        const ctrl = new AbortCtl();
+        const t = schedule(function() {
+          ctrl.abort();
+        }, PROBE_TIMEOUT_MS);
+        const resp = await doFetch(url, { method: "HEAD", redirect: "follow", signal: ctrl.signal });
+        unschedule(t);
+        const hit = ok(resp && resp.url);
+        if (hit) return hit;
+      } catch (e) {
+      }
+      try {
+        const ctrl2 = new AbortCtl();
+        const t2 = schedule(function() {
+          ctrl2.abort();
+        }, PROBE_TIMEOUT_MS);
+        const resp2 = await doFetch(url, { redirect: "follow", signal: ctrl2.signal });
+        const hit2 = ok(resp2 && resp2.url);
+        try {
+          ctrl2.abort();
+        } catch (e3) {
+        }
+        unschedule(t2);
+        return hit2;
+      } catch (e2) {
+        return "";
+      }
+    }
+    function msertX86(url) {
+      return String(url || "").replace("arch=amd64", "arch=x86");
+    }
+    async function fetchMsert(fallbackDirect) {
+      const html = await fetchHtml(MSERT_PAGE);
+      const fwlink = parseMsertUrl(html);
+      const direct = await resolveFwlink(fwlink);
+      const url = direct || String(fallbackDirect || "");
+      if (!url) return { ok: false, reason: "no_candidate" };
+      return { ok: true, url, url32: msertX86(url), filename: "msert.exe", fallback: !direct };
+    }
     function startDownload(url, filename) {
       return new Promise(function(resolve) {
         try {
@@ -7108,7 +7604,12 @@ var SFBundleBackground = (() => {
       if (tool === "hrkill") {
         return hrkillFileName(parseHrkillVersion(fallbackUrl) || 172);
       }
+      if (tool === "msert") return "msert.exe";
       return fallbackUrl.split("/").pop() || "360系统急救箱.zip";
+    }
+    function withAlt(tool, res) {
+      if (tool === "msert" && res && res.url && !res.url32) res.url32 = msertX86(res.url);
+      return res;
     }
     async function handle(msg) {
       const tool = msg && msg.tool;
@@ -7120,13 +7621,15 @@ var SFBundleBackground = (() => {
         } else if (tool === "hrkill") {
           const seed = parseHrkillVersion(fallbackUrl) || 200;
           res = await fetchHrkill(seed);
+        } else if (tool === "msert") {
+          res = await fetchMsert(fallbackUrl);
         } else {
           return { ok: false, error: "unknown_tool" };
         }
         if (res.ok) {
           const err = await startDownload(res.url, res.filename);
           if (err) res.downloadError = err;
-          return res;
+          return withAlt(tool, res);
         }
         if (fallbackUrl) {
           const fname = fallbackName(tool, fallbackUrl);
@@ -7134,17 +7637,17 @@ var SFBundleBackground = (() => {
             await startDownload(fallbackUrl, fname);
           } catch (e) {
           }
-          return { ok: true, url: fallbackUrl, filename: fname, fallback: true, reason: res.reason || "fetch_failed" };
+          return withAlt(tool, { ok: true, url: fallbackUrl, filename: fname, fallback: true, reason: res.reason || "fetch_failed" });
         }
         return { ok: false, error: res.reason || "fetch_failed" };
       } catch (e) {
         if (fallbackUrl) {
-          const fname = fallbackUrl.split("/").pop() || "rescue.bin";
+          const fname = tool === "msert" ? "msert.exe" : fallbackUrl.split("/").pop() || "rescue.bin";
           try {
             await startDownload(fallbackUrl, fname);
           } catch (e2) {
           }
-          return { ok: true, url: fallbackUrl, filename: fname, fallback: true, reason: "exception" };
+          return withAlt(tool, { ok: true, url: fallbackUrl, filename: fname, fallback: true, reason: "exception" });
         }
         return { ok: false, error: e && e.message || "exception" };
       }
@@ -7155,6 +7658,9 @@ var SFBundleBackground = (() => {
       _extractCandidates: extractCandidates,
       _fetch360: fetch360,
       _fetchHrkill: fetchHrkill,
+      _fetchMsert: fetchMsert,
+      _resolveFwlink: resolveFwlink,
+      _msertX86: msertX86,
       _versionExists: versionExists
     };
   }
@@ -7590,7 +8096,7 @@ var SFBundleBackground = (() => {
     /* 4.2：下载判定的三个纯策略模型 + 补齐的闸门状态机 */
     createDownloadPolicy,
     createAnalysisGate,
-    url: { hostOf, originOfUrl, fileOfUrl },
+    url: { hostOf, originOfUrl, fileOfUrl, isLowRiskAsset },
     limits: {
       STRONG_MATCH_MS,
       STRONG_RECENT_MS,
@@ -7647,7 +8153,8 @@ var SFBundleBackground = (() => {
     RESCUE_PURE: {
       parseHrkillVersion,
       parse360Name,
-      decode360Budata
+      decode360Budata,
+      parseMsertUrl
     },
     /* 5.20：解析器跟随（纯判定 + 编排工厂） */
     RESOLVER: resolver_exports,
@@ -7655,7 +8162,16 @@ var SFBundleBackground = (() => {
     createDebouncedBroadcast,
     /* 5.3：自动更新域（版本比较 / 名单识别是纯逻辑；其余是 app 编排工厂） */
     AUTO_VERSION: { normTag, cmpVersion },
-    AUTO_CLOUD_PURE: { extractDomains, sameList, normalizeCorrectSites },
+    // 旧：AUTO_CLOUD_PURE: { extractDomains: extractDomains, sameList: sameList, normalizeCorrectSites: normalizeCorrectSites },
+    AUTO_CLOUD_PURE: {
+      extractDomains,
+      sameList,
+      normalizeCorrectSites,
+      cloudDateOf,
+      cloudVersionOf,
+      cloudVersionOlder,
+      cloudStoredVersion
+    },
     AUTO: autoupdate_exports,
     /* 5.4：闹钟域 + 通知域 */
     ALARMS: alarms_exports,

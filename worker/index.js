@@ -118,7 +118,7 @@ function corsHeadersFor(origin) {
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, X-API-Key, X-SF-Ts, X-SF-Sig",
     // 扩展侧要能读到「这份数据来自哪个源」，自定义响应头必须显式暴露
-    "Access-Control-Expose-Headers": "X-Data-Source, X-Data-Path",
+    "Access-Control-Expose-Headers": "X-Data-Source, X-Data-Path, X-Data-Stale, X-Cache, X-Cache-Age, X-List-Version, Last-Modified",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin"
   };
@@ -583,6 +583,39 @@ async function getText(url, opts, ms) {
   }
 }
 
+// 2026-12-16：识别人名单顶层的分发日期（YYYY-MM-DD），与扩展端 cloudDateOf / cloudVersionOf 同口径。
+//   Worker 把它放进响应头 X-List-Version，扩展在 JSON 缺字段时也能拿到版本并显示名单日期。
+function cloudDateOf(value) {
+  if (value == null) return "";
+  if (typeof value === "number") {
+    if (!isFinite(value) || value <= 0) return "";
+    var dt = new Date(value > 1e12 ? value : value * 1000);
+    if (isNaN(dt.getTime())) return "";
+    return dt.getUTCFullYear() + "-" + (dt.getUTCMonth() < 9 ? "0" : "") + (dt.getUTCMonth() + 1) + "-" +
+      (dt.getUTCDate() < 10 ? "0" : "") + dt.getUTCDate();
+  }
+  var s = String(value).trim();
+  if (!s) return "";
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s) || /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+  if (!m) return "";
+  var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return "";
+  var chk = new Date(Date.UTC(y, mo - 1, d));
+  if (chk.getUTCFullYear() !== y || chk.getUTCMonth() !== mo - 1 || chk.getUTCDate() !== d) return "";
+  return y + "-" + (mo < 10 ? "0" : "") + mo + "-" + (d < 10 ? "0" : "") + d;
+}
+function cloudVersionOf(obj) {
+  if (!obj || typeof obj !== "object") return "";
+  var keys = ["version", "updatedAt", "updated_at", "publishedAt", "published_at", "distDate", "date", "at"];
+  for (var i = 0; i < keys.length; i++) {
+    var v = obj[keys[i]];
+    if (v == null || v === "") continue;
+    var d = cloudDateOf(v);
+    if (d) return d;
+  }
+  return "";
+}
+
 // 只接受「真的是一份名单」的 JSON。两个源出错时都可能回 200 + {"message":...} 之类的 JSON，
 // 那种内容绝不能当名单下发——扩展只会报「结构无法识别」，但响应头已经标成 Gitee，
 // 排查时会误以为是镜像读到了数据。
@@ -590,7 +623,8 @@ function parseList(text) {
   let j;
   try { j = JSON.parse(text); } catch (e) { return { ok: false, why: "不是合法 JSON（可能拿到登录页/错误页）" }; }
   if (!j || !Array.isArray(j.domains)) return { ok: false, why: "JSON 里没有 domains 数组" };
-  return { ok: true, json: j, count: j.domains.length };
+  // 旧：return { ok: true, json: j, count: j.domains.length };
+  return { ok: true, json: j, count: j.domains.length, version: cloudVersionOf(j) };
 }
 
 // 主源：GitHub 私有仓库（token 只在服务端，浏览器永远拿不到）
@@ -616,7 +650,8 @@ async function readFromGithub(env, file, deadline) {
     if (r.ok) {
       const pi = parseList(r.text);
       if (!pi.ok) { tries.push({ src: "GitHub", path: path, error: pi.why }); continue; }
-      return { ok: true, text: r.text, source: "GitHub", path: path, count: pi.count, tries: tries };
+      // 旧：return { ok: true, text: r.text, source: "GitHub", path: path, count: pi.count, tries: tries };
+      return { ok: true, text: r.text, source: "GitHub", path: path, count: pi.count, version: pi.version || "", tries: tries };
     }
     tries.push({ src: "GitHub", path: path, status: r.status, error: r.error || ("HTTP " + r.status) });
     // 401/403 是 token 失效或没权限；429 是 GitHub 限流。换目录也一样，别浪费预算
@@ -655,7 +690,8 @@ async function readFromGitee(env, file, deadline) {
       if (r.ok) {
         const pi = parseList(r.text);
         if (!pi.ok) { tries.push({ src: "Gitee", path: path, ref: ref || "(默认)", error: pi.why }); continue; }
-        return { ok: true, text: r.text, source: "Gitee", path: path, ref: ref || "(默认)", count: pi.count, tries: tries };
+        // 旧：return { ok: true, text: r.text, source: "Gitee", path: path, ref: ref || "(默认)", count: pi.count, tries: tries };
+        return { ok: true, text: r.text, source: "Gitee", path: path, ref: ref || "(默认)", count: pi.count, version: pi.version || "", tries: tries };
       }
 
       tries.push({ src: "Gitee", path: path, ref: ref || "(默认)", status: r.status, error: r.error || ("HTTP " + r.status) });
@@ -762,6 +798,7 @@ async function fetchListUpstream(env, file, force) {
   if (gh.ok) {
     return {
       ok: true, text: gh.text, source: gh.source, path: gh.path, count: gh.count,
+      version: gh.version || "",
       ghTries: gh.tries, gtTries: [], giteeAttempted: false, elapsedMs: Date.now() - t0
     };
   }
@@ -775,6 +812,7 @@ async function fetchListUpstream(env, file, force) {
   return {
     ok: !!gt.ok, text: gt.ok ? gt.text : '', source: gt.ok ? gt.source : null,
     path: gt.ok ? gt.path : null, ref: gt.ok ? gt.ref : null, count: gt.ok ? gt.count : null,
+    version: gt.ok ? (gt.version || '') : '',
     ghTries: gh.tries, gtTries: gt.tries, giteeAttempted: true, elapsedMs: Date.now() - t0
   };
 }
@@ -805,6 +843,8 @@ function listDataResponse(rec, cacheState, corsHeaders, stale) {
   };
   if (rec.source) headers['X-Data-Source'] = rec.source;
   if (rec.path) headers['X-Data-Path'] = rec.path;
+  // 2026-12-16：名单分发日期（YYYY-MM-DD）→ 响应头，扩展侧可读并用于显示/拒绝旧名单
+  if (rec.version) headers['X-List-Version'] = rec.version;
   if (rec.ts) headers['X-Cache-Age'] = String(Math.max(0, Math.round((Date.now() - rec.ts) / 1000)));
   if (stale) headers['X-Data-Stale'] = '1';
   return new Response(rec.text, { headers: headers });
@@ -1701,7 +1741,7 @@ var index_default = {
       if (up.ok) {
         const rec = {
           ts: Date.now(), text: up.text, source: up.source,
-          path: up.path, count: up.count
+          path: up.path, count: up.count, version: up.version || ''
         };
         if (cacheOn) await writeListCache(env, fileName, rec);
         // 写缓存耗时算在这次响应里（未命中本来就慢），但响应头要如实说明它是「刚拉的新鲜数据」。

@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/analyzer.js（+ src/domain/{lists,engine}、src/kernel、src/i18n/legacy-sfdt）
  *    构建：node build/build.mjs
- *    版本：2.19.12
+ *    版本：2.20.14
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundle = (() => {
@@ -418,8 +418,13 @@ var SFBundle = (() => {
     return _wildBagHit(EXTRA_BAD_WILD, h);
   }
   function isKnownBad(hostname) {
-    return _memoHost(_badCache, (hostname || "").toLowerCase(), (h) => _suffixHit(EXTRA_BAD_SET, h) || _wildBadHit(h.replace(WWW_RE, "")) || _suffixHit(BAD_SET, h) || // 2026-11-11：内置黑名单通配条目（云端通配在前，两者语义一致，来源不同）
-    _wildListHit(BAD_WILD, h.replace(WWW_RE, "")));
+    return _memoHost(_badCache, (hostname || "").toLowerCase(), (h) => {
+      if (isCloudException(h)) return false;
+      if (_suffixHit(EXTRA_BAD_SET, h) || _wildBadHit(h.replace(WWW_RE, ""))) return true;
+      if (isBuiltinException(h)) return false;
+      return _suffixHit(BAD_SET, h) || // 2026-11-11：内置黑名单通配条目（云端通配在前，两者语义一致，来源不同）
+      _wildListHit(BAD_WILD, h.replace(WWW_RE, ""));
+    });
   }
   function isCloudBad(hostname) {
     const h = (hostname || "").toLowerCase().replace(WWW_RE, "");
@@ -537,9 +542,11 @@ var SFBundle = (() => {
   var EXTRA_OFFICIAL_SET = /* @__PURE__ */ new Set();
   var EXTRA_OFFICIAL_WILD = _wildBag();
   var _wildOfficialSkipped = [];
-  function _normCloudDomainEx(d) {
+  function _normCloudDomainEx(d, opts) {
     if (typeof d !== "string") return { value: "", reason: "not-string" };
-    let v = d.trim().toLowerCase().replace(WWW_RE, "");
+    const rawLower = String(d).trim().toLowerCase();
+    const explicitWww = !!(opts && opts.keepWww) && rawLower.indexOf("www.") === 0;
+    let v = explicitWww ? rawLower : rawLower.replace(WWW_RE, "");
     if (!v) return { value: "", reason: "empty" };
     if (v.length > 253) return { value: "", reason: "too-long" };
     if (v.indexOf(" ") !== -1 || v.indexOf("/") !== -1 || v.indexOf("@") !== -1 || v.indexOf("..") !== -1) {
@@ -550,11 +557,12 @@ var SFBundle = (() => {
     if (v.indexOf(".") === -1) return { value: "", reason: "no-dot" };
     const ascii = _toAsciiDomain(v);
     if (!ascii) return { value: "", reason: "idn-in-wildcard" };
-    return { value: ascii, reason: "" };
+    return { value: ascii, reason: "", explicitWww };
   }
   var EXTRA_OFFICIAL_PATH = [];
   var EXTRA_BAD_PATH = [];
   var EXTRA_EXCEPTION_SET = /* @__PURE__ */ new Set();
+  var EXTRA_EXCEPTION_HOST = /* @__PURE__ */ new Set();
   var EXTRA_EXCEPTION_WILD = _wildBag();
   var EXTRA_EXCEPTION_PATH = [];
   var _wildExceptionSkipped = [];
@@ -583,18 +591,26 @@ var SFBundle = (() => {
   }
   function _normCloudEntryEx(d, opts) {
     const allowWild = !(opts && opts.allowWild === false);
-    if (typeof d !== "string") return { value: "", host: "", path: "", wild: false, reason: "not-string" };
+    if (typeof d !== "string") return { value: "", host: "", path: "", wild: false, exactHost: false, reason: "not-string" };
     const sp = _splitHostPath(d);
-    if (!sp.host) return { value: "", host: "", path: "", wild: false, reason: "empty" };
-    const hostEx = _normCloudDomainEx(sp.host);
-    if (!hostEx.value) return { value: "", host: "", path: "", wild: false, reason: hostEx.reason || "invalid-char" };
+    if (!sp.host) return { value: "", host: "", path: "", wild: false, exactHost: false, reason: "empty" };
+    const hostEx = _normCloudDomainEx(sp.host, opts);
+    if (!hostEx.value) return { value: "", host: "", path: "", wild: false, exactHost: false, reason: hostEx.reason || "invalid-char" };
     if (sp.path) {
       const r = _pathReason(sp.path);
-      if (r) return { value: "", host: "", path: "", wild: false, reason: r };
+      if (r) return { value: "", host: "", path: "", wild: false, exactHost: false, reason: r };
     }
     const wild = hostEx.value.indexOf("*") !== -1 || hostEx.value.indexOf("?") !== -1;
-    if (wild && !allowWild) return { value: "", host: "", path: "", wild: true, reason: "wild-not-allowed" };
-    return { value: hostEx.value + sp.path, host: hostEx.value, path: sp.path, wild, reason: "" };
+    if (wild && !allowWild) return { value: "", host: "", path: "", wild: true, exactHost: false, reason: "wild-not-allowed" };
+    return {
+      value: hostEx.value + sp.path,
+      host: hostEx.value,
+      path: sp.path,
+      wild,
+      // 带通配时「精确」没有意义（`www.*.foo.com` 仍是模式），一律交回原通配流程
+      exactHost: !!hostEx.explicitWww && !wild,
+      reason: ""
+    };
   }
   function _hostHit(h, host) {
     return h === host || h.length > host.length && h.slice(-(host.length + 1)) === "." + host;
@@ -612,7 +628,12 @@ var SFBundle = (() => {
     if (s.indexOf("://") === -1) s = "https://" + s.replace(/^\/+/, "");
     try {
       const u = new URL(s);
-      return { host: u.hostname.toLowerCase().replace(WWW_RE, ""), path: (u.pathname || "/").toLowerCase() };
+      const hn = u.hostname.toLowerCase();
+      return {
+        host: hn,
+        hostNoWww: hn.replace(WWW_RE, ""),
+        path: (u.pathname || "/").toLowerCase()
+      };
     } catch (e) {
       return null;
     }
@@ -623,7 +644,7 @@ var SFBundle = (() => {
     if (!u) return "";
     for (let i = 0; i < EXTRA_OFFICIAL_PATH.length; i++) {
       const r = EXTRA_OFFICIAL_PATH[i];
-      const hostOk = r.re ? r.re.test(u.host) : _hostHit(u.host, r.host);
+      const hostOk = r.re ? r.re.test(u.host) || r.re.test(u.hostNoWww) : _hostHit(u.host, r.host) || _hostHit(u.hostNoWww, r.host);
       if (hostOk && _pathPrefixHit(u.path, r.path)) return r.src;
     }
     return "";
@@ -637,7 +658,7 @@ var SFBundle = (() => {
     if (!u) return "";
     for (let i = 0; i < EXTRA_BAD_PATH.length; i++) {
       const r = EXTRA_BAD_PATH[i];
-      const hostOk = r.re ? r.re.test(u.host) : _hostHit(u.host, r.host);
+      const hostOk = r.re ? r.re.test(u.host) || r.re.test(u.hostNoWww) : _hostHit(u.host, r.host) || _hostHit(u.hostNoWww, r.host);
       if (hostOk && _pathPrefixHit(u.path, r.path)) return r.src;
     }
     return "";
@@ -754,16 +775,17 @@ var SFBundle = (() => {
   function registerCloudException(arr, opts) {
     const replace = !!(opts && opts.replace);
     const pol = wildPolicyOf("cloudException");
-    const before = EXTRA_EXCEPTION_SET.size + EXTRA_EXCEPTION_WILD.items.length + EXTRA_EXCEPTION_PATH.length;
+    const before = EXTRA_EXCEPTION_SET.size + EXTRA_EXCEPTION_HOST.size + EXTRA_EXCEPTION_WILD.items.length + EXTRA_EXCEPTION_PATH.length;
     const skipped = [];
     if (replace) {
       EXTRA_EXCEPTION_SET.clear();
+      EXTRA_EXCEPTION_HOST.clear();
       _wildBagClear(EXTRA_EXCEPTION_WILD);
       EXTRA_EXCEPTION_PATH.length = 0;
     }
     if (Array.isArray(arr)) {
       for (const d of arr) {
-        const ex = _normCloudEntryEx(d, { allowWild: true });
+        const ex = _normCloudEntryEx(d, { allowWild: true, keepWww: true });
         if (!ex.value) {
           if (typeof d === "string" && /[*?]/.test(d)) skipped.push(d.trim());
           continue;
@@ -799,11 +821,15 @@ var SFBundle = (() => {
           _wildBagAdd(EXTRA_EXCEPTION_WILD, c.value, c.re);
           continue;
         }
+        if (ex.exactHost) {
+          EXTRA_EXCEPTION_HOST.add(ex.host);
+          continue;
+        }
         EXTRA_EXCEPTION_SET.add(ex.host);
       }
     }
     _wildExceptionSkipped = skipped;
-    const after = EXTRA_EXCEPTION_SET.size + EXTRA_EXCEPTION_WILD.items.length + EXTRA_EXCEPTION_PATH.length;
+    const after = EXTRA_EXCEPTION_SET.size + EXTRA_EXCEPTION_HOST.size + EXTRA_EXCEPTION_WILD.items.length + EXTRA_EXCEPTION_PATH.length;
     const added = replace ? after : after - before;
     if (replace || after !== before) {
       _badCache.clear();
@@ -812,8 +838,10 @@ var SFBundle = (() => {
     return added;
   }
   function isCloudException(hostname) {
-    const h = (hostname || "").toLowerCase().replace(WWW_RE, "");
-    if (!h) return false;
+    const raw = (hostname || "").toLowerCase();
+    if (!raw) return false;
+    if (EXTRA_EXCEPTION_HOST.has(raw)) return true;
+    const h = raw.replace(WWW_RE, "");
     return _suffixHit(EXTRA_EXCEPTION_SET, h) || _wildListHit(EXTRA_EXCEPTION_WILD, h);
   }
   function matchCloudExceptionUrl(url) {
@@ -822,7 +850,7 @@ var SFBundle = (() => {
     if (!u) return "";
     for (let i = 0; i < EXTRA_EXCEPTION_PATH.length; i++) {
       const r = EXTRA_EXCEPTION_PATH[i];
-      const hostOk = r.re ? r.re.test(u.host) : _hostHit(u.host, r.host);
+      const hostOk = r.re ? r.re.test(u.host) || r.re.test(u.hostNoWww) : _hostHit(u.host, r.host) || _hostHit(u.hostNoWww, r.host);
       if (hostOk && _pathPrefixHit(u.path, r.path)) return r.src;
     }
     return "";
@@ -831,9 +859,10 @@ var SFBundle = (() => {
     return !!matchCloudExceptionUrl(url);
   }
   function resolveListTier(host, url, settings, extraOfficial) {
-    const h = (host || "").toLowerCase().replace(WWW_RE, "");
+    const rawHost = (host || "").toLowerCase();
+    const h = rawHost.replace(WWW_RE, "");
     const s = settings || {};
-    if (url && matchCloudExceptionUrl(url) || isCloudException(h)) return { kind: "exc", key: "cloudException" };
+    if (url && matchCloudExceptionUrl(url) || isCloudException(rawHost)) return { kind: "exc", key: "cloudException" };
     if (url && matchCloudBadUrl(url)) return { kind: "bad", key: "cloudBlackPath" };
     if (isCloudBad(h)) return { kind: "bad", key: "cloudBlack" };
     if (isBuiltinException(h)) return { kind: "exc", key: "builtinException" };
@@ -1029,6 +1058,10 @@ var SFBundle = (() => {
       let at = h.indexOf(token);
       while (at !== -1) {
         if (_correctBoundaryOk(h, at, token)) {
+          if (_BRAND_ROOTS.has(token) && !_rootQualifiedOK(h, token)) {
+            at = h.indexOf(token, at + 1);
+            continue;
+          }
           const entry = typeof map.get === "function" ? map.get(token) : map[token];
           return { brand: token, entry };
         }
@@ -1420,6 +1453,7 @@ var SFBundle = (() => {
     if (!sld || !suffix) return null;
     const known = _BRAND_LABEL_SET.has(sld) || _SPOOF_KW_SET.has(sld) && sld.length >= 4;
     if (!known) return null;
+    if (_SOLE_DOMAIN_BRANDS.has(sld)) return null;
     if (!_isReputableSuffix(suffix)) return null;
     let needIcp = false;
     if (_isCnFamilySuffix(suffix)) {
@@ -1515,7 +1549,23 @@ var SFBundle = (() => {
     (DATA.BRAND_KEYWORDS || []).map((k) => k.toLowerCase()).concat(_officialBrandTokens)
   )].filter((k) => !_isGenericBrandWord(k)).sort((a, b) => b.length - a.length);
   var _SPOOF_KW_SET = new Set(SPOOF_KEYWORDS);
-  var SPOOF_KEYWORDS_LONG = (DATA.BRAND_KEYWORDS || []).map((k) => k.toLowerCase()).filter((k) => k.length >= 5 && !_isGenericBrandWord(k));
+  var _QUAL_RULES = (() => {
+    const src = DATA.BRAND_QUALIFIER_RULES && typeof DATA.BRAND_QUALIFIER_RULES === "object" ? DATA.BRAND_QUALIFIER_RULES : {};
+    const out = { roots: /* @__PURE__ */ new Map(), tails: /* @__PURE__ */ new Map() };
+    for (const k of Object.keys(src)) {
+      const v = src[k] || {};
+      const quals = (Array.isArray(v.quals) ? v.quals : []).map((q) => String(q).toLowerCase()).filter(Boolean).sort((a, b) => b.length - a.length);
+      if (!k || !quals.length) continue;
+      (v.bare === "none" ? out.roots : out.tails).set(String(k).toLowerCase(), quals);
+    }
+    return out;
+  })();
+  var _BRAND_ROOTS = _QUAL_RULES.roots;
+  var _BRAND_TAILS = _QUAL_RULES.tails;
+  var _SOLE_DOMAIN_BRANDS = new Set(
+    (Array.isArray(DATA.BRAND_SOLE_DOMAINS) ? DATA.BRAND_SOLE_DOMAINS : []).map((x) => String(x).toLowerCase()).filter(Boolean)
+  );
+  var SPOOF_KEYWORDS_LONG = (DATA.BRAND_KEYWORDS || []).map((k) => k.toLowerCase()).filter((k) => k.length >= 5 && !_isGenericBrandWord(k) && !_BRAND_ROOTS.has(k));
   var _GENERIC_OFFICIAL_DOMAINS = [];
   for (const d of OFFICIAL_EXACT_LIST) {
     const _labels = String(d).toLowerCase().split(".");
@@ -1577,6 +1627,46 @@ var SFBundle = (() => {
       }
     }
     return rem.replace(/^[.\-_]+/, "").replace(/[.\-_]+$/, "");
+  }
+  function _qualJoinedOK(rem, quals) {
+    let s = String(rem || "").toLowerCase().replace(/[-_]/g, "");
+    s = s.replace(/[0-9]+/g, "");
+    if (!s) return false;
+    let guard = 0;
+    while (s && guard++ < 8) {
+      let hit = "";
+      for (let i = 0; i < quals.length; i++) {
+        if (s.indexOf(quals[i]) === 0) {
+          hit = quals[i];
+          break;
+        }
+      }
+      if (!hit) return false;
+      s = s.slice(hit.length);
+    }
+    return s === "";
+  }
+  function _rootQualifiedOK(text, kw) {
+    const quals = _BRAND_ROOTS.get(kw) || _BRAND_TAILS.get(kw);
+    if (!quals || !text || !kw) return false;
+    const labels = String(text).toLowerCase().split(".");
+    for (let i = 0; i < labels.length; i++) {
+      const lb = labels[i];
+      let at = lb.indexOf(kw);
+      while (at !== -1) {
+        const left = at === 0 ? "" : lb.charAt(at - 1);
+        if (at === 0 || left === "-" || left === "_") {
+          const rem = lb.slice(0, at) + lb.slice(at + kw.length);
+          if (_qualJoinedOK(rem, quals)) return true;
+        }
+        at = lb.indexOf(kw, at + 1);
+      }
+    }
+    return false;
+  }
+  function _kwSubstrOK(label, kw) {
+    if (_BRAND_ROOTS.has(kw)) return _rootQualifiedOK(label, kw);
+    return _substrSpoofOK(label, kw) || _rootQualifiedOK(label, kw);
   }
   function _substrSpoofOK(label, kw) {
     if (!label || !kw) return false;
@@ -1790,7 +1880,7 @@ var SFBundle = (() => {
       const cnt = segCount.get(kw) || 0;
       if (cnt > 0) {
         const _bareAbbr = labels.length === 1 && labels[0] === kw && _GENERIC_ABBR.has(kw);
-        if (!_bareAbbr) return {
+        if (!_bareAbbr && !_BRAND_ROOTS.has(kw)) return {
           brand: kw,
           matchType: "seg",
           detail: M("SPOOF_SPOOF_EXACT", { p0: kw })
@@ -1798,10 +1888,11 @@ var SFBundle = (() => {
       }
       if (kw.length >= 4 && labelsJoined.includes(kw)) {
         for (const label of labels)
-          if (label.includes(kw) && _substrSpoofOK(label, kw))
+          if (label.includes(kw) && _kwSubstrOK(label, kw))
             return { brand: kw, matchType: "substr", detail: M("SPOOF_ECT_SPOOF_12", { p0: label, p1: kw }) };
       }
-      if (cnt >= 3) return { brand: kw, matchType: "stack", detail: M("SPOOF_ECT_SPOOF_11", { p0: kw, p1: cnt }) };
+      if (cnt >= 3 && !_BRAND_ROOTS.has(kw))
+        return { brand: kw, matchType: "stack", detail: M("SPOOF_ECT_SPOOF_11", { p0: kw, p1: cnt }) };
     }
     for (const kw of SPOOF_KEYWORDS_LONG) {
       for (const label of labels) {
@@ -1819,7 +1910,7 @@ var SFBundle = (() => {
     if (/\d/.test(labelsJoined)) {
       const _lens = new Set(labels.map((l) => l.length));
       for (const kw of SPOOF_KEYWORDS) {
-        if (kw.length < 5 || !_lens.has(kw.length)) continue;
+        if (kw.length < 5 || _BRAND_ROOTS.has(kw) || !_lens.has(kw.length)) continue;
         for (const label of labels) {
           if (label.length !== kw.length) continue;
           const hits = _digitLetterHits(label, kw);
@@ -1839,7 +1930,7 @@ var SFBundle = (() => {
       for (const kw of SPOOF_KEYWORDS) {
         if (!dhJoined.includes(kw)) continue;
         for (const label of dhLabels)
-          if (label.includes(kw) && _substrSpoofOK(label, kw))
+          if (label.includes(kw) && _kwSubstrOK(label, kw))
             return { brand: kw, matchType: "dehyphen", detail: M("SPOOF_ECT_SPOOF_08", { p0: label, p1: kw }) };
       }
     }
@@ -2178,9 +2269,17 @@ var SFBundle = (() => {
   function mk(hit, weight, label, detail) {
     return { hit: !!hit, weight: hit ? weight : 0, label, detail: hit ? detail : "" };
   }
+  function _spoofBaseWeight(data) {
+    const icp = data && data.icp || {};
+    if (icp.hasIcpNumber || icp.hasGovIcp || icp.hasBeianLink) return 60;
+    if (_hasVerifiedIcp(data)) return 60;
+    const h = (data && data.hostname || "").toLowerCase();
+    if (h.endsWith(".cn")) return 60;
+    return 78;
+  }
   function getBrandSignal(data) {
     const s = getSpoof(data);
-    if (s) return { tier: "basic", weight: 60, brand: s.brand, matchType: s.matchType, detail: s.detail };
+    if (s) return { tier: "basic", weight: _spoofBaseWeight(data), brand: s.brand, matchType: s.matchType, detail: s.detail };
     if (_hasVerifiedIcp(data)) return null;
     const v = detectBrandVariantCached(data.hostname);
     if (!v) return null;
@@ -2199,11 +2298,13 @@ var SFBundle = (() => {
     if (isSelfCloud) return mk(false, 0, M("LBL_SPOOF"), "");
     const sig = getBrandSignal(data);
     if (!sig) return mk(false, 0, M("LBL_SPOOF"), "");
+    const _needNoIcp = sig.tier === "basic" && sig.weight > 60;
+    const _detail = !_needNoIcp ? sig.detail : typeof sig.detail === "string" ? sig.detail + M("SPOOF_NOICP_SUFFIX") : sig.detail;
     const r = mk(
       true,
       sig.weight,
       sig.tier === "basic" ? M("LBL_SPOOF") : M("LBL_SPOOF_VARIANT"),
-      sig.detail
+      _detail
     );
     if (sig.tier !== "basic") r.soft = true;
     return r;
@@ -2213,9 +2314,7 @@ var SFBundle = (() => {
     if (_hasVerifiedIcp(data)) return mk(false, 0, M("LBL_ICP_MISSING"), "");
     if (_isBrandSelfSiteData(data)) return mk(false, 0, M("LBL_ICP_MISSING"), "");
     const isCn = (data.hostname || "").toLowerCase().endsWith(".cn");
-    const spoof = getSpoof(data);
-    const chineseContext = isCn || !!spoof;
-    if (!chineseContext) return mk(false, 0, M("LBL_ICP_MISSING"), "");
+    if (!isCn) return mk(false, 0, M("LBL_ICP_MISSING"), "");
     if (icp.hasIcpNumber) return mk(false, 0, M("LBL_ICP_MISSING"), "");
     if (icp.hasGovIcp) return mk(false, 0, M("LBL_ICP_MISSING"), "");
     if (icp.hasBeianLink) return mk(false, 0, M("LBL_ICP_MISSING"), "");
@@ -3305,8 +3404,13 @@ var SFBundle = (() => {
       detail: M("DOM_SUSPICIOUS_TLD_11", { p0: prev.score, p1: next.score, p2: delta >= 0 ? "+" : "", p3: delta, p4: prev.level }),
       weight: 0
     };
-    adjusted.rawReasons = (next.rawReasons || next.reasons || []).concat([held]);
-    adjusted.reasons = next.reasons || [];
+    const _keep = function(arr) {
+      return (arr || []).filter(function(r) {
+        return !(r && r.combo);
+      });
+    };
+    adjusted.rawReasons = _keep(next.rawReasons || next.reasons).concat([held]);
+    adjusted.reasons = _keep(next.reasons).concat([held]);
     return adjusted;
   }
   function comboConfig(sens) {
@@ -3398,6 +3502,19 @@ var SFBundle = (() => {
         threshold: danger
       };
     }
+    if (isCloudException(data.hostname)) {
+      return {
+        score: 0,
+        level: "safe",
+        detected: false,
+        official: true,
+        spoof: null,
+        skip: "cloudException",
+        reasons: [listReason("cloudException", 0)],
+        features: {},
+        threshold: danger
+      };
+    }
     const _pageUrl = data.url || (typeof location !== "undefined" && location ? location.href : "");
     const _cloudBadPath = matchCloudBadUrl(_pageUrl);
     if (isKnownBad(data.hostname) || _cloudBadPath) {
@@ -3447,7 +3564,7 @@ var SFBundle = (() => {
         r = { hit: false, weight: 0, label: cat.id, detail: "" };
       }
       if (r.hit && options.weights && typeof options.weights[cat.id] === "number") {
-        r.weight = r.weight < 0 ? -Math.abs(options.weights[cat.id]) : options.weights[cat.id];
+        r.weight = _scaleDimWeight(cat.id, r.weight, options.weights[cat.id]);
       }
       features[cat.id] = r.hit && r.weight > 0 && !r.soft;
       if (r.hit) {
@@ -3514,7 +3631,9 @@ var SFBundle = (() => {
       }
       if (escalated) {
         level = "danger";
-        reasons.push({ label: M("LBL_COMBO_ESCALATED"), detail, weight: 0 });
+        const _bump = Math.max(0, danger - score);
+        if (_bump > 0) score = danger;
+        reasons.push({ label: M("LBL_COMBO_ESCALATED"), detail, weight: _bump, combo: true });
       }
     }
     return {
@@ -3534,8 +3653,13 @@ var SFBundle = (() => {
     { id: "icpMissing", label: M("LBL_ICP_MISSING"), weight: 18, desc: M("DSC_ICP_MISSING") },
     { id: "icpStolen", label: M("LBL_ICP_STOLEN"), weight: 55, desc: M("DSC_ICP_STOLEN") },
     { id: "codeEngineering", label: M("LBL_CODE_ENGINEERING"), weight: 28, desc: M("DSC_CODE_ENGINEERING") },
-    { id: "linkAnalysis", label: M("LBL_LINK_ANALYSIS"), weight: 50, desc: M("DSC_LINK_ANALYSIS") },
-    { id: "crossDomainDownload", label: M("LBL_CROSS_DOMAIN_DOWNLOAD"), weight: 20, desc: M("DSC_CROSS_DOMAIN_DOWNLOAD") },
+    /* 2026-12-14：旧值 50 是 2026-10-27 那次重写之前的口径，检测器早已封顶 24
+       （占比 +16、外链分散再 +8），设置页却一直写着 50 —— 用户按 50 理解「这一项最多值 50」，
+       实际最多只给 24。旧行保留：
+       { id: 'linkAnalysis', label: M('LBL_LINK_ANALYSIS'), weight: 50, desc: M('DSC_LINK_ANALYSIS') }, */
+    { id: "linkAnalysis", label: M("LBL_LINK_ANALYSIS"), weight: 24, desc: M("DSC_LINK_ANALYSIS") },
+    // perHit = 单价（每条 +10），weight = 上限（2 条封顶 20）；perHit 只作元信息（说明文案与后续界面用），引擎不读它
+    { id: "crossDomainDownload", label: M("LBL_CROSS_DOMAIN_DOWNLOAD"), weight: 20, perHit: 10, desc: M("DSC_CROSS_DOMAIN_DOWNLOAD") },
     { id: "blacklistedPayload", label: M("LBL_BLACKLISTED_PAYLOAD"), weight: 45, desc: M("DSC_BLACKLISTED_PAYLOAD") },
     { id: "domainAge", label: M("LBL_DOMAIN_AGE"), weight: 60, desc: M("DSC_DOMAIN_AGE") },
     { id: "lowQuality", label: M("LBL_LOW_QUALITY"), weight: 18, desc: M("DSC_LOW_QUALITY") },
@@ -3544,7 +3668,8 @@ var SFBundle = (() => {
     { id: "obfuscatedJs", label: M("LBL_OBFUSCATED_JS"), weight: 30, desc: M("DSC_OBFUSCATED_JS") },
     { id: "vmDetection", label: M("LBL_VM_DETECTION"), weight: 35, desc: M("DSC_VM_DETECTION") },
     { id: "socialEngineering", label: M("LBL_SOCIAL"), weight: 24, desc: M("DSC_SOCIAL_ENGINEERING") },
-    { id: "fakeOfficial", label: M("LBL_FAKE_OFFICIAL"), weight: 16, desc: M("DSC_FAKE_OFFICIAL") },
+    // perHit = 每出现 1 处 +4 分，weight = 上限 16 分（4 处封顶）
+    { id: "fakeOfficial", label: M("LBL_FAKE_OFFICIAL"), weight: 16, perHit: 4, desc: M("DSC_FAKE_OFFICIAL") },
     { id: "redirectIframe", label: M("LBL_REDIRECT"), weight: 12, desc: M("DSC_REDIRECT_IFRAME") },
     { id: "noahKit", label: M("LBL_NOAH_KIT"), weight: 50, desc: M("DSC_NOAH_KIT") },
     { id: "downloadRedirector", label: M("LBL_DOWNLOAD_REDIRECTOR"), weight: 45, desc: M("DSC_DOWNLOAD_REDIRECTOR") },
@@ -3570,6 +3695,17 @@ var SFBundle = (() => {
     { id: "blackhatFingerprint", label: M("LBL_BLACKHAT_FINGERPRINT"), weight: 45, desc: M("DSC_BLACKHAT_FINGERPRINT") },
     { id: "antiDeveloper", label: M("LBL_ANTI_DEVELOPER"), weight: 20, desc: M("DSC_ANTI_DEVELOPER") }
   ];
+  var _CAT_BY_ID = (function() {
+    const m = {};
+    for (const c of CATEGORIES) m[c.id] = c;
+    return m;
+  })();
+  function _scaleDimWeight(id, raw, target) {
+    const base = (_CAT_BY_ID[id] || {}).weight;
+    if (!(base > 0) || typeof raw !== "number" || typeof target !== "number") return target;
+    const v = Math.round(raw * target / base);
+    return raw < 0 ? -Math.abs(v) : v;
+  }
 
   // src/i18n/legacy-sfdt.js
   function SFDT(zh, en) {
@@ -3806,7 +3942,12 @@ var SFBundle = (() => {
       en_US: (p) => `The page shows the ICP number "${p.p0}", but the authoritative registry has no record for this domain — that number belongs to someone else, borrowed to fake compliance (a typical phishing trick)`
     },
     ICP_ICP_STOLEN_06: { zh_CN: "（页脚挂官方备案查询入口，声明已备案）", en_US: "(the footer links to the official ICP lookup, claiming registration)" },
-    ICP_ICP_MISSING_07: { zh_CN: "该站点疑似面向国内用户，但页面未找到 ICP 备案号（仿冒站典型特征）", en_US: "This site appears aimed at mainland users, but no ICP filing number was found on the page (typical of impersonation sites)" },
+    /* 2026-12-14：旧文案是「该站点疑似面向国内用户…」——但代码里从来没有判断过「面向谁」，
+       真正的判据只有「域名以 .cn 结尾」。对全英文的境外站套这句话是事实错误，已改口径。 */
+    ICP_ICP_MISSING_07: {
+      zh_CN: "域名以 .cn 结尾（境内注册域名依法需要备案），但页面未找到 ICP 备案号；备案信息也可能由 JS 异步渲染或放在子页",
+      en_US: "The domain ends in .cn (mainland-registered domains are required to file), but no ICP filing number was found on the page; the details may be rendered by JavaScript or kept on a subpage"
+    },
     // ── INTEL ──
     INTEL_BLACKHAT_FINGERPRINT_01: { zh_CN: "、", en_US: ", " },
     INTEL_BLACKHAT_FINGERPRINT_03: { zh_CN: "noah 域名的 /api.php（银狐系取链后端）", en_US: "/api.php on a noah domain (a Silver Fox link-fetching backend)" },
@@ -3899,6 +4040,12 @@ var SFBundle = (() => {
     DL_KIND_EXEC: { zh_CN: "可执行", en_US: "an executable" },
     DL_KIND_ARCHIVE: { zh_CN: "压缩包", en_US: "an archive" },
     DL_ETC: { zh_CN: " 等", en_US: " and others" },
+    /* 2026-12-14：非 .cn 的仿冒站不再单列「缺备案号」一条理由，改为在仿冒依据后面带一句说明
+       （它的 18 分已经并进仿冒权重，见 engine 的 _spoofBaseWeight）。 */
+    SPOOF_NOICP_SUFFIX: {
+      zh_CN: "（该域名未找到 ICP 备案佐证）",
+      en_US: " (no ICP filing corroboration for this domain)"
+    },
     SPOOF_SPOOF_EXACT: {
       zh_CN: (p) => `域名段「${p.p0}」精确匹配品牌词「${p.p0}」`,
       en_US: (p) => `A domain segment is exactly the brand keyword "${p.p0}"`
@@ -3989,12 +4136,22 @@ var SFBundle = (() => {
     // 放进本表会让 46 KB 词条表被整份打进 resolver 包（每个页面多解析 44 KB，纯浪费）。
     // 见 src/i18n/catalog/src-labels.js。
     // ── 维度说明（DSC_*）：只出现在设置页「检测与拦截」 ──
-    DSC_DOMAIN_IMPERSONATION: { zh_CN: "域名含品牌词/编辑距离近似，命中任意一个品牌词即加 60 分", en_US: "The domain contains a brand word or is close in edit distance; any brand-word hit adds 60" },
-    DSC_ICP_MISSING: { zh_CN: "面向国内却无 ICP 备案号（权重已下调：备案信息常由 JS 渲染或置于子页，缺失不视为直接恶意）", en_US: "Serves mainland China but has no ICP filing (weight lowered: filing details are often rendered by JavaScript or shown on a subpage, so a missing number is not treated as malicious by itself)" },
+    DSC_DOMAIN_IMPERSONATION: { zh_CN: "域名含品牌词/编辑距离近似，命中任意一个品牌词即加 60 分；非 .cn 站点若同时查不到备案佐证，按 78 分计（原本由「缺备案号」另计的 18 分并入，总分不变）", en_US: "The domain contains a brand word or is close in edit distance; any brand-word hit adds 60. On non-.cn sites with no filing corroboration it counts as 78 — the 18 points that used to come from a separate “missing ICP” item, merged so the total stays the same" },
+    DSC_ICP_MISSING: { zh_CN: "仅对 .cn 域名判断：.cn 属境内注册、依法需要备案，页面却找不到备案号（弱信号，权重 18）。境外域名本来就不需要中国备案，不参与此项", en_US: "Only applies to .cn domains: .cn is a mainland registration and filing is required by law, yet no filing number was found (a weak signal, weight 18). Overseas domains need no mainland filing and are not scored here" },
     DSC_ICP_STOLEN: { zh_CN: "页面展示备案号但权威备案库查无此域名记录，属盗用他人备案伪装合规", en_US: "The page shows an ICP number, but the authoritative registry has no record for this domain — a borrowed filing number used to look legitimate" },
     DSC_CODE_ENGINEERING: { zh_CN: "DOM 极简、无主流框架、外部资源极少、脚本打包异常，疑似手搓/模板站（前端渲染未完成的页面已豁免）", en_US: "Minimal DOM, no mainstream framework, almost no external assets and oddly bundled scripts — looks hand-rolled or templated (pages still being rendered client-side are exempt)" },
-    DSC_LINK_ANALYSIS: { zh_CN: "外链/下载链接/重复链接/跨域分发等维度综合评分，封顶 50 分（#4 重构后链接来源增多，已下调以防误报）", en_US: "Scored across outbound, download, duplicate and cross-domain links, capped at 50 (lowered after the #4 refactor added more link sources, to avoid false positives)" },
-    DSC_CROSS_DOMAIN_DOWNLOAD: { zh_CN: "下载/可执行链接指向与页面不同的域名", en_US: "A download or executable link points to a different domain than the page" },
+    /* 2026-12-14：旧文案写「封顶 50 分」，而检测器自 2026-10-27 重写后就封顶 24（占比 +16，外链分散再 +8）。
+       设置页显示的上限同步改成 24，说明改成讲清这两档怎么来的。
+       旧：{ zh_CN: '外链/下载链接/重复链接/跨域分发等维度综合评分，封顶 50 分（#4 重构后链接来源增多，已下调以防误报）', en_US: 'Scored across outbound, download, duplicate and cross-domain links, capped at 50 (lowered after the #4 refactor added more link sources, to avoid false positives)' }, */
+    DSC_LINK_ANALYSIS: {
+      zh_CN: "按「下载入口占比」与「外链分散度」合成：占比 ≥30% 时 +16 分，外链域名 ≥6 个再 +8 分，最多 +24 分（「权重」= 这项的上限）",
+      en_US: 'Combined from the share of download links (+16 when ≥30%) and link spread (+8 when ≥6 domains), capped at +24 (the "weight" shown is this cap)'
+    },
+    // 2026-12-14：补上单价/上限，与 DSC_FAKE_OFFICIAL 同口径（「权重」= 上限，按比例缩放单价）
+    DSC_CROSS_DOMAIN_DOWNLOAD: {
+      zh_CN: "下载/可执行链接指向与页面不同的域名：每条 +10 分，最多 +20 分（「权重」= 这项的上限）",
+      en_US: 'A download or executable link points to a different domain than the page: +10 each, capped at +20 (the "weight" shown is this cap)'
+    },
     DSC_BLACKLISTED_PAYLOAD: { zh_CN: "下载链接指向此前已被拦截过的载荷域名，银狐换落地页不换载荷 CDN 的典型复用特征", en_US: "The download link points to a payload domain that was blocked before — Silver Fox swaps landing pages but reuses the same payload CDN" },
     DSC_DOMAIN_AGE: { zh_CN: "新注册域名 +60 分（异步 WHOIS），老域名 -20 分", en_US: "A newly registered domain adds 60 (async WHOIS); an old domain subtracts 20" },
     DSC_LOW_QUALITY: { zh_CN: "DOM 极简、emoji 异常，疑似批量复制/AI 生成站（前端渲染未完成的页面已豁免）", en_US: "Minimal DOM and unusual emoji use — looks bulk-copied or AI-generated (pages still being rendered client-side are exempt)" },
@@ -4003,7 +4160,14 @@ var SFBundle = (() => {
     DSC_OBFUSCATED_JS: { zh_CN: "内联脚本存在打包/编码混淆", en_US: "Inline scripts are bundled or obfuscated" },
     DSC_VM_DETECTION: { zh_CN: "脚本探测虚拟机/沙箱，或含已知落地载荷特征", en_US: "Scripts probe for virtual machines or sandboxes, or carry known payload signatures" },
     DSC_SOCIAL_ENGINEERING: { zh_CN: "出现「公检法/涉案/安全账户/内部通知」等诈骗剧本话术（软件站业态词与 QQ 群等社群词已降级为弱信号）", en_US: "Uses scam script lines such as “police / case involved / safe account / internal notice” (software-site and community terms were downgraded to weak signals)" },
-    DSC_FAKE_OFFICIAL: { zh_CN: '非官方域名却使用"官方下载/安全下载"等话术', en_US: 'A non-official domain uses wording such as "official download / safe download"' },
+    /* 2026-12-14：旧文案只写「使用官方话术」，用户看到设置页「权重 16」就以为命中一次加 16 分，
+       实际是每处 +4、最多 +16（1 处 → 4 分）。现在把计分方式写进说明，并把「权重」的含义说清：
+       它是**上限**，改动按比例同时缩放单价与上限。
+       旧：{ zh_CN: '非官方域名却使用"官方下载/安全下载"等话术', en_US: 'A non-official domain uses wording such as "official download / safe download"' }, */
+    DSC_FAKE_OFFICIAL: {
+      zh_CN: "非官方域名却使用「官方下载/安全下载」等话术：按出现处数累加，每处 +4 分、最多 +16 分（设置里的「权重」= 这项的上限；调它按比例同时缩放单价与上限）",
+      en_US: 'A non-official domain uses wording such as "official download / safe download": +4 per occurrence, capped at +16 (the "weight" shown is this cap; changing it scales both the per-hit value and the cap)'
+    },
     DSC_REDIRECT_IFRAME: { zh_CN: "存在外部 iframe 嵌套或 meta refresh 自动跳转（权重已下调：第三方跨域 iframe 在正规站极常见，仅作辅助信号）", en_US: "External iframes or meta-refresh redirects are present (weight lowered: third-party cross-domain iframes are very common on legitimate sites, so this is only a supporting signal)" },
     DSC_NOAH_KIT: { zh_CN: "内联脚本含 NOAH 运行时取链投递组件（多中继动态拉取 download_link，规避静态 URL 检测）", en_US: "Inline scripts contain the NOAH runtime link fetcher (it pulls download_link through several relays to dodge static URL checks)" },
     DSC_DOWNLOAD_REDIRECTOR: { zh_CN: "空白页用 JS/meta 自跳转下载参数地址、服务端直接分发二进制附件，属于银狐木马的「瞬间下载」中转页", en_US: "A blank page that redirects itself to a parameterised download URL via JS or meta refresh, or a server that pushes a binary attachment directly — the Silver Fox “instant download” hop page" },

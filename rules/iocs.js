@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/iocs.js（+ src/data/**、src/domain/lists/{builtin-catalog,correct-site,link-classify}）
  *    构建：node build/build.mjs
- *    版本：2.19.12
+ *    版本：2.20.14
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleIocs = (() => {
@@ -179,7 +179,8 @@ var SFBundleIocs = (() => {
       ["2345好压", "haozip.2345.cc", ""],
       ["360压缩", "yasuo.360.cn", ""],
       ["其他压缩", "winzip.com peazip.com", "WinZip / PeaZip"],
-      ["其他下载器", "freedownloadmanager.org qbittorrent.org utorrent.com bittorrent.com transmissionbt.com aria2.github.io motrix.app xdown.org", "FDM / qBittorrent / uTorrent / Motrix 等"],
+      // 2026-12-09：补 fluxdown.com（FluxDown 官网，此前被误判为未知下载站）。
+      ["其他下载器", "freedownloadmanager.org qbittorrent.org utorrent.com bittorrent.com transmissionbt.com aria2.github.io motrix.app xdown.org fluxdown.com", "FDM / qBittorrent / uTorrent / Motrix 等"],
       ["传输工具", "putty.org winscp.net filezilla-project.org", "PuTTY / WinSCP / FileZilla"],
       ["下载站", "pcsoft.com.cn onlinedown.net duote.com crsky.com zol.com.cn skycn.com xiazaiba.com a67.com greenxf.com rj.baidu.com software.qq.com mydown.com znds.com", "太平洋 / 华军 / 多特 / 中关村在线 / 智能电视网等"],
       ["官网表补录", "bc.36102025.xyz cometbbs.com peazip.github.io ultraiso.com ezbsystems.com", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"]
@@ -188,7 +189,7 @@ var SFBundleIocs = (() => {
     ["系统工具类", [
       ["卸载工具", "crystalidea.com iobit.com revouninstaller.com geekuninstaller.com martau.com hibitsoft.ir bcuninstaller.com", "Uninstall Tool / IObit Uninstaller / Revo Uninstaller / Geek Uninstaller / Total Uninstall / HiBit Uninstaller / Bulk Crap Uninstaller"],
       ["远程控制", "todesk.com todeskai.com sunlogin.oray.com oray.com teamviewer.com anydesk.com", "ToDesk / 向日葵 / TeamViewer / AnyDesk"],
-      ["驱动与硬件检测", "drivergenius.com ludashi.com cpuid.com cpu-z.com hwmonitor.com aida64.com crystaldiskmark.info crystaldiskinfo.info prime95.com geek3d.com memtest86.com techpowerup.com gpuz.com afterburner.com", "驱动精灵 / 鲁大师 / CPU-Z / AIDA64 等（2026-11-12 修正：furmark.com 实为皮草行业站，已换为 FurMark 官网 geek3d.com）"],
+      ["驱动与硬件检测", "drivergenius.com ludashi.com cpuid.com cpu-z.com hwmonitor.com aida64.com crystaldiskmark.info crystaldiskinfo.info prime95.com geek3d.com memtest86.com techpowerup.com gpuz.com afterburner.com tbtool.cn", "驱动精灵 / 鲁大师 / CPU-Z / AIDA64 / 图吧工具箱 等（2026-11-12 修正：furmark.com 实为皮草行业站，已换为 FurMark 官网 geek3d.com；2026-12-14 补 tbtool.cn＝图吧工具箱官网）"],
       ["整机与主板", "dell.com hp.com acer.com asus.com xiaomi.com gigabyte.com msi.com asrock.com corsair.com kingston.com logitech.com razer.com coolermaster.com noctua.at nzxt.com seasonic.com antec.com phanteks.com lian-li.com gskill.com teamgroupinc.com adata.com crucial.com micron.com lenovo.com lenovo.com.cn", "Dell / HP / 华硕 / 微星 / 联想 / 金士顿 等"],
       ["存储与外设", "samsung.com westerndigital.com seagate.com toshiba.com", "三星 / 西数 / 希捷 / 东芝"],
       ["官网表补录", "160.com hwinfo.com crystalmark.info mersenne.org diskgenius.cn diskgenius.com disktool.cn aomeitech.com rufus.ie ventoy.net voidtools.com ccleaner.com wepe.com.cn asus.com.cn msi.cn gigabyte.cn acer.com.cn logitechg.com razer.com.cn", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"]
@@ -217,7 +218,8 @@ var SFBundleIocs = (() => {
     // ========== 开发者与云服务类 ==========
     ["开发者与云服务类", [
       ["阿里云", "aliyun.com aliyuncs.com alibabacloud.com", ""],
-      ["腾讯云", "cloud.tencent.com tencentcloud.com", ""],
+      // 2026-12-06：cloud.tencent.cn 是被误报的官网（腾讯云国内入口），补进白名单。
+      ["腾讯云", "cloud.tencent.com cloud.tencent.cn tencentcloud.com", ""],
       ["华为云", "huaweicloud.com huawei.com", ""],
       ["百度智能云", "cloud.baidu.com intl.cloud.baidu.com", ""],
       ["代码托管", "github.com gitee.com gitlab.com github.dev githubcopilot.com githubassets.com githubusercontent.com", "GitHub / Gitee / GitLab 及资源域"],
@@ -874,6 +876,11 @@ var SFBundleIocs = (() => {
       ["Aria2", "aria2 aria2.github", "aria2.github.io", "项目主页挂在 GitHub Pages；aria2.github.io 与 aria2.github 是同一站"],
       ["Motrix", "motrix", "motrix.app", ""],
       ["XDown", "xdown", "xdown.org", ""],
+      // 2026-12-09：FluxDown（开源下载器）—— 官网 + GitHub Releases 双入口。
+      ["FluxDown", "fluxdown", [
+        { url: "https://fluxdown.com", label: "FluxDown 官网" },
+        { url: "https://github.com/zerx-lab/FluxDown/releases", label: "GitHub 发布页" }
+      ], ""],
       ["PuTTY", "putty", [
         { url: "putty.org", label: "常用入口" },
         { url: "https://www.chiark.greenend.org.uk/~sgtatham/putty/latest.html", label: "开发者官方发布页" }
@@ -924,6 +931,13 @@ var SFBundleIocs = (() => {
       ["驱动精灵", "drivergenius", "drivergenius.com", ""],
       ["驱动人生", "160.com", "160.com", "官网 160.com；避开捆绑下载器页面"],
       ["鲁大师", "ludashi", "ludashi.com", ""],
+      // 2026-12-14：用户上报「图吧工具箱」一整族仿冒站（t8tool.cn / tbtools.net / tubapro.com /
+      //   tubaapp.net / tubaw.cn / tubatool.org …），官方只有 tbtool.cn 一个域名。
+      //   品牌词三形态：官网主干 tbtool、全拼 tubagongju、词根 tuba（必须带限定词才算命中，
+      //   见 data/brands.js 的 BRAND_ROOT_QUALIFIERS —— tubatu.com 是土巴兔，不能被指到这儿）。
+      ["图吧工具箱", "tbtool tubagongju tbgjx tuba", [
+        { url: "tbtool.cn", label: "图吧工具箱官网" }
+      ], "国产硬件检测工具合集；官网 tbtool.cn（用户 2026-12-14 确认：除它之外的 t8tool / tbtools / tuba* 全是仿冒）"],
       ["CPU-Z", "cpuid cpuz", "cpuid.com", "CPU-Z / HWMonitor 同属 CPUID；cpu-z.com 同页"],
       ["HWMonitor", "hwmonitor", "cpuid.com", "CPUID 出品"],
       ["HWiNFO", "hwinfo", "hwinfo.com", ""],
@@ -1139,8 +1153,10 @@ var SFBundleIocs = (() => {
         { url: "aliyun.com", label: "中国站" },
         { url: "alibabacloud.com", label: "国际站" }
       ], "国际站账号、计费与中国站分开"],
+      // 2026-12-06：cloud.tencent.cn 是被误报的官网（与 cloud.tencent.com 同一站点的国内入口）。
       ["腾讯云", "tencentcloud cloud.tencent", [
         { url: "cloud.tencent.com", label: "中国站" },
+        { url: "cloud.tencent.cn", label: "中国站（备用）" },
         { url: "tencentcloud.com", label: "国际站" }
       ], "intl.cloud.tencent.com 301 到 www.tencentcloud.com"],
       ["华为云", "huaweicloud", "huaweicloud.com", "huaweicloud.cn 301 到 huaweicloud.com（同一页，不单列）"],
@@ -2531,8 +2547,80 @@ var SFBundleIocs = (() => {
     "netflix",
     "linkedin",
     "twitter",
-    "tiktok"
+    "tiktok",
+    // ★ 2026-12-14：国产硬件检测工具「图吧工具箱」（官网 tbtool.cn，用户上报一整族仿冒站）。
+    //   中文词只参与页面文本匹配（域名里不可能出现中文），英文片段才参与域名仿冒判定。
+    //   · tbtool     —— 官网主域主干，也是 t8tool（8↔b 形近）/ tbtools（加 s）两条漏检的锚点；
+    //   · tubagongju —— 「图吧工具」全拼，仿冒站最常见的长写法；
+    //   · tuba       —— 只做**词根**：必须与限定词拼接才算仿冒，见 BRAND_QUALIFIER_RULES
+    //                   （裸 tuba 是乐器词，tubatu.com 是土巴兔的官网，一律不能命中）。
+    "tbtool",
+    "tubagongju",
+    "tbgjx",
+    "图吧工具箱",
+    "tuba"
   ];
+  var BRAND_QUALIFIER_COMMON = [
+    "tool",
+    "tools",
+    "toolbox",
+    "box",
+    // 工具 / 工具箱
+    "gj",
+    "gongju",
+    "gongjuxiang",
+    // 拼音缩写与全拼
+    "app",
+    "pro",
+    "plus",
+    "soft",
+    "pc",
+    "portable",
+    // 软件形态
+    "down",
+    "download",
+    "dl",
+    "xz",
+    "setup",
+    "install",
+    // 下载 / 安装
+    "az",
+    "anzhuang",
+    "crack",
+    "pojie",
+    "mianfei",
+    "free",
+    "green",
+    "lvse",
+    // 破解 / 免费 / 绿色
+    "guanwang",
+    "xiazai",
+    "ruanjian",
+    "zhan",
+    // 官网 / 下载 / 软件 / 站
+    "w",
+    "wang",
+    "wz",
+    "wangzhan",
+    // 网 / 网站
+    "cn",
+    "com",
+    "net",
+    "org",
+    "site",
+    "web",
+    "online",
+    "official",
+    "vip"
+    // 站别后缀
+  ];
+  var BRAND_QUALIFIER_RULES = {
+    // 完整品牌词：裸用照常判仿冒，这里只补拼接形态
+    "tbtool": { bare: "spoof", quals: BRAND_QUALIFIER_COMMON },
+    // 词根：必须带限定词才算仿冒（裸用放过）
+    "tuba": { bare: "none", quals: BRAND_QUALIFIER_COMMON }
+  };
+  var BRAND_SOLE_DOMAINS = ["tbtool", "tubagongju", "tbgjx"];
   var BRAND_GENERIC_WORDS = [
     // ---- 通用英文名词（最常被当作域名主干）----
     "live",
@@ -3533,6 +3621,8 @@ var SFBundleIocs = (() => {
     SUSPICIOUS_DOWNLOAD_NAME_PATTERNS,
     BRAND_KEYWORDS,
     BRAND_GENERIC_WORDS,
+    BRAND_QUALIFIER_RULES,
+    BRAND_SOLE_DOMAINS,
     FRIENDLY_LINK_BRANDS,
     DOWNLOAD_KEYWORDS,
     SOCIAL_ENGINEERING,

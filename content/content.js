@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：2.19.12
+ *    版本：2.20.14
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -1721,19 +1721,22 @@
         bar.className = "sf-exe-bar" + (fontMode() === "smiley" ? " sf-font-smiley" : "");
         const title = doc.createElement("div");
         title.className = "sf-xb-t";
-        title.textContent = t("已暂停一个可执行文件下载", "An executable download was paused");
+        title.textContent = t(
+          "已暂停一个可执行文件下载（30 秒内不选择将自动取消）",
+          "An executable download was paused (auto-cancelled in 30 s if you do not choose)"
+        );
         const desc = doc.createElement("div");
         desc.className = "sf-xb-d";
         const head = t("来自 " + host + " 的「" + fname + "」", "“" + fname + "” from " + host);
         if (info.siteFirst) {
           desc.textContent = t(
-            head + "已先暂停。这是你在本机第一次从该站点下载可执行文件，扩展先暂停并询问一次；若这次下载是你主动点击的，点「继续下载」即可，确认后同一站点不再重复询问。" + (info.reason === "analysis" ? "（当前页面还在安全分析中。）" : "") + "注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。",
-            head + " was paused. This is the first time you have downloaded an executable from this site on this machine, so the extension paused it to ask once. If you started this download yourself, just choose Resume; once you confirm, this site will not be asked again. " + (info.reason === "analysis" ? "(This page is still being analysed.) " : "") + "Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually."
+            head + "已先暂停。这是你在本机第一次从该站点下载可执行文件，扩展先暂停并询问一次；若这次下载是你主动点击的，点「继续下载」即可，确认后同一站点不再重复询问。" + (info.reason === "analysis" ? "（当前页面还在安全分析中。）" : "") + "注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。30 秒内不选择将自动取消这次下载；需要时请回到页面重新点击下载。",
+            head + " was paused. This is the first time you have downloaded an executable from this site on this machine, so the extension paused it to ask once. If you started this download yourself, just choose Resume; once you confirm, this site will not be asked again. " + (info.reason === "analysis" ? "(This page is still being analysed.) " : "") + "Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually. Without a choice within 30 seconds the download is cancelled automatically; click download again on the page if you still need it."
           );
         } else {
           desc.textContent = t(
-            head + "可能不是由你的点击触发的（页面自己开始下载），已先暂停。" + (info.reason === "analysis" ? "当前页面还在安全分析中。" : "") + "本页的第一次下载需要你确认；确认后本页不再重复询问（刷新页面后重新生效）。注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。",
-            head + " may not have been triggered by your click (the page started it by itself), so it was paused. " + (info.reason === "analysis" ? "The page is still being analysed. " : "") + "The first download on this page needs your confirmation; after that this page will not ask again (this resets when the page is reloaded). Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually."
+            head + "可能不是由你的点击触发的（页面自己开始下载），已先暂停。" + (info.reason === "analysis" ? "当前页面还在安全分析中。" : "") + "本页的第一次下载需要你确认；确认后本页不再重复询问（刷新页面后重新生效）。注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。30 秒内不选择将自动取消这次下载；需要时请回到页面重新点击下载。",
+            head + " may not have been triggered by your click (the page started it by itself), so it was paused. " + (info.reason === "analysis" ? "The page is still being analysed. " : "") + "The first download on this page needs your confirmation; after that this page will not ask again (this resets when the page is reloaded). Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually. Without a choice within 30 seconds the download is cancelled automatically; click download again on the page if you still need it."
           );
         }
         const row = doc.createElement("div");
@@ -1833,7 +1836,14 @@
         };
         shownAt = env.now ? env.now() : Date.now();
         holdAtShow = ms;
-        timer = after(remove, ms);
+        timer = after(function() {
+          remove();
+          try {
+            send({ type: "sf-exe-timeout" }, function() {
+            });
+          } catch (e) {
+          }
+        }, ms);
       } catch (e) {
         return false;
       }
@@ -2196,6 +2206,34 @@
         try {
           const n = Number(msg.count) || 0;
           toast("分析已完成，刚才被拦下的 " + n + " 个下载已取消，不会自动重试；如仍需下载请重新点击。");
+        } catch (e) {
+        }
+      },
+      /* ★ 2026-12-14：暂停确认条 30 秒到点后的结果（后台真的取消了，不是只收条）。
+           三种结果要分开说：真取消了 / 其实已经下完了 / 被下载器接走了（后者只能提醒）。 */
+      "sf-dl-timeout-cancelled": function(msg) {
+        try {
+          const nm = msg.filename ? String(msg.filename).slice(0, 80) : "";
+          const fZh = nm ? "「" + nm + "」" : "该下载";
+          const fEn = nm ? "“" + nm + "”" : "The download";
+          if (msg.stage === "complete") {
+            toast(bilingual(
+              "⚠️ 30 秒内未选择，「" + (nm || "该文件") + "」其实已经下载完成，扩展未能取消。请自行检查，必要时删除。",
+              "⚠️ No choice was made within 30 s, but " + fEn + " had already finished downloading and could not be cancelled. Check it yourself and delete it if needed."
+            ));
+            return;
+          }
+          if (msg.stage && msg.stage !== "cancelled") {
+            toast(bilingual(
+              "⚠️ 30 秒内未选择，但 " + fZh + " 未能取消（可能已被下载器接管）。请到下载器中检查并取消任务。",
+              "⚠️ No choice was made within 30 s, but " + fEn + " could not be cancelled (a download manager may have taken it). Check and cancel it in your download manager."
+            ));
+            return;
+          }
+          toast(bilingual(
+            "⏱ 30 秒内未选择，已自动取消 " + fZh + "（已计入拦截次数）。需要时请回到页面重新点击下载。",
+            "⏱ No choice within 30 s, so " + fEn + " was cancelled automatically (counted as a block). Click download again on the page if you still need it."
+          ));
         } catch (e) {
         }
       },
@@ -4183,7 +4221,7 @@
       if (icp.hasIcpNumber) return true;
       const isCn = (location.hostname || "").toLowerCase().endsWith(".cn");
       if (isCn && !icp.hasGovIcp) return true;
-      if (lastResult && lastResult.spoof) return true;
+      if (isCn && lastResult && lastResult.spoof) return true;
       return false;
     }
     function anyLinkInBlacklist(data, domains) {

@@ -89,10 +89,30 @@ const ALARM_NAMES = {
   opDaily: 'sfOpenPhishDaily',     opManual: 'sfOpenPhishManual',
   pdDaily: 'sfPhishDestroyDaily',  pdManual: 'sfPhishDestroyManual',
   hgDaily: 'sfHaGeZiDaily',        hgManual: 'sfHaGeZiManual',
-  adlDaily: 'sfAdlDaily',          adlManualPrefix: 'sfAdlManual_'
+  adlDaily: 'sfAdlDaily',          adlManualPrefix: 'sfAdlManual_',
+  // 2026-12-14：暂停待确认的 30 秒期限（一次性闹钟；页面没了也要有人收尾）
+  dlHold: 'sfDlHoldExpire'
 };
 const ALARM_REG = BG.ALARMS.createAlarmRegistry();
 const ALARM_SCHED = BG.ALARMS.createAlarmScheduler({ alarms: PF.alarms, now: function () { return Date.now(); } });
+// 2026-12-14：暂停待确认的到期记录（记录 → 到点由 _dlGuard.expireDue 收尾）。
+//   放在 dl-actions 之外，是因为它要参与「SW 每次启动先 hydrate 一次」的启动补偿；
+//   dl-actions 是动作工厂的装配块，不该承担启动钩子。
+const _dlHold = DLACT.createHoldDeadlines({
+  session: (PF.storage && PF.storage.session) || null,
+  alarms: PF.alarms || null,
+  now: function () { return Date.now(); },
+  alarmName: ALARM_NAMES.dlHold
+});
+/* ★ 2026-12-15：非高危下载的本地诊断记录（storage.local.sfDlSaveProbe，最多 20 条）。
+   用途：右键「图片另存为」被拦时，确认 tabId / initiator / referrer / filename / mime
+   的真实取值，再决定「浏览器 UI 保存」那条通用豁免要不要开（当前只开了静态资源豁免）。
+   纯旁路：不参与任何判定，删掉它拦截链一行不用改。 */
+const _dlSaveProbe = DLACT.createSaveProbe({
+  storage: PF.storage,
+  now: function () { return Date.now(); },
+  log: function (m) { try { console.log(m); } catch (e) {} }
+});
 // 同步顶层注册（MV3 要求监听器在第一轮事件循环里挂好）；名字在后续同一轮同步执行里
 // 登记完毕，而闹钟事件只可能在脚本跑完之后到达 —— 分派时表一定已填满。
 if (PF.alarms && PF.alarms.onAlarm) {
@@ -520,6 +540,18 @@ function _dlUiTab(item) {
 }
 // 拦截一次自动下载：取消 + 擦除（不留「已取消」残影）+ 告知页面 + 计一次「拦截下载」
 function blockAutoDownload(item, tabId, reason) { return _dlActions.blockAutoDownload(item, tabId, reason); }
+// 2026-12-14：暂停确认条 30 秒到点 → 真的取消这条下载（取消/复查/计数/提示都在 app/download/expire.js）
+//   返回 { ok } 供消息回执；pending 是按标签页存的，tabId 由调用方补上。
+function expireHeldDownload(pending, tabId) {
+  if (!pending || pending.id == null) return { ok: false, reason: 'no_pending' };
+  const rec = {
+    id: pending.id,
+    tabId: (tabId != null ? tabId : null),
+    host: pending.host || '', filename: pending.filename || '', url: pending.url || ''
+  };
+  const started = _dlActions.expireHeld(rec);
+  return { ok: !!started };
+}
 // ★ 2026-11-24：高危文件「暂停 + 询问」。
 //   与 blockAutoDownload 的区别：不是一刀切拦死，而是「暂停本次下载 + 在页面上挂一条
 //   **非阻塞**确认条」（来自[域名]的[文件]已暂停，继续下载 / 保持拦截）。
@@ -551,11 +583,17 @@ function checkAutoDownload(item, settings, tabId) {
       : (settings.enabledGlobal && !!_anyAnalyzingTab());
 
     // 采事实：全部是内存查表，无副作用，所以可以一次算齐
+    // ★ 2026-12-15：highRisk 只算一次 —— assetSave 依赖它（高危永远不走静态资源豁免）
+    const _highRisk = isHighRiskFile(item.url, item);
     const facts = {
       // 其它扩展（迅雷 / IDM 等）发起的下载交给 onCreated 里专门的分支，这里不抢判定
       byExtensionOther: !!item.byExtensionId && item.byExtensionId !== PF.runtime.id,
       // ★ 2026-11-27（四·F）：把 item 传进去 —— blob:/data: 下载只能靠 mime / 文件名判类型
-      highRisk: isHighRiskFile(item.url, item),
+      highRisk: _highRisk,
+      /* 2026-12-15：图片/音视频/字体这类低危静态资源 → 不参与「无手势」判定。
+         判据在 domain/download/url.js 的 isLowRiskAsset（文件名优先、mime/URL 兜底），
+         这里只负责「先排除高危」再问它 —— 判定口径不在编排层复制第二份。 */
+      assetSave: !_highRisk && !!(URLX.isLowRiskAsset && URLX.isLowRiskAsset(item)),
       enabledGlobal: !!settings.enabledGlobal,
       autoDownloadGuard: !!settings.autoDownloadGuard,
       analyzing: analyzing,
@@ -575,6 +613,29 @@ function checkAutoDownload(item, settings, tabId) {
       facts.authVerdict = _authDecide(item, dlTab);
       v = GUARD.judgeAutoDownload(facts);
     }
+
+    /* ★ 2026-12-15：非高危下载的字段快照 + 判决（本地，最多 20 条，同 URL 60 秒一条）。
+       只写诊断，不改变下面任何动作顺序；highRisk 的记录价值为零，模块内部会直接跳过。 */
+    try {
+      _dlSaveProbe.note({
+        url: item.url,
+        host: parseHost(item.url),
+        filename: item.filename || '',
+        mime: item.mime || '',
+        tabId: (item.tabId != null) ? item.tabId : -1,
+        initiator: item.initiator || '',
+        referrer: item.referrer || '',
+        byExtensionId: item.byExtensionId || '',
+        highRisk: facts.highRisk,
+        assetSave: facts.assetSave,
+        gesture: facts.gesture,
+        strongGesture: facts.strongGesture,
+        analyzing: facts.analyzing,
+        blProtected: facts.blProtected,
+        action: v.action,
+        reason: v.reason
+      });
+    } catch (e) {}
 
     if (v.action === GUARD.AUTO_ACTION.BLOCK) {
       blockAutoDownload(item, (dlTab != null ? dlTab : _anyAnalyzingTab()), v.reason);
@@ -742,6 +803,8 @@ const _dlGuard = (function () {
   const confirmer = DLACT.createConfirmFlow({
     pauseDownload: _dlEntry.pause, notify: _dlBase.notify, auth: _A,
     authPersist: _authPersist, stat: _dlBase.stat,
+    // 2026-12-14：暂停成功就记一条「只等到什么时候」（记录落 storage.session，见 hold-deadline.js）
+    hold: _dlHold,
     hostOf: parseHost, fileOfUrl: _fileOfUrl, originOfUrl: _originOfUrl,
     siteKeyOfItem: _siteKeyOfItem, dlUiTab: _dlUiTab,
     lastTopUrl: lastTopUrl,
@@ -751,6 +814,37 @@ const _dlGuard = (function () {
     log: _dlBase.log
   });
   return { block: blocker.block, confirm: confirmer.confirm };
+})();
+
+// >>> dl-actions: expire
+/* 2026-12-14：暂停待确认的「到点收尾」。
+   单独一段而不是塞进 guard：guard 已经有 block / confirm 两个工厂，而「到点之后怎么收尾」
+   是第三种职责（不参与「该不该拦」的判定）。diff-download-actions 的结构护栏限制
+   「每段最多构造两个工厂」，那条规则就是在提醒这里该切段。
+   取消 / 复查 / 计数 / 通知四步都在 app/download/expire.js，本段只负责「按记录批量喂给它」。 */
+const _dlExpire = (function () {
+  const expirer = DLACT.createExpireFlow({
+    downloads: PF.downloads, runtime: PF.runtime,
+    cancelAndErase: _dlEntry.cancelAndErase,
+    stat: _dlBase.stat, notify: _dlBase.notify, log: _dlBase.log
+  });
+  /** 把所有已到期的记录收尾；返回处理了几条（日志与测试用） */
+  function expireDue() {
+    let due = [];
+    try { due = _dlHold.due(); } catch (e) { due = []; }
+    if (!due.length) return 0;
+    const ids = [];
+    for (let i = 0; i < due.length; i++) {
+      const r = due[i];
+      try { expirer.expire(r); } catch (e) {}
+      ids.push(r.id);
+    }
+    // 处理过就删记录：取消失败（已被下载器接走 / 已下完）也不再重试，
+    //   否则每轮唤醒都会重复发一条「未能取消」的提示。
+    try { _dlHold.prune(ids); } catch (e) {}
+    return ids.length;
+  }
+  return { expire: expirer.expire, expireDue: expireDue };
 })();
 
 // >>> dl-actions: release
@@ -782,10 +876,21 @@ const _dlActions = {
   bumpBlockStatOnce: _dlBase.stat.bumpOnce,
   blockAutoDownload: _dlGuard.block,
   confirmHighRiskDownload: _dlGuard.confirm,
+  /* 2026-12-14：暂停待确认的两件事 —— 记期限（hold）/ 到点收尾（expireHeld / expireDue） */
+  hold: _dlHold,
+  expireHeld: _dlExpire.expire,
+  expireDue: _dlExpire.expireDue,
   cancelDownload: _dlRelease.cancelDownload,
   notifyAuthAllow: _dlRelease.notifyAuthAllow
 };
 // <<< dl-actions: end
+
+// 2026-12-14：SW 每次启动都先把「暂停待确认」的到期记录从 storage.session 恢复，
+//   并把已经过期的立刻收尾 —— alarm 会因浏览器休眠 / 系统睡眠而迟到，这是补偿点。
+//   放在装配之后：expireDue 要拿到 _dlActions（取消、计数、提示都在里面）。
+try {
+  _dlHold.hydrate().then(function () { return _dlActions.expireDue(); }).catch(function () {});
+} catch (e) {}
 
 // 性能优化：模块级复用正则，避免重复编译
 // 5.13：WWW_RE 已并入 src/domain/net/host.js 的 stripWww（这里不再保留第二份正则）。
@@ -2202,7 +2307,12 @@ const AUTO_CLOUD = AUTO.createCloudSync({
   flags: AUTO_FLAGS, fetchJson: AUTO_FETCH, storage: PF.storage, runtime: PF.runtime,
   CLOUD_KEYS: SF_AUTO_CLOUD_KEYS, CLOUD_API: AUTO.CLOUD_API, CLOUD_API_KEY: AUTO.CLOUD_API_KEY,
   LAST_CLOUD_KEY: SF_AUTO_LAST_CLOUD_KEY, cloudPeriod: SF_AUTO_CLOUD_PERIOD,
+  // 旧：extractDomains: BG.AUTO_CLOUD_PURE.extractDomains, sameList: BG.AUTO_CLOUD_PURE.sameList,
   extractDomains: BG.AUTO_CLOUD_PURE.extractDomains, sameList: BG.AUTO_CLOUD_PURE.sameList,
+  /* 2026-12-16：名单分发日期识别/比较/上次日期读取（纯函数在 domain/autoupdate/cloud.js） */
+  cloudVersionOf: BG.AUTO_CLOUD_PURE.cloudVersionOf,
+  cloudStoredVersion: BG.AUTO_CLOUD_PURE.cloudStoredVersion,
+  cloudVersionOlder: BG.AUTO_CLOUD_PURE.cloudVersionOlder,
   sanitize: _autoSanitize, normCorrect: _autoNormCorrect,
   log: console.log.bind(console), warn: console.warn.bind(console), now: function () { return Date.now(); }
 });
@@ -2238,6 +2348,8 @@ sfAutoEnsureAlarm(SF_AUTO_CLOUD_ALARM, SF_AUTO_CLOUD_PERIOD, 5);
 sfUpdateBadgeRestore();
 
 // 5.4：登记进全局唯一的闹钟表（监听器在文件顶部只挂了一次）。
+// 2026-12-14：暂停待确认的兜底闹钟（页面关了 / 消息没送到时，到点仍然要取消）
+ALARM_REG.define(ALARM_NAMES.dlHold, function () { return _dlActions.expireDue(); });
 ALARM_REG.define(SF_AUTO_VER_ALARM, function () { sfAutoCheckUpdate(); });
 ALARM_REG.define(SF_AUTO_CLOUD_ALARM, function () { sfAutoCloudSyncOnce(); });
 
@@ -2399,6 +2511,9 @@ MSG_ROUTER.register(MSG.BY_HANDLER['download'], BG.HANDLERS.createDownloadHandle
     PF.downloads.search({ url: url }, function (items) { cb(items); });
   },
   resumeDownload: function (id, cb) { return _resumeDownload(id, cb); },
+  /* 2026-12-14：30 秒期限 —— 用户给出结论就撤（hold），到点由 expireHeld 收尾 */
+  hold: _dlHold,
+  expireHeld: expireHeldDownload,
   tabMsg: safeTabMsg,
   dlLearn: _dlLearn,
   learnPayloadHosts: learnPayloadHosts,
