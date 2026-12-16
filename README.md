@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.20.14**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.20.15**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 37 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,7 +21,31 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.20.14**，以 `m
 
 ---
 
-## 🆕 本次更新（v2.20.14）：30 秒没选就真的取消 / 备案号只对 .cn 说话 / Auto-cancel after 30 s, ICP filing only for .cn
+## 🆕 本次更新（v2.20.15）：云端名单认日期、拒旧写入 / 方案页跟随主页面明暗 / 新增「其他卸载工具」/ Cloud-list versioning, playbooks follow the app theme, other uninstallers
+
+**中文**
+
+- **云端名单可以识别版本**：`whitelist.json` / `blacklist.json` 顶层新增 `version`（分发日期 `YYYY-MM-DD`）；Worker 解析后放进响应头 `X-List-Version` 下发，缓存记录也带上版本。设置页手动同步和后台自动同步完成后，都会在状态里显示名单日期（两份日期不同时分别显示白 / 黑日期）。
+- **旧名单 / 旧加密镜像拒绝写入**：扩展在本地元数据里记录上次同步的分发日期（`meta.white.version`、`meta.black.version`、`meta.dist`）。拉取候选通道时，若名单或加密镜像快照的日期早于上次更新日期，直接拒绝该通道并继续尝试后续通道；写入前再复核一次，不通过则整轮不写盘。后台自动同步同样带这道护栏，被拒绝时不写盘、不更新上次运行时间。
+- **响应头读取**：手动与自动路径都会读取 `X-Data-Source`、`X-List-Version`、`Last-Modified`、`X-Cache-Age`、`X-Data-Stale`；Worker 的 CORS 头已把这些响应头暴露给扩展。标了 `X-Data-Stale: 1` 的旧缓存响应直接拒绝，不再覆盖本地。`Cloud/*.enc` 重新加密生成（信封带上 `version`）。
+- **「应急处置方案参考」第 21 篇**：新增《浏览器首页被篡改请看我》（中英双语），方案总数到 22 篇。
+- **方案页默认跟随扩展主页面的颜色**：`theme-mode.js` 额外写下已解析结果镜像 `localStorage.sfColorResolved`（light / dark），方案页优先读它；本页明暗开关改为标签页级 `sessionStorage.sfPlansTheme`，打开时清掉旧版遗留的 `localStorage` 覆盖（它曾让页面永久停在暗黑）；监听 `storage` 事件并在切回标签页时补同步，主页面改色立即跟随。
+- **英文界面的判据说明不再残留中文**：判据文案唯一真源是 `src/i18n/catalog/facts.js`，但界面词典另存了一份按中文整串查表的副本，5 条更新过的判据说明没有同步。现以事实表为准全量对齐 `tools/i18n_analyzer.json` 并重建 `ui/i18n-en.js` / `content/i18n-content.js`，同时加入一致性门禁（以后改文案漏译文会直接报错）。
+- **「流氓软件清除工具」新增第二张卡「其他卸载工具」**（副标题「更加彻底地卸载软件、清除残留」）：顶部是杀毒软件残留清理脚本的警告；收录 Geek Uninstaller、Uninstall Tool、IObit Uninstaller、Revo Uninstaller、Revo Registry Cleaner、Total Uninstall、BCUninstaller、HiBit Uninstaller 共 8 款，右侧按钮统一「前往官网下载」。有两条官网的（Revo、Revo Registry Cleaner、Total Uninstall、BCUninstaller）按钮按文档指向指定链接，并在卡片下把两条官网链接都以明文列出（可点、可复制）。
+- 版本号同步到 **v2.20.15**。**不新增权限、不新增第三方、不新增网络请求、不新增上送字段**；新增的本地数据只有界面明暗镜像 `localStorage.sfColorResolved`、方案页开关改为 `sessionStorage`，以及名单元数据里的分发日期字段。
+
+**English**
+
+- **Cloud lists now carry a version.** `whitelist.json` and `blacklist.json` gain a top-level `version` (release date `YYYY-MM-DD`); the Worker passes it in the `X-List-Version` response header and keeps it in its cache record too. After a manual or automatic sync, the settings status line shows the list date (white and black dates shown separately when they differ).
+- **Older lists and older encrypted mirrors are refused.** The extension records the last synced release date locally (`meta.white.version`, `meta.black.version`, `meta.dist`). A candidate channel whose list or encrypted snapshot date is older than that is rejected and the next channel is tried; the check is repeated just before writing, and a failed check aborts the whole write. Background auto-sync applies the same guard and does not update its last-run time when rejected.
+- **Response headers are read.** Manual and automatic paths read `X-Data-Source`, `X-List-Version`, `Last-Modified`, `X-Cache-Age` and `X-Data-Stale`, and the Worker's CORS headers expose them to the extension. A cached response marked `X-Data-Stale: 1` is rejected instead of overwriting local data. `Cloud/*.enc` snapshots were regenerated with `version` in the envelope.
+- **Playbook 21 added**: "浏览器首页被篡改请看我" (browser homepage hijacking), in Chinese and English; 22 playbooks in total.
+- **Playbook pages now follow the extension's actual light/dark color.** `theme-mode.js` also writes the resolved mirror `localStorage.sfColorResolved` (light / dark) and the playbook pages read it first. The in-page toggle now writes tab-scoped `sessionStorage.sfPlansTheme`, stale `localStorage` overrides from the old version are cleared on open (they could leave a page stuck in dark forever), and a `storage` listener plus visibility re-sync makes the page follow as soon as the main page changes.
+- **No Chinese detection descriptions left in the English UI.** `src/i18n/catalog/facts.js` is the single source for detection wording, but the UI dictionary held a separate copy keyed by the Chinese text, and five updated descriptions were not mirrored. The analyzer dictionary was realigned from the facts table, `ui/i18n-en.js` and `content/i18n-content.js` were rebuilt, and a parity gate was added so a missing translation fails the test run.
+- **A second card, "Other uninstall tools", joins "Adware removal tools"** (subtitle: uninstall software more thoroughly and clean leftovers): a warning about antivirus cleanup scripts at the top, then eight tools — Geek Uninstaller, Uninstall Tool, IObit Uninstaller, Revo Uninstaller, Revo Registry Cleaner, Total Uninstall, BCUninstaller and HiBit Uninstaller — each with a "Download from official site" button. Where two official links exist (Revo, Revo Registry Cleaner, Total Uninstall, BCUninstaller), the button points to the link named in the document and both links are shown in plain text under the card.
+- Version bumped to **v2.20.15**. **No new permissions, no new third parties, no new network requests, no new uploaded fields.** The only new local data is the UI mirror `localStorage.sfColorResolved`, the tab-scoped playbook override in `sessionStorage`, and the release-date fields in list metadata.
+
+## 🕘 上一版（v2.20.14）：30 秒没选就真的取消 / 备案号只对 .cn 说话 / Auto-cancel after 30 s, ICP filing only for .cn
 
 **中文**
 
@@ -71,7 +95,7 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.20.14**，以 `m
 - **应急处置方案页的四处修复**：① 文档里「网址紧接中文」时链接会把后面的字一起吞掉（如 `…/recoverykey寻找恢复密钥`）——裸网址现在遇到汉字即截断；② `【Ventoy文档】` 这类不带 `.txt` 的引用也成链；③ `# =====` 这种只有符号的「标题」渲染成分隔线，标题回落到文件名；④ Tab / 空格对齐的分栏内容（方法 / 原理 / 特点、火绒报毒名表）转成真表格，列由浏览器对齐，不再出现断行后的锯齿。目录页另外加了「0.网盘」一条。
 - **「其他急救工具」收录 12 件，并整页支持英文**：Ventoy、FirPE、Kaspersky Rescue Disk、Dr.Web LiveDisk、奇安信顽固病毒专杀、Dr.Web CureIt!、ESET Online Scanner、F-Secure Online Scanner、HitmanPro、Emsisoft Emergency Kit、Microsoft Safety Scanner、Trellix Stinger。沿用「银狐急救」的卡片与下载 / 复制直链逻辑（清单单一来源在 `ui/options/rescue/tools.js`）：7 件有官方固定直链，点按钮即下载；Microsoft Safety Scanner 点按钮时后台先读微软下载页、再把 LinkId 跳转跟到带版本号的直链，然后从 `definitionupdates.microsoft.com` 下载（32 位是同版本换 `arch=x86`，两条直链都明文显示、可一键复制）；Trellix Stinger 直接下载 `downloadcenter.trellix.com` 的固定文件（64 位默认，32 位同为明文直链）；只有 Ventoy / FirPE / Dr.Web CureIt! 走普通外链。卡片里的介绍、优点、不足（含 ESET 的整篇使用步骤）全部进了英文词典，切到 English Version 后这一页不再夹中文。
 - **「急救与工具」再加两张入口卡：在线分析平台 / 反勒索平台**：前者收录 14 个多引擎扫描与沙箱服务平台（含个人开发者维护的 BrewTotal）（VirusTotal、微步云沙箱、ANY.RUN、卡巴 OpenTIP、VirScan、Jotti、奇安信 / 360 / 深信服 / 安恒云沙箱、Hybrid Analysis、国家计算机病毒协同分析平台、OPSWAT MetaDefender），后者收录 9 个勒索家族查询与解密工具库（NoMoreRansom、ID Ransomware、VenusEye、360 / 奇安信勒索搜索、Avast / Emsisoft / 卡巴解密器、Bitdefender Labs）。两页沿用「其他急救工具」的卡片结构（介绍 / 优点 / 不足 / 登录要求），右侧按钮在新标签页打开官网；**纯静态外链、零脚本、不进下载表**，删掉这两段其余功能不受影响。文案同样中英双语（另加「不要支付赎金」提醒）。
-- **「应急处置方案参考」整套有了英文版**：21 篇方案各配一份同名 `xxx.en.txt`，生成 `xxx.en.html` 与英文目录 `index.en.html`；英文界面下卡片由 `data-href-en` 自动指向英文目录，页首可在「中文 / English」之间互切。`.en.txt` 里的站内链接照常写中文文件名，生成时自动改指 `.en.html`；某篇没译文就回退中文页，不造死链。**为什么不靠浏览器翻译**：这些页是 `chrome-extension://` 下的静态文件，Chrome / Edge 的内置翻译对这种协议不启用，所以英文版只能是生成期产物（`tools/plans_build.py`，只给有译文的方案生成）。
+- **「应急处置方案参考」整套有了英文版**：22 篇方案各配一份同名 `xxx.en.txt`，生成 `xxx.en.html` 与英文目录 `index.en.html`；英文界面下卡片由 `data-href-en` 自动指向英文目录，页首可在「中文 / English」之间互切。`.en.txt` 里的站内链接照常写中文文件名，生成时自动改指 `.en.html`；某篇没译文就回退中文页，不造死链。**为什么不靠浏览器翻译**：这些页是 `chrome-extension://` 下的静态文件，Chrome / Edge 的内置翻译对这种协议不启用，所以英文版只能是生成期产物（`tools/plans_build.py`，只给有译文的方案生成）。
 - 版本号同步到 **v2.19.12**。**不新增权限、不新增第三方**；新增的下载目标只有 Emsisoft 官方直链 `dl.emsisoft.com`（仅点击「下载工具」时请求）；新增的本地存储只有一个布尔键 `sfEnvPromptPending`（是否还需要弹那条首次安装提示），点过按钮即写为 `false`。
 
 **English**
@@ -476,7 +500,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.20.14.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.20.15.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -803,7 +827,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v2.20.14 (`manifest.json` is the source of truth) |
+| Current version | v2.20.15 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 37 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
