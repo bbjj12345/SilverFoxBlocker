@@ -191,6 +191,33 @@ function withMeta(obj, headers) {
     t('后台：成功后 markRun', log.indexOf('markRun:sfAutoLastRunCloud') !== -1, JSON.stringify(log));
   }
 
+  // 2d2. 2026-12-17（改进2）：同时间戳但内容不同 → 冲突拒绝；同时间戳同内容 → 正常
+  {
+    const log = [];
+    const store = baseStore('2026-12-17T09:00:00+08:00');
+    const port = fakeCloud(log, store, {
+      fetch: function (url) {
+        return Promise.resolve(withMeta({ version: '2026-12-17T09:00:00+08:00',
+          domains: url.indexOf('type=white') >= 0 ? ['changed-white.com'] : ['changed-black.com'] }, {}));
+      }
+    });
+    // 先写入一次拿到 hash，再以同时间戳不同内容重试
+    const r1 = await AUTO.createCloudSync(port).run(true);
+    const hw = store.sfCloudListMeta.white.hash, hb = store.sfCloudListMeta.black.hash;
+    t('后台：写入 meta 记录内容指纹', r1 && r1.ok === true && /^[0-9a-f]{16}$/.test(hw) && /^[0-9a-f]{16}$/.test(hb), hw + '/' + hb);
+    log.length = 0;
+    const port2 = fakeCloud(log, store, {
+      fetch: function (url) {
+        return Promise.resolve(withMeta({ version: '2026-12-17T09:00:00+08:00',
+          domains: url.indexOf('type=white') >= 0 ? ['other-white.com'] : ['other-black.com'] }, {}));
+      }
+    });
+    const r2 = await AUTO.createCloudSync(port2).run(true);
+    t('后台：同时间戳不同内容被拒绝', r2 && r2.ok === false && r2.rejected === 'conflict' && /同一时间戳/.test(r2.error || ''), JSON.stringify(r2));
+    t('后台：冲突不写盘、不 markRun', !log.some(function (x) { return x.indexOf('set:') === 0 || x === 'markRun:sfAutoLastRunCloud'; }) &&
+      store.sfCloudWhite[0] === ['changed-white.com'][0], JSON.stringify(log));
+  }
+
   // 2e. 首次同步（无基线）：无版本的旧测试桩仍可写入（向后兼容），有版本则记录
   {
     const log = [];
@@ -335,6 +362,7 @@ function withMeta(obj, headers) {
 
   // 3e. 加密镜像：信封/名单日期旧于上次 → 拒绝（API 失败后走 GitHub raw 镜像）
   const oldEnv = ENC.encryptJson({ domains: ['old-mirror.com'] }, ENC.DEFAULT_PASS, { file: 'whitelist.json', version: '2026-11-23' });
+  oldEnv.at = '2026-11-23T02:00:00.000Z';   // 改进4后 at 也参与快照时间比较，旧镜像必须同时是旧快照
   resetRoute(function (u) {
     if (u.indexOf('api.silverfoxblocker') >= 0) return { ok: false, status: 500, headers: {}, body: 'down' };
     if (u.indexOf('raw.githubusercontent.com') >= 0) return { ok: true, status: 200, headers: {}, body: oldEnv };
@@ -347,6 +375,7 @@ function withMeta(obj, headers) {
 
   // 3f. 新镜像：信封 version + 内层 version 都新 → 接受并带日期
   const newEnv = ENC.encryptJson({ version: '2026-12-17', domains: ['new-mirror.com'] }, ENC.DEFAULT_PASS, { file: 'whitelist.json', version: '2026-12-17' });
+  newEnv.at = '2026-12-17T00:00:00.000Z';
   resetRoute(function (u) {
     if (u.indexOf('api.silverfoxblocker') >= 0) return { ok: false, status: 500, headers: {}, body: 'down' };
     if (u.indexOf('raw.githubusercontent.com') >= 0) return { ok: true, status: 200, headers: {}, body: newEnv };
@@ -374,6 +403,7 @@ function withMeta(obj, headers) {
   // 3i. 镜像：内层 JSON 还是旧日期，但信封已由打包工具盖上今天的新时间戳 → 应接受
   const envStaleInner = ENC.encryptJson({ version: '2026-12-16', domains: ['mirror-new.com'] }, ENC.DEFAULT_PASS,
     { file: 'whitelist.json', version: '2026-12-17T09:45:00+08:00' });
+  envStaleInner.at = '2026-12-17T01:45:00.000Z';
   resetRoute(function (u) {
     if (u.indexOf('api.silverfoxblocker') >= 0) return { ok: false, status: 500, headers: {}, body: 'down' };
     if (u.indexOf('raw.githubusercontent.com') >= 0) return { ok: true, status: 200, headers: {}, body: envStaleInner };
@@ -384,6 +414,67 @@ function withMeta(obj, headers) {
   t('设置页：信封新时间戳 + 内层旧 version 被接受（不被自己的旧字段拦住）',
     !!r && r.version === '2026-12-17T09:45:00+08:00' && r.list && r.list[0] === 'mirror-new.com',
     r ? JSON.stringify({ v: r.version, l: r.list }) : 'rejected');
+
+  // 3j. 2026-12-17（改进2）：同时间戳但内容不同 → 拒绝该通道
+  resetRoute(function (u) {
+    if (u.indexOf('api.silverfoxblocker') >= 0) {
+      return { ok: true, status: 200, headers: {}, body: { version: '2026-12-17T09:00:00+08:00', domains: ['conflict.com'] } };
+    }
+    return { ok: false, status: 404, headers: {}, body: 'nope' };
+  });
+  err = null;
+  try { await api.fetch('white', '2026-12-17T09:00:00+08:00', 'deadbeefdeadbeef'); } catch (e) { err = e; }
+  t('设置页：同时间戳不同内容被拒绝', !!err && /同一时间戳.*内容与上次同步不同/.test(err.message || ''), err && err.message);
+
+  // 3k. 2026-12-17（改进3）：主接口被拒后降级镜像成功，返回前序通道被拒原因
+  const envGood = ENC.encryptJson({ version: '2026-12-17T10:00:00+08:00', domains: ['mirror-ok.com'] }, ENC.DEFAULT_PASS,
+    { file: 'whitelist.json', version: '2026-12-17T10:00:00+08:00' });
+  resetRoute(function (u) {
+    if (u.indexOf('api.silverfoxblocker') >= 0) {
+      return { ok: true, status: 200, headers: {}, body: { version: '2026-12-16', domains: ['old-api.com'] } };
+    }
+    if (u.indexOf('raw.githubusercontent.com') >= 0) return { ok: true, status: 200, headers: {}, body: envGood };
+    return { ok: false, status: 404, headers: {}, body: 'nope' };
+  });
+  r = null;
+  try { r = await api.fetch('white', '2026-12-17T09:00:00+08:00'); } catch (e) { r = null; }
+  t('设置页：降级镜像成功时带回前序通道被拒原因',
+    !!r && r.source === 'GitHub 镜像' && Array.isArray(r.skipped) &&
+    r.skipped.some(function (x) { return /^云端接口：/.test(x) && /早于上次更新/.test(x); }),
+    r ? JSON.stringify({ s: r.source, k: r.skipped }) : 'rejected');
+
+  // 3l. 2026-12-17（改进4）：信封 version 旧但 at 更新 → r.version 取真实快照时间，另记标注版本
+  const envAtNewer = ENC.encryptJson({ version: '2026-12-16', domains: ['snap-new.com'] }, ENC.DEFAULT_PASS,
+    { file: 'whitelist.json', version: '' });
+  envAtNewer.at = '2026-12-17T11:30:00+08:00';
+  resetRoute(function (u) {
+    if (u.indexOf('api.silverfoxblocker') >= 0) return { ok: false, status: 500, headers: {}, body: 'down' };
+    if (u.indexOf('raw.githubusercontent.com') >= 0) return { ok: true, status: 200, headers: {}, body: envAtNewer };
+    return { ok: false, status: 404, headers: {}, body: 'nope' };
+  });
+  r = null;
+  try { r = await api.fetch('white', '2026-12-17T08:00:00+08:00'); } catch (e) { r = null; }
+  t('设置页：信封 at 比内层标注版本新时，version 取真实快照时间',
+    !!r && r.version === '2026-12-17T11:30:00+08:00' &&
+    r.labelVersion === '2026-12-16' && r.snapshotAt === '2026-12-17T11:30:00+08:00',
+    r ? JSON.stringify({ v: r.version, l: r.labelVersion, s: r.snapshotAt }) : 'rejected');
+
+  // 3m. Last-Modified 作为快照时间来源（信封无 version 且 at 旧）
+  const envOldAt = ENC.encryptJson({ version: '2026-12-16', domains: ['lm-new.com'] }, ENC.DEFAULT_PASS,
+    { file: 'whitelist.json', version: '' });
+  envOldAt.at = '2026-12-16T01:00:00.000Z';
+  resetRoute(function (u) {
+    if (u.indexOf('api.silverfoxblocker') >= 0) return { ok: false, status: 500, headers: {}, body: 'down' };
+    if (u.indexOf('raw.githubusercontent.com') >= 0) {
+      return { ok: true, status: 200, headers: { 'Last-Modified': 'Thu, 17 Dec 2026 03:00:00 GMT' }, body: envOldAt };
+    }
+    return { ok: false, status: 404, headers: {}, body: 'nope' };
+  });
+  r = null;
+  try { r = await api.fetch('white', '2026-12-17T08:00:00+08:00'); } catch (e) { r = null; }
+  t('设置页：Last-Modified 晚于信封 at 时取 Last-Modified',
+    !!r && r.version === '2026-12-17T03:00:00.000Z' && r.labelVersion === '2026-12-16',
+    r ? JSON.stringify({ v: r.version, l: r.labelVersion }) : 'rejected');
 
   // 3g. 状态行显示名单日期（刷新区）
   store.sfCloudWhite = ['a.com'];
@@ -397,6 +488,25 @@ function withMeta(obj, headers) {
   els.cloudListStatus.textContent = '';
   api.refreshStatus();
   t('设置页：状态行显示名单日期', /名单日期 2026-12-16/.test(els.cloudListStatus.textContent || ''), els.cloudListStatus.textContent);
+
+  // 3g2. 2026-12-17（改进3）：刷新后仍显示前序通道被拒提示与备用源
+  store.sfCloudListMeta.white.source = 'GitHub 镜像';
+  store.sfCloudListMeta.white.skipped = ['云端接口：名单日期 2026-12-16 早于上次更新的 2026-12-17，已拒绝写入'];
+  els.cloudListStatus.textContent = '';
+  api.refreshStatus();
+  const st = els.cloudListStatus.textContent || '';
+  t('设置页：刷新后状态行显示前序通道被拒原因与已改用来源',
+    /前序通道被拒/.test(st) && /云端接口：/.test(st) && /已改用 GitHub 镜像/.test(st), st);
+
+  // 3g3. 2026-12-17（改进4）：标注版本与快照时间日期不同 → 状态行同时显示
+  store.sfCloudListMeta.white.version = '2026-12-17T11:30:00+08:00';
+  store.sfCloudListMeta.white.labelVersion = '2026-12-16';
+  store.sfCloudListMeta.white.snapshotAt = '2026-12-17T11:30:00+08:00';
+  els.cloudListStatus.textContent = '';
+  api.refreshStatus();
+  const st2 = els.cloudListStatus.textContent || '';
+  t('设置页：标注版本与快照时间不同则分别显示（主日期为快照日）',
+    /白名单 2026-12-17（标注 2026-12-16 · 快照 2026-12-17）/.test(st2), st2);
 
   global.fetch = origFetch;
 
