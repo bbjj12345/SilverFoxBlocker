@@ -21,7 +21,19 @@
  *   manifest.json 的 content_scripts 与 background.js 的 importScripts 都已按此排序，
  *   tools/test-boot-order.js 会盯住这件事。
  *
- * 用法：node build/build.mjs
+ * 用法：
+ *   node build/build.mjs            # 构建并写盘
+ *   node build/build.mjs --check    # 只比对，不写盘：磁盘上的产物是否等于「从 src 重新构建」的结果
+ *
+ * 为什么有 --check（2026-12-06）：
+ *   以前的 tools/diff-iocs.js 拿「数据下沉前的 .bak 原件」和当前产物比，问的是「下沉时有没有漏搬」。
+ *   那个问题只有 12-01 那天有答案；之后每加一条数据都会红，而合法的源码增补与「直接手改产物」
+ *   在它眼里长得一模一样 —— 信噪比会一路掉到大家习惯性改基线。
+ *   这里换个问法：「产物 == 从源码重新构建的结果吗」。判据只有一条事实，两种错都能抓到：
+ *     · 手改产物（下次 build 会静默覆盖）→ 红
+ *     · 改了源码忘记重建（线上跑的是旧逻辑）→ 红
+ *   合法增补 + 重建 → 绿，且不需要维护任何基线。
+ *   ENTRIES / banner / esbuild 参数都复用本文件这一份，不另存一份产物清单。
  */
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -179,7 +191,17 @@ const banner = (e) => `/*
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */`;
 
+const CHECK = process.argv.includes('--check');
+
+/** 首个不同字节的下标 —— 只用来指路，判定严格看整块是否相等。 */
+function firstDiff(a, b) {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return i;
+  return n;
+}
+
 const t0 = Date.now();
+const drift = [];
 for (const e of ENTRIES) {
   const opts = {
     entryPoints: [path.join(ROOT, e.entry)],
@@ -201,7 +223,42 @@ for (const e of ENTRIES) {
   //   这里用「有才传」而不是给个占位名，是为了让「这个包不导出任何东西」在配置里一眼可见。
   if (e.globalName) opts.globalName = e.globalName;
   if (e.footer) opts.footer = { js: e.footer };
-  await esbuild.build(opts);
-  console.log(`built ${e.entry} → ${e.outfile} (${e.format || 'iife'})`);
+
+  if (!CHECK) {
+    await esbuild.build(opts);
+    console.log(`built ${e.entry} → ${e.outfile} (${e.format || 'iife'})`);
+    continue;
+  }
+
+  /* --check：同一份 opts 交给 esbuild，只是 write:false 拿到内存里的结果再与磁盘比。
+     走的是同一条构建路径（banner 里的版本号也一并在内），所以「改了 manifest 忘记重建」
+     同样会被抓到 —— 这正是 test-content-build 那条断言想守的东西。 */
+  const built = await esbuild.build({ ...opts, write: false });
+  const fresh = Buffer.from(built.outputFiles[0].contents);
+  let disk = null;
+  try { disk = readFileSync(opts.outfile); } catch { disk = null; }
+  if (!disk) {
+    drift.push({ out: e.outfile, why: '产物不存在（从未构建，或被删）' });
+    console.log(`  ✗ ${e.outfile} —— 产物不存在`);
+    continue;
+  }
+  if (Buffer.compare(fresh, disk) !== 0) {
+    const at = firstDiff(fresh, disk);
+    drift.push({ out: e.outfile, why: `磁盘 ${disk.length} 字节 / 重建 ${fresh.length} 字节，首个差异在第 ${at} 字节` });
+    console.log(`  ✗ ${e.outfile} —— 与重建结果不同（磁盘 ${disk.length} / 重建 ${fresh.length} 字节，差异起于 ${at}）`);
+    continue;
+  }
+  console.log(`  ✓ ${e.outfile}`);
 }
-console.log(`done in ${Date.now() - t0}ms`);
+
+if (!CHECK) {
+  console.log(`done in ${Date.now() - t0}ms`);
+} else if (!drift.length) {
+  console.log(`\n结果：${ENTRIES.length} 一致 / 0 漂移（检查模式，未写盘；${Date.now() - t0}ms）`);
+} else {
+  console.log(`\n结果：${ENTRIES.length - drift.length} 一致 / ${drift.length} 漂移（检查模式，未写盘）`);
+  for (const d of drift) console.log(`  · ${d.out} —— ${d.why}`);
+  console.log('\n处理：源码才是唯一真源 —— 改 src/** 后跑 node build/build.mjs 重建；');
+  console.log('      若差异来自「直接改产物」的修补，请把那条搬进 src/**（下次构建会覆盖产物，改动会丢）。');
+  process.exitCode = 1;
+}
