@@ -505,10 +505,21 @@ import { caches } from '../../kernel/cache-slots.js';
   function isKnownBad(hostname) {
     // 缓存 key 与判定输入统一小写：_memoHost 原本直接用入参做 key，
     //   大小写不同的同一主机名会各存一份，且通配无法命中（正则现已带 i，这里再统一下更稳）。
-    return _memoHost(_badCache, (hostname || '').toLowerCase(), (h) =>
-      _suffixHit(EXTRA_BAD_SET, h) || _wildBadHit(h.replace(WWW_RE, '')) || _suffixHit(BAD_SET, h) ||
-      // 2026-11-11：内置黑名单通配条目（云端通配在前，两者语义一致，来源不同）
-      _wildListHit(BAD_WILD, h.replace(WWW_RE, '')));
+    //
+    // ★ 2026-12-14 修 bug：这里过去只查黑名单、不查例外，于是同一域名出现两个相反结论 ——
+    //   页面级 resolveListTier 与下载级 _dlListTier 都先看例外（放行），
+    //   而 analyze()（以及所有直接调 isKnownBad 的入口）仍按黑名单给 100/danger。
+    //   现在按 resolveListTier 的同一顺序分层判定：
+    //     ① 云端例外 → 不是坏 ② 云端黑名单 → 坏 ③ 内置例外 → 不是坏 ④ 内置黑名单 → 坏
+    //   注：内置例外只推翻内置黑名单（这是 2026-11-23 定下的语义），所以它排在云端黑之后。
+    return _memoHost(_badCache, (hostname || '').toLowerCase(), (h) => {
+      if (isCloudException(h)) return false;
+      if (_suffixHit(EXTRA_BAD_SET, h) || _wildBadHit(h.replace(WWW_RE, ''))) return true;
+      if (isBuiltinException(h)) return false;
+      return _suffixHit(BAD_SET, h) ||
+        // 2026-11-11：内置黑名单通配条目（云端通配在前，两者语义一致，来源不同）
+        _wildListHit(BAD_WILD, h.replace(WWW_RE, ''));
+    });
   }
   // 本次命中是否来自云端名单（仅用于给出更准确的「依据」文案，不影响判定强度）
   function isCloudBad(hostname) {
@@ -711,9 +722,20 @@ import { caches } from '../../kernel/cache-slots.js';
   let _wildOfficialSkipped = [];    // 被护栏拒绝的白名单通配条目（诊断用，与黑名单同构）
   // 云端名单统一清洗：小写、去 www.、剔除含空格/斜杠/协议等明显不是域名的项
   // 带 reason 的版本：设置页要把「为什么这条没生效」讲清楚，只返回 '' 就只能报"无效"。
-  function _normCloudDomainEx(d) {
+  // ★ 2026-12-14（方案 C）：`opts.keepWww` —— 显式写了 `www.` 的条目**保留** www，不归一化。
+  //   语义差别（只在云端**例外**通道启用，白/黑名单保持旧行为）：
+  //     · 旧/默认：`www.foo.com` → `foo.com`，命中 foo.com 与**全部子域**（后缀语义）；
+  //     · keepWww：`www.foo.com` 原样入表，`_suffixHit` 又会剥 www，所以它最终只能做
+  //       「精确主机」匹配（见 EXTRA_EXCEPTION_HOST），**不**派生到 foo.com / a.foo.com。
+  //   为什么需要它：云端黑名单 `*.ijinshan.com` 会拦整族，而例外里写 `www.ijinshan.com`
+  //   过去会塌成 `ijinshan.com`，于是整族一起放行、通配黑名单形同虚设。
+  //   为什么只给例外通道：白名单/黑名单里写 www. 的历史本意是「整站」，改语义会让
+  //   上千条既有条目的覆盖面悄悄缩小（安全侧不该被一次语法改动牵动）。
+  function _normCloudDomainEx(d, opts) {
     if (typeof d !== 'string') return { value: '', reason: 'not-string' };
-    let v = d.trim().toLowerCase().replace(WWW_RE, '');
+    const rawLower = String(d).trim().toLowerCase();
+    const explicitWww = !!(opts && opts.keepWww) && rawLower.indexOf('www.') === 0;
+    let v = explicitWww ? rawLower : rawLower.replace(WWW_RE, '');
     if (!v) return { value: '', reason: 'empty' };
     if (v.length > 253) return { value: '', reason: 'too-long' };
     if (v.indexOf(' ') !== -1 || v.indexOf('/') !== -1 || v.indexOf('@') !== -1 || v.indexOf('..') !== -1) {
@@ -728,7 +750,7 @@ import { caches } from '../../kernel/cache-slots.js';
     // 2026-11-09：非 ASCII（中文等 IDN）统一转 punycode，否则永远匹配不上浏览器给的 hostname。
     const ascii = _toAsciiDomain(v);
     if (!ascii) return { value: '', reason: 'idn-in-wildcard' };
-    return { value: ascii, reason: '' };
+    return { value: ascii, reason: '', explicitWww: explicitWww };
   }
   // 说明：原先还有个 _normCloudDomain（只返回字符串）被 register / sanitize 共用，
   //   2026-11-09 支持路径条目后统一改走 _normCloudEntryEx（需同时拿到 host 与 path），
@@ -753,6 +775,12 @@ import { caches } from '../../kernel/cache-slots.js';
   //   但语义相反：命中它＝放行。优先级最高（可推翻云端黑名单），因此先用它过滤再判黑。
   //   数据来自云端 whitelist.json 的 exceptions 数组 → storage.local 的 sfCloudException。
   const EXTRA_EXCEPTION_SET = new Set();
+  // ★ 2026-12-14（方案 C）：例外里的「显式 www」条目 —— 精确主机表（不派生后缀）。
+  //   为什么不放 EXTRA_EXCEPTION_SET：`_suffixHit` 第一行会 `replace(WWW_RE,'')`，
+  //   存进去的 `www.foo.com` 永远只能被 `foo.com` 查到、反而匹配不上自己；
+  //   而一旦改成「先剥 www 再存」又会塌成后缀条目、放行整族（这正是要修的 bug）。
+  //   故单开一张精确表：只有主机名逐字相等才算命中。
+  const EXTRA_EXCEPTION_HOST = new Set();
   const EXTRA_EXCEPTION_WILD = _wildBag();
   const EXTRA_EXCEPTION_PATH = [];  // [{ src, host, path, re }]
   let _wildExceptionSkipped = [];
@@ -791,23 +819,30 @@ import { caches } from '../../kernel/cache-slots.js';
     if (p.indexOf('..') !== -1) return 'invalid-char';
     return '';
   }
-  // 统一入口：字符串 → { value, host, path, wild, reason }
+  // 统一入口：字符串 → { value, host, path, wild, exactHost, reason }
   //   value 是「会真正生效的写法」（主机名 + 路径），设置页按它落盘与计数。
   //   opts.allowWild === false（云端白名单）时，主机名含 * ? 直接判 wild-not-allowed。
+  //   opts.keepWww === true（仅云端例外）：显式 www 条目保留 www，并以 exactHost 标记
+  //     ——调用方据此把它放进「精确主机表」而非后缀表（方案 C，见 _normCloudDomainEx 注释）。
   function _normCloudEntryEx(d, opts) {
     const allowWild = !(opts && opts.allowWild === false);
-    if (typeof d !== 'string') return { value: '', host: '', path: '', wild: false, reason: 'not-string' };
+    if (typeof d !== 'string') return { value: '', host: '', path: '', wild: false, exactHost: false, reason: 'not-string' };
     const sp = _splitHostPath(d);
-    if (!sp.host) return { value: '', host: '', path: '', wild: false, reason: 'empty' };
-    const hostEx = _normCloudDomainEx(sp.host);   // 复用域名校验：IDN→punycode、削首尾点、长度、非法字符
-    if (!hostEx.value) return { value: '', host: '', path: '', wild: false, reason: hostEx.reason || 'invalid-char' };
+    if (!sp.host) return { value: '', host: '', path: '', wild: false, exactHost: false, reason: 'empty' };
+    const hostEx = _normCloudDomainEx(sp.host, opts);   // 复用域名校验：IDN→punycode、削首尾点、长度、非法字符
+    if (!hostEx.value) return { value: '', host: '', path: '', wild: false, exactHost: false, reason: hostEx.reason || 'invalid-char' };
     if (sp.path) {
       const r = _pathReason(sp.path);
-      if (r) return { value: '', host: '', path: '', wild: false, reason: r };
+      if (r) return { value: '', host: '', path: '', wild: false, exactHost: false, reason: r };
     }
     const wild = hostEx.value.indexOf('*') !== -1 || hostEx.value.indexOf('?') !== -1;
-    if (wild && !allowWild) return { value: '', host: '', path: '', wild: true, reason: 'wild-not-allowed' };
-    return { value: hostEx.value + sp.path, host: hostEx.value, path: sp.path, wild: wild, reason: '' };
+    if (wild && !allowWild) return { value: '', host: '', path: '', wild: true, exactHost: false, reason: 'wild-not-allowed' };
+    return {
+      value: hostEx.value + sp.path, host: hostEx.value, path: sp.path, wild: wild,
+      // 带通配时「精确」没有意义（`www.*.foo.com` 仍是模式），一律交回原通配流程
+      exactHost: !!hostEx.explicitWww && !wild,
+      reason: ''
+    };
   }
 
   // 主机名后缀命中（与 _suffixHit 同一语义，单条目版）
@@ -832,7 +867,17 @@ import { caches } from '../../kernel/cache-slots.js';
       const u = new URL(s);
       // pathname 统一小写：名单条目在 _splitHostPath 里已小写，这里不统一就会出现
       //   同一份名单「域名认大小写、路径不认」的偶发不命中（与通配符补 'i' 标志同因）。
-      return { host: u.hostname.toLowerCase().replace(WWW_RE, ''), path: (u.pathname || '/').toLowerCase() };
+      //
+      // ★ 2026-12-14：主机名**保真**（不再预先剥 www），另给一份 hostNoWww 兜底。
+      //   原因：例外里的显式 www 条目是精确主机（方案 C），预先把 `www.foo.com` 剥成
+      //   `foo.com` 就再也对不上那条路径规则（实测 `www.x.test/ok` 永不命中）。
+      //   两版都试 ⇒ 白/黑名单的旧后缀语义完全不变（`_hostHit('www.foo.com','foo.com')` 本就命中）。
+      const hn = u.hostname.toLowerCase();
+      return {
+        host: hn,
+        hostNoWww: hn.replace(WWW_RE, ''),
+        path: (u.pathname || '/').toLowerCase()
+      };
     } catch (e) { return null; }
   }
 
@@ -844,7 +889,9 @@ import { caches } from '../../kernel/cache-slots.js';
     if (!u) return '';
     for (let i = 0; i < EXTRA_OFFICIAL_PATH.length; i++) {
       const r = EXTRA_OFFICIAL_PATH[i];
-      const hostOk = r.re ? r.re.test(u.host) : _hostHit(u.host, r.host);
+      const hostOk = r.re
+        ? (r.re.test(u.host) || r.re.test(u.hostNoWww))
+        : (_hostHit(u.host, r.host) || _hostHit(u.hostNoWww, r.host));
       if (hostOk && _pathPrefixHit(u.path, r.path)) return r.src;
     }
     return '';
@@ -858,7 +905,9 @@ import { caches } from '../../kernel/cache-slots.js';
     if (!u) return '';
     for (let i = 0; i < EXTRA_BAD_PATH.length; i++) {
       const r = EXTRA_BAD_PATH[i];
-      const hostOk = r.re ? r.re.test(u.host) : _hostHit(u.host, r.host);
+      const hostOk = r.re
+        ? (r.re.test(u.host) || r.re.test(u.hostNoWww))
+        : (_hostHit(u.host, r.host) || _hostHit(u.hostNoWww, r.host));
       if (hostOk && _pathPrefixHit(u.path, r.path)) return r.src;
     }
     return '';
@@ -993,16 +1042,20 @@ import { caches } from '../../kernel/cache-slots.js';
   function registerCloudException(arr, opts) {
     const replace = !!(opts && opts.replace);
     const pol = wildPolicyOf('cloudException');
-    const before = EXTRA_EXCEPTION_SET.size + EXTRA_EXCEPTION_WILD.items.length + EXTRA_EXCEPTION_PATH.length;
+    const before = EXTRA_EXCEPTION_SET.size + EXTRA_EXCEPTION_HOST.size +
+      EXTRA_EXCEPTION_WILD.items.length + EXTRA_EXCEPTION_PATH.length;
     const skipped = [];
     if (replace) {
       EXTRA_EXCEPTION_SET.clear();
+      EXTRA_EXCEPTION_HOST.clear();
       _wildBagClear(EXTRA_EXCEPTION_WILD);
       EXTRA_EXCEPTION_PATH.length = 0;
     }
     if (Array.isArray(arr)) {
       for (const d of arr) {
-        const ex = _normCloudEntryEx(d, { allowWild: true });
+        // keepWww：例外通道里显式写的 `www.` 只放行这一个主机（方案 C）——
+        //   否则 `*.ijinshan.com` 这类通配黑名单会被一条 www 例外整族放行。
+        const ex = _normCloudEntryEx(d, { allowWild: true, keepWww: true });
         if (!ex.value) {
           if (typeof d === 'string' && /[*?]/.test(d)) skipped.push(d.trim());
           continue;
@@ -1029,11 +1082,14 @@ import { caches } from '../../kernel/cache-slots.js';
           _wildBagAdd(EXTRA_EXCEPTION_WILD, c.value, c.re);
           continue;
         }
+        // 显式 www（无通配、无路径）→ 精确主机表；其余照旧进后缀表
+        if (ex.exactHost) { EXTRA_EXCEPTION_HOST.add(ex.host); continue; }
         EXTRA_EXCEPTION_SET.add(ex.host);
       }
     }
     _wildExceptionSkipped = skipped;
-    const after = EXTRA_EXCEPTION_SET.size + EXTRA_EXCEPTION_WILD.items.length + EXTRA_EXCEPTION_PATH.length;
+    const after = EXTRA_EXCEPTION_SET.size + EXTRA_EXCEPTION_HOST.size +
+      EXTRA_EXCEPTION_WILD.items.length + EXTRA_EXCEPTION_PATH.length;
     const added = replace ? after : after - before;
     // 例外变化会让「已判危 / 已判安全」的缓存结论过期，统一清空（成本极低，只在同步时发生）。
     if (replace || after !== before) {
@@ -1044,9 +1100,14 @@ import { caches } from '../../kernel/cache-slots.js';
   }
 
   // 云端例外：整站命中（主机名/通配），返回 true/false
+  //   ★ 2026-12-14：先查精确主机表（显式 www 的例外），再走既有的后缀/通配路径。
+  //     顺序不能反：`www.ijinshan.com` 若先被 `_suffixHit` 剥成 `ijinshan.com`，
+  //     就失去了「只放行这一台主机」的区分度。
   function isCloudException(hostname) {
-    const h = (hostname || '').toLowerCase().replace(WWW_RE, '');
-    if (!h) return false;
+    const raw = (hostname || '').toLowerCase();
+    if (!raw) return false;
+    if (EXTRA_EXCEPTION_HOST.has(raw)) return true;
+    const h = raw.replace(WWW_RE, '');
     return _suffixHit(EXTRA_EXCEPTION_SET, h) || _wildListHit(EXTRA_EXCEPTION_WILD, h);
   }
   // 云端例外：路径条目命中（返回条目原文，未命中返回 ''）。与云端黑/白的路径条目同一语义。
@@ -1056,7 +1117,9 @@ import { caches } from '../../kernel/cache-slots.js';
     if (!u) return '';
     for (let i = 0; i < EXTRA_EXCEPTION_PATH.length; i++) {
       const r = EXTRA_EXCEPTION_PATH[i];
-      const hostOk = r.re ? r.re.test(u.host) : _hostHit(u.host, r.host);
+      const hostOk = r.re
+        ? (r.re.test(u.host) || r.re.test(u.hostNoWww))
+        : (_hostHit(u.host, r.host) || _hostHit(u.hostNoWww, r.host));
       if (hostOk && _pathPrefixHit(u.path, r.path)) return r.src;
     }
     return '';
@@ -1078,10 +1141,14 @@ import { caches } from '../../kernel/cache-slots.js';
   //   为什么云端例外最高：它是作者下发的最终意志，也是「云端通配误伤」的唯一热修手段。
   //   为什么用户例外排在两级黑名单之后：否则钓鱼站只要诱导用户点一次「信任」就能突破云端防线。
   function resolveListTier(host, url, settings, extraOfficial) {
-    const h = (host || '').toLowerCase().replace(WWW_RE, '');
+    // ★ 2026-12-14：例外判定要用**未剥 www** 的主机名 —— 显式 www 例外是精确主机条目，
+    //   先剥成 `ijinshan.com` 就再也对不上 `www.ijinshan.com`，整族会被放走。
+    //   其余各档仍用剥 www 的 h（与既有语义一致，改动面最小）。
+    const rawHost = (host || '').toLowerCase();
+    const h = rawHost.replace(WWW_RE, '');
     const s = settings || {};
     // ① 云端例外
-    if ((url && matchCloudExceptionUrl(url)) || isCloudException(h)) return { kind: 'exc', key: 'cloudException' };
+    if ((url && matchCloudExceptionUrl(url)) || isCloudException(rawHost)) return { kind: 'exc', key: 'cloudException' };
     // ② 云端黑名单
     if (url && matchCloudBadUrl(url)) return { kind: 'bad', key: 'cloudBlackPath' };
     if (isCloudBad(h)) return { kind: 'bad', key: 'cloudBlack' };
@@ -1192,6 +1259,7 @@ export {
   EXTRA_OFFICIAL_PATH,
   EXTRA_BAD_PATH,
   EXTRA_EXCEPTION_SET,
+  EXTRA_EXCEPTION_HOST,
   EXTRA_EXCEPTION_WILD,
   EXTRA_EXCEPTION_PATH,
   _wildExceptionSkipped,

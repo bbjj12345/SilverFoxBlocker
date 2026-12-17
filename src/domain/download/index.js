@@ -14,7 +14,7 @@ import { createGestureModel } from './gesture.js';
 import { createAuthModel } from './auth-model.js';
 import { createSiteRegistry } from './site-first.js';
 import { createAnalysisGate } from './analysis-gate.js';
-import { hostOf, originOfUrl, fileOfUrl } from './url.js';
+import { hostOf, originOfUrl, fileOfUrl, isLowRiskAsset } from './url.js';
 import { judgeAutoDownload, AUTO_ACTION } from './auto-guard.js';
 import { judgeMainDownload, judgeSourceStage, MAIN_ACTION } from './main-guard.js';
 import {
@@ -41,7 +41,7 @@ export function createDownloadPolicy(opts) {
 // 4.2 补齐：闸门状态机工厂。它与上面三个模型零 import，只是并列导出，
 // 由编排层 background.js 单独装配（状态对象与副作用仍留在编排层）。
 export { createAnalysisGate };
-export { hostOf, originOfUrl, fileOfUrl };
+export { hostOf, originOfUrl, fileOfUrl, isLowRiskAsset };
 
 // 5.6：拦截「决策」与「动作」拆开。这两个模块只产判决（放行/拦截/询问 + 理由），
 //   暂停、取消、发消息、记账、统计全部留在编排层 —— 删掉它们，动作侧只是少一次调用。

@@ -51,6 +51,17 @@ export function judgeAutoDownload(f) {
 
   // ① 非高危文件：分析期仍「默认拒绝」，其余沿用旧规则
   if (!f.highRisk) {
+    /* ★ 2026-12-15：低危静态资源（图片/音视频/字体）直接放行 —— 排在分析期之前。
+       原因：右键「图片 → 另存为」是浏览器 UI 保存，从右键到落盘隔着系统保存对话框，
+       一定超过手势窗口（4s / 1.5s），旧判据把它当「页面自己开始的静默下载」，
+       于是壁纸/素材被反复拦、还计入「拦截下载」。
+       assetSave 由编排层算（先排除 exec/archive/网盘等高危，再判扩展名/mime），
+       本层只认事实，不自己判文件类型 —— 判定口径仍只有一处。
+       旧代码（保留对照）：
+         if (f.enabledGlobal && f.analyzing && !f.strongGesture) return BLOCK('analysis');
+         if (!f.enabledGlobal || !f.autoDownloadGuard) return SKIP;
+         if (!f.gesture && !f.blProtected) return BLOCK('auto'); */
+    if (f.assetSave) return { action: AUTO_ACTION.SKIP, reason: 'asset', siteKey: siteKey };
     if (f.enabledGlobal && f.analyzing && !f.strongGesture) {
       return { action: AUTO_ACTION.BLOCK, reason: 'analysis', siteKey: siteKey };
     }

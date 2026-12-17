@@ -12,6 +12,8 @@ import { M, joinM, catM } from '../../i18n/message.js';
 import { currentLang, isEnglish } from '../../i18n/lang.js';
 import { _CACHE_MISS, _lruGet, _lruPut, _memoHost } from '../../kernel/lru.js';
 import { caches } from '../../kernel/cache-slots.js';
+// 2026-12-14：名单早退要在「例外 vs 黑名单（含路径级）」上采用与 resolveListTier 相同的顺序，
+//   因此这里多引一个 isCloudException（注：注释写在 import 块外——check-imports 不解析块内注释）
 import {
   listReason,
   _wildListHit,
@@ -24,6 +26,7 @@ import {
   _suffixHit,
   isKnownBad,
   isCloudBad,
+  isCloudException,
   isCloudOfficial,
   matchCloudWhiteUrl,
   matchCloudBadUrl,
@@ -203,6 +206,10 @@ import {
       while (at !== -1) {
         // 内置表是普通对象（Object.create(null)），云端表是 Map —— 两种容器都要能取
         if (_correctBoundaryOk(h, at, token)) {
+          // ★ 2026-12-14：词根型品牌词（tuba）在官网表里也必须「带限定词」才算命中，
+          //   否则 tubatu.com（土巴兔）被别的原因拦下时，按钮会把用户送去 tbtool.cn。
+          //   判据与检测链路完全同一处（_rootQualifiedOK），不另写一套。
+          if (_BRAND_ROOTS.has(token) && !_rootQualifiedOK(h, token)) { at = h.indexOf(token, at + 1); continue; }
           const entry = (typeof map.get === 'function') ? map.get(token) : map[token];
           return { brand: token, entry: entry };
         }
@@ -763,6 +770,10 @@ import {
     // 否则 adguard.info 这类品牌方备用域名会因「派生词命中」被判仿冒（2026-10-30 治理）。
     const known = _BRAND_LABEL_SET.has(sld) || (_SPOOF_KW_SET.has(sld) && sld.length >= 4);
     if (!known) return null;
+    // ★ 2026-12-14：本表品牌只持有一个官网，同 SLD 的其它后缀是抢注而非「备用域」。
+    //   放行会让 tbtool.com / tbtool.net 直接漏检（实测），因此不进入自持豁免。
+    //   官方域名本身在此之前就被 _spoofExempt 的 OFFICIAL_SET 放走了，不受影响。
+    if (_SOLE_DOMAIN_BRANDS.has(sld)) return null;
     if (!_isReputableSuffix(suffix)) return null;
     let needIcp = false;
     if (_isCnFamilySuffix(suffix)) {
@@ -879,13 +890,46 @@ import {
   // 仿冒词库的 Set 视图：供 detectSpoof 做 O(1) 的「SLD 是否等于某品牌词」判定
   // （2026-10-30：品牌方自有域名豁免需要与仿冒词库同源）。
   const _SPOOF_KW_SET = new Set(SPOOF_KEYWORDS);
+  // ============ 词根型品牌词（2026-12-14）============
+  // 数据在 data/brands.js 的 BRAND_ROOT_QUALIFIERS：`{ 词根: [限定词…] }`。
+  // 语义（与数据侧注释一致）：词根**单独不构成仿冒证据**，只有「词根 + 限定词」才算。
+  //   tuba.com / tubatu.com（土巴兔）/ tubemate.net —— 一律放过；
+  //   tubapro / tubaapp / tubatool / tubatoolbox / tubaw —— 判仿冒。
+  // 为什么不能靠「通用词闸门」（BRAND_GENERIC_WORDS）解决：那个表是「一律不参与判定」，
+  //   而这里要的是「参与判定但必须是拼接形态」，是两套语义，混用会把真仿冒一起放掉。
+  const _QUAL_RULES = (() => {
+    const src = (DATA.BRAND_QUALIFIER_RULES && typeof DATA.BRAND_QUALIFIER_RULES === 'object')
+      ? DATA.BRAND_QUALIFIER_RULES : {};
+    const out = { roots: new Map(), tails: new Map() };
+    for (const k of Object.keys(src)) {
+      const v = src[k] || {};
+      const quals = (Array.isArray(v.quals) ? v.quals : [])
+        .map(q => String(q).toLowerCase()).filter(Boolean)
+        .sort((a, b) => b.length - a.length);   // 最长优先，gongjuxiang 先于 gongju
+      if (!k || !quals.length) continue;
+      // bare:'none' ⇒ 词根（裸用不算仿冒）；其余（含缺省）⇒ 完整品牌词（裸用照常算仿冒）
+      (v.bare === 'none' ? out.roots : out.tails).set(String(k).toLowerCase(), quals);
+    }
+    return out;
+  })();
+  const _BRAND_ROOTS = _QUAL_RULES.roots;
+  const _BRAND_TAILS = _QUAL_RULES.tails;
+  // 「单一官网」品牌：同 SLD 的其它后缀不再算品牌方自有站点（见 data/brands.js）
+  const _SOLE_DOMAIN_BRANDS = new Set(
+    (Array.isArray(DATA.BRAND_SOLE_DOMAINS) ? DATA.BRAND_SOLE_DOMAINS : [])
+      .map(x => String(x).toLowerCase()).filter(Boolean)
+  );
+
   // 编辑距离 typo 检测只处理「手工精选」品牌词（长度 ≥5），【不含】从官方域自动派生的词：
   // 派生词含 gmail/outlook 等常见词，会对 mail/login 等常见标签产生编辑距离 1 的误判
   // （mail ↔ gmail），造成海量误报。派生词的仿冒防护由「段匹配 + 子串（含形近归一化）」覆盖，
   // 已足够拦截 go0gle/amaz0n 等形近仿冒。
   // ⚠️ 2026-10-29：同样过滤通用词（office365 之类**产品名**保留，它们确属可仿冒品牌）。
+  // ★ 2026-12-14：再剔除「词根型」品牌词（tuba）—— 编辑距离分支对 4~5 字符的常用词根
+  //   毫无约束力（tuba ↔ tubu / tubas 全在距离 1 内），词根只准走限定词规则。
   const SPOOF_KEYWORDS_LONG = (DATA.BRAND_KEYWORDS || [])
-    .map(k => k.toLowerCase()).filter(k => k.length >= 5 && !_isGenericBrandWord(k));
+    .map(k => k.toLowerCase()).filter(k => k.length >= 5 && !_isGenericBrandWord(k) && !_BRAND_ROOTS.has(k));
+
 
   // ============ 通用词品牌：只保留「官方域整串嵌入」这一条规则============
   // 通用词（live / tool / code / book / china …）没有专有性：出现在域名主干里完全合法，
@@ -938,6 +982,58 @@ import {
       }
     }
     return rem.replace(/^[.\-_]+/, '').replace(/[.\-_]+$/, '');
+  }
+  // ============ 词根型品牌词的「限定词」判定（2026-12-14）============
+  // 与 _substrSpoofOK 并列的第二种判据，两者不互相调用：
+  //   _substrSpoofOK    —— 完整品牌词（tbtool）：去掉品牌词后剩数字/词缀即可；
+  //   _rootQualifiedOK  —— 词根（tuba）：去掉词根后必须是「限定词拼接 + 数字」，且不允许为空。
+  //     ⚠️ 「为空」正是两者的关键差别：裸词根（tuba.com）不是仿冒证据，
+  //        而完整品牌词裸用（tbtool.com）本身就是抢注 —— 语义不同，不能共用一条函数。
+  // 限定词拼接用「最长优先」的贪心切分：gongjuxiang = gongju + xiang 不会因为先吃到 gongju 就失败，
+  //   因为表里同时有 gongjuxiang（11 字符）与 gongju（6 字符），长词先匹配即成功。
+  //   切不动（tubatu → tu / tubemate → mate / tuba.com 的空串）一律返回 false，宁可漏也不误伤。
+  function _qualJoinedOK(rem, quals) {
+    let s = String(rem || '').toLowerCase().replace(/[-_]/g, '');
+    s = s.replace(/[0-9]+/g, '');            // 数字只是版本号 / 年份，不影响判定
+    if (!s) return false;                    // 裸词根 → 不是仿冒证据
+    let guard = 0;
+    while (s && guard++ < 8) {               // 限定词最多 8 段，防止拼接过长时死循环
+      let hit = '';
+      for (let i = 0; i < quals.length; i++) {
+        if (s.indexOf(quals[i]) === 0) { hit = quals[i]; break; }
+      }
+      if (!hit) return false;
+      s = s.slice(hit.length);
+    }
+    return s === '';
+  }
+  // text 可以是单个域名标签，也可以是完整主机名（官网表解析传的是主机名）。
+  // 左侧只接受「标签开头」或「-/_ 分隔」—— 与品牌词子串判定的边界口径保持一致，
+  // 避免 stubapro（前面粘了别的词）被当成 tuba 的仿冒。
+  function _rootQualifiedOK(text, kw) {
+    const quals = _BRAND_ROOTS.get(kw) || _BRAND_TAILS.get(kw);
+    if (!quals || !text || !kw) return false;
+    const labels = String(text).toLowerCase().split('.');
+    for (let i = 0; i < labels.length; i++) {
+      const lb = labels[i];
+      let at = lb.indexOf(kw);
+      while (at !== -1) {
+        const left = at === 0 ? '' : lb.charAt(at - 1);
+        if (at === 0 || left === '-' || left === '_') {
+          const rem = lb.slice(0, at) + lb.slice(at + kw.length);
+          if (_qualJoinedOK(rem, quals)) return true;
+        }
+        at = lb.indexOf(kw, at + 1);
+      }
+    }
+    return false;
+  }
+  // 子串类分支的统一入口：词根走限定词判据，其余品牌词走原来的「去掉品牌词剩词缀」判据。
+  function _kwSubstrOK(label, kw) {
+    if (_BRAND_ROOTS.has(kw)) return _rootQualifiedOK(label, kw);
+    // 完整品牌词：原判据（去掉品牌词剩数字/通用词缀）**或**本品牌的限定词拼接
+    //   —— 后者只为补漏（tbtoolbox / tbtoolxz），不改变原有命中面。
+    return _substrSpoofOK(label, kw) || _rootQualifiedOK(label, kw);
   }
   function _substrSpoofOK(label, kw) {
     if (!label || !kw) return false;
@@ -1186,17 +1282,20 @@ import {
       //   命中后只是**跳过本条品牌词**，其余品牌词与 B/C/D/E 各分支照常跑，不是整条规则弃权。
       if (cnt > 0) {
         const _bareAbbr = labels.length === 1 && labels[0] === kw && _GENERIC_ABBR.has(kw);
-        if (!_bareAbbr) return { brand: kw, matchType: 'seg',
+        // ★ 2026-12-14：词根型品牌词（tuba）跳过本段 —— 整段等于词根本身
+        //   （tuba.com）不构成「这是该品牌」的证据，释义见 _rootQualifiedOK 的注释。
+        if (!_bareAbbr && !_BRAND_ROOTS.has(kw)) return { brand: kw, matchType: 'seg',
           detail: M('SPOOF_SPOOF_EXACT', { p0: kw }) };
       }
       // B. 子串包含（kw≥4）—— 加「词边界」护栏，避免品牌词埋在更长语义标签里被误判
       if (kw.length >= 4 && labelsJoined.includes(kw)) {
         for (const label of labels)
-          if (label.includes(kw) && _substrSpoofOK(label, kw))
+          if (label.includes(kw) && _kwSubstrOK(label, kw))
             return { brand: kw, matchType: 'substr', detail: M('SPOOF_ECT_SPOOF_12', { p0: label, p1: kw }) };
       }
       // C. 关键词堆叠（cnt 已由查表得出；cnt>0 已在 A 处返回，此处仅保留原判定语义）
-      if (cnt >= 3) return { brand: kw, matchType: 'stack', detail: M('SPOOF_ECT_SPOOF_11', { p0: kw, p1: cnt }) };
+      if (cnt >= 3 && !_BRAND_ROOTS.has(kw))
+        return { brand: kw, matchType: 'stack', detail: M('SPOOF_ECT_SPOOF_11', { p0: kw, p1: cnt }) };
     }
 
     // D. 约束编辑距离（kw≥5, dist 1-2, 长度差≤2）+ LCP/LCS 护栏
@@ -1245,7 +1344,7 @@ import {
       // 长度先筛一遍：等长是判据的一半，长度不在标签集合里的品牌词根本不用比。
       const _lens = new Set(labels.map(l => l.length));
       for (const kw of SPOOF_KEYWORDS) {
-        if (kw.length < 5 || !_lens.has(kw.length)) continue;
+        if (kw.length < 5 || _BRAND_ROOTS.has(kw) || !_lens.has(kw.length)) continue;
         for (const label of labels) {
           if (label.length !== kw.length) continue;
           const hits = _digitLetterHits(label, kw);
@@ -1268,7 +1367,7 @@ import {
       for (const kw of SPOOF_KEYWORDS) {
         if (!dhJoined.includes(kw)) continue;   // 快速否定，语义等价
         for (const label of dhLabels)
-          if (label.includes(kw) && _substrSpoofOK(label, kw))
+          if (label.includes(kw) && _kwSubstrOK(label, kw))
             return { brand: kw, matchType: 'dehyphen', detail: M('SPOOF_ECT_SPOOF_08', { p0: label, p1: kw }) };
       }
     }
@@ -1665,10 +1764,39 @@ import {
   //   · 以后要加开销更大的 C 线，只需在末尾追加一级，调用方与评分体系都不用动。
   // tier 只影响文案与 soft 标记：非 basic 一律 soft，不参与 STRONG 组合升级，
   //   否则单条「近似拼写」就能判死（webchat / deepseeker 这类英文词撞车会立刻变成误拦）。
+  /**
+   * 2026-12-14：域名仿冒的「基础分」60 → 78（只针对**非 .cn、且页面与权威库都没有备案佐证**的站）。
+   *
+   * 为什么要做这个等值替换：旧实现里这类站除了 60 分仿冒，还会被「缺备案号」再扣 18 分 ——
+   *   因为 detIcpMissing 把「已判仿冒」也算成「中国语境」。而 ICP 备案是 **.cn 域名**的法定要求，
+   *   境外域名（.com/.net/…）本来就不需要备案；对 app-vivaldi.com 这种全英文的境外品牌站
+   *   说「疑似面向国内用户、没有备案号」是事实错误（用户实测反馈）。
+   *
+   * 现在「缺备案号」收窄成只对 .cn 生效（见 detIcpMissing）。如果直接把那 18 分丢掉，
+   *   纯域名仿冒的站会从 78 掉到 60 —— 低于危险线 72，「仅仿冒、其他信号都弱」的页面会
+   *   从「警告浮层」掉成「仅提示」，判定分档会漂。所以把 18 分并进仿冒本身：
+   *   总分与改动前**逐点相等**，但理由只剩一条，也不会再对境外站提备案要求。
+   *
+   * 返回 60 的三种情况（都与旧口径严格对齐，保证分数不变）：
+   *   · 页面自己展示了备案号 / 公安备案 / 备案查询入口 → 旧实现的 ICP 维度不加分；
+   *   · 权威备案库确认确有备案（理论上 getSpoof 已被豁免，兜底保留）；
+   *   · .cn 域名 → 仍由「缺备案号」那条单独 +18（法定要求，文案也改成只说 .cn）。
+   */
+  function _spoofBaseWeight(data) {
+    const icp = (data && data.icp) || {};
+    if (icp.hasIcpNumber || icp.hasGovIcp || icp.hasBeianLink) return 60;
+    if (_hasVerifiedIcp(data)) return 60;
+    const h = ((data && data.hostname) || '').toLowerCase();
+    if (h.endsWith('.cn')) return 60;
+    return 78;
+  }
+
   function getBrandSignal(data) {
     // ---- 第 1 级：basic（查表 O(段数)，仅少量编辑距离）----
     const s = getSpoof(data);
-    if (s) return { tier: 'basic', weight: 60, brand: s.brand, matchType: s.matchType, detail: s.detail };
+    // 旧：weight 固定 60（另由「缺备案号」补 18，见 _spoofBaseWeight 的注释）
+    // if (s) return { tier: 'basic', weight: 60, brand: s.brand, matchType: s.matchType, detail: s.detail };
+    if (s) return { tier: 'basic', weight: _spoofBaseWeight(data), brand: s.brand, matchType: s.matchType, detail: s.detail };
     // 权威备案库确认有备案 → 第 2/3 级同样不跑（与 basic 的 ICP 联动口径一致）
     if (_hasVerifiedIcp(data)) return null;
     // ---- 第 2/3 级：隐藏分支（host 级缓存；首次计算含 token 矩阵）----
@@ -1704,8 +1832,18 @@ import {
     // 新：统一取最高置信度的信号（basic 60 / variant 45 / embed 30），只产出一条理由。
     const sig = getBrandSignal(data);
     if (!sig) return mk(false, 0, M('LBL_SPOOF'), '');
+    /* 2026-12-14：非 .cn 的仿冒站按 78 分计（18 分是从「缺备案号」并过来的），
+       依据后面补一句「未找到备案佐证」，让加分的来源看得见 —— 否则用户只看到 60 分的解释、
+       分数却是 78，会以为算错了。 */
+    /* ⚠️ sig.detail 有时是**消息对象**（branddomain 那条走 M()），不是字符串 ——
+       无条件 `+` 会把它变成 "[object Object]"（2026-12-14 差分当场抓到）。
+       只有「基础级 + 78 分」这一种才追加后缀，且必须确认 detail 是字符串。 */
+    const _needNoIcp = (sig.tier === 'basic' && sig.weight > 60);
+    const _detail = (!_needNoIcp)
+      ? sig.detail
+      : (typeof sig.detail === 'string' ? sig.detail + M('SPOOF_NOICP_SUFFIX') : sig.detail);
     const r = mk(true, sig.weight,
-      sig.tier === 'basic' ? M('LBL_SPOOF') : M('LBL_SPOOF_VARIANT'), sig.detail);
+      sig.tier === 'basic' ? M('LBL_SPOOF') : M('LBL_SPOOF_VARIANT'), _detail);
     if (sig.tier !== 'basic') r.soft = true;
     return r;
   }
@@ -1723,12 +1861,20 @@ import {
     //   而品牌官方站的身份已由域名本身证明，故该维度直接弃权。
     if (_isBrandSelfSiteData(data)) return mk(false, 0, M('LBL_ICP_MISSING'), '');
     const isCn = (data.hostname || '').toLowerCase().endsWith('.cn');
+    /* ★ 2026-12-14：本条**只对 .cn 说话**。
+       旧（把「品牌仿冒」也算成中国语境 → 对境外仿冒站再扣 18 分，文案还写成「疑似面向国内用户」）：
     // 品牌仿冒（如 m1-update-secure.com 这类仿小米但非 .cn 的站）仍需 ICP 维度兜底
     const spoof = getSpoof(data);
     // 中国语境判定收紧为「.cn 域名」或「品牌仿冒」——ICP 备案是 .cn 的法定要求，
     // 不再对「仅含中文内容的 .com 官网」误扣（如 mi.com / samsung.com 中文页），根治整类官方站误判。
     const chineseContext = isCn || !!spoof;
     if (!chineseContext) return mk(false, 0, M('LBL_ICP_MISSING'), '');
+       新：ICP 备案是**境内注册域名（.cn）**的法定要求；境外域名本来就不需要备案，
+       不备案不构成任何证据。判定「面向谁」这件事代码里从来没有依据（页面语言、服务器位置
+       都不参与），所以必须把口径收回到「域名后缀」这一个可验证的事实上。
+       非 .cn 的仿冒站那 18 分已并进「域名仿冒」权重（见 _spoofBaseWeight），
+       总分不变、理由不再重复，也不会对英文国际站说「面向国内用户」。 */
+    if (!isCn) return mk(false, 0, M('LBL_ICP_MISSING'), '');
     if (icp.hasIcpNumber) return mk(false, 0, M('LBL_ICP_MISSING'), '');
     // 公网安备 / 公安局备案 / 联网备案 同样属于合规备案资质（高考志愿填报等正规 .cn 站常挂公安备案
     // 而非工信部 ICP 号），命中即视为合规，不再误扣「缺备案号」。
@@ -3063,8 +3209,18 @@ import {
       detail: M('DOM_SUSPICIOUS_TLD_11', { p0: prev.score, p1: next.score, p2: delta >= 0 ? '+' : '', p3: delta, p4: prev.level }),
       weight: 0
     };
-    adjusted.rawReasons = (next.rawReasons || next.reasons || []).concat([held]);
-    adjusted.reasons = next.reasons || [];
+    /* ★ 2026-12-14：结论退回上一等级时，**理由必须跟着退回**。
+       旧实现 `adjusted.reasons = next.reasons` 把进来的理由原样留下 —— 于是刚算出的
+       「组合信号升级…判定为具有较高风险」（combo 标记）会留在界面上，而等级已经退回安全，
+       卡片变成「34 分 / 保持警惕」却写着「具有较高风险」。
+       现在：① 带 combo 标记的那条一律剔除（它属于被否决的那次结论）；
+             ② 「判定维持」这条同时进 reasons（旧实现只进 rawReasons，界面根本看不到解释）。
+       两条合起来 = 你看到等级、分数、理由说的是同一件事。 */
+    const _keep = function (arr) {
+      return (arr || []).filter(function (r) { return !(r && r.combo); });
+    };
+    adjusted.rawReasons = _keep(next.rawReasons || next.reasons).concat([held]);
+    adjusted.reasons = _keep(next.reasons).concat([held]);
     return adjusted;
   }
 
@@ -3159,6 +3315,18 @@ import {
       };
     }
 
+    // ---- 云端例外早退（2026-12-14）----
+    // 例外是名单体系的最高优先级（见 resolveListTier），但 analyze() 过去只让 isKnownBad
+    // 绕过黑名单、随后继续往下评分：一个「被例外放行、却不在任何白名单里」的域名会算出一个
+    // 分数，与页面级结论（exc → 放行）相反。这里提前返回，归因也写云端例外本身。
+    if (isCloudException(data.hostname)) {
+      return {
+        score: 0, level: 'safe', detected: false, official: true, spoof: null, skip: 'cloudException',
+        reasons: [listReason('cloudException', 0)],
+        features: {}, threshold: danger
+      };
+    }
+
     // ---- 已知木马投递站硬拦截（内置 / 云端黑名单，永不豁免，强制 danger）----
     // ★ 2026-11-09 定版优先级：**任意黑名单 > 任意白名单**（宁可杀错，不可放过）。
     //   本函数必须把黑名单放在官方/白名单早期退出**之前**，否则直接调用 analyze() 时
@@ -3167,6 +3335,7 @@ import {
     //   还要看当前页面 URL 是否命中路径条目（例如 bad-site.top/pay/ 只拦那个子路径）。
     //   路径条目与普通黑名单强度完全一致：命中即强制 danger，且不被任何白名单豁免。
     const _pageUrl = data.url || (typeof location !== 'undefined' && location ? location.href : '');
+    // 云端例外已在上面早退，所以这里不必再为「例外 vs 路径黑名单」做特判。
     const _cloudBadPath = matchCloudBadUrl(_pageUrl);
     if (isKnownBad(data.hostname) || _cloudBadPath) {
       // 区分来源只为文案准确：云端名单是用户自己「从云端更新」拉下来的，写「内置」会说不通。
@@ -3218,8 +3387,18 @@ import {
       // ★ 用户自定义权重：设置页「检测与拦截」逐项可调，保存后在此生效。
       //   命中时使用用户权重；原权重为负（如老域名减分）则保持负号、取用户权重的绝对值，
       //   使「权重」同时控制正负两侧的强度（避免出现「用户设 60 却仍 -20 减分」的割裂）。
+      /* ⚠️ 2026-12-14 旧实现（同一个数字两种含义，已废弃）：
+         用户权重**直接覆盖**检测器算出的分值。对「按条/按处累计」的维度（假冒官方话术、
+         跨域下载…）等于把动态分值压成一个常量 —— 用户没动过时那个数字是「上限」，
+         动过之后变成「固定加分」，同一个控件、同一串数字，含义却取决于你碰没碰过它。
+         旧行保留如下：
+         if (r.hit && options.weights && typeof options.weights[cat.id] === 'number') {
+           r.weight = r.weight < 0 ? -Math.abs(options.weights[cat.id]) : options.weights[cat.id];
+         }
+         新规则：设置页的「权重」统一表示**该项上限**（与 CATEGORIES[].weight 同义），
+         用户改动按比例缩放检测器给出的分值（单价与上限一起缩放，见 _scaleDimWeight）。 */
       if (r.hit && options.weights && typeof options.weights[cat.id] === 'number') {
-        r.weight = r.weight < 0 ? -Math.abs(options.weights[cat.id]) : options.weights[cat.id];
+        r.weight = _scaleDimWeight(cat.id, r.weight, options.weights[cat.id]);
       }
       // 只把正向风险维度计入 feature 组合（域名年龄减分等负向维度不参与组合升级）
       // ★ 2026-11-24：soft 命中（域名仿冒的「拼写变体」隐藏分支）只加分、不计入组合升级 ——
@@ -3310,7 +3489,17 @@ import {
       }
       if (escalated) {
         level = 'danger';
-        reasons.push({ label: M('LBL_COMBO_ESCALATED'), detail, weight: 0 });
+        /* 2026-12-14：升级只改等级、不改分数，界面就会自相矛盾 ——
+           实测一张页只有 34 分（网盘 30 + 假冒官方话术 4），理由里却写着
+           「组合信号升级…判定为具有较高风险」，徽章还是「保持警惕」。
+           等级与分数必须同侧：既然判到 danger，分数就抬到 danger 线。
+           抬多少记在这条理由的 weight 上（= danger - 抬分前分数），
+           这样「依据逐条相加」仍然等于总分，不会出现「34 分却写着 72」的第二重困惑。
+           注：`combo: true` 是给上层「结论回退」用的标记 —— 等级被 maintain 逻辑退回时，
+           这条理由必须跟着退回，不能留在界面上（见 stabilizeVerdict）。 */
+        const _bump = Math.max(0, danger - score);
+        if (_bump > 0) score = danger;
+        reasons.push({ label: M('LBL_COMBO_ESCALATED'), detail, weight: _bump, combo: true });
       }
     }
 
@@ -3328,8 +3517,13 @@ import {
     { id: 'icpMissing', label: M('LBL_ICP_MISSING'), weight: 18, desc: M('DSC_ICP_MISSING') },
     { id: 'icpStolen', label: M('LBL_ICP_STOLEN'), weight: 55, desc: M('DSC_ICP_STOLEN') },
     { id: 'codeEngineering', label: M('LBL_CODE_ENGINEERING'), weight: 28, desc: M('DSC_CODE_ENGINEERING') },
-    { id: 'linkAnalysis', label: M('LBL_LINK_ANALYSIS'), weight: 50, desc: M('DSC_LINK_ANALYSIS') },
-    { id: 'crossDomainDownload', label: M('LBL_CROSS_DOMAIN_DOWNLOAD'), weight: 20, desc: M('DSC_CROSS_DOMAIN_DOWNLOAD') },
+    /* 2026-12-14：旧值 50 是 2026-10-27 那次重写之前的口径，检测器早已封顶 24
+       （占比 +16、外链分散再 +8），设置页却一直写着 50 —— 用户按 50 理解「这一项最多值 50」，
+       实际最多只给 24。旧行保留：
+       { id: 'linkAnalysis', label: M('LBL_LINK_ANALYSIS'), weight: 50, desc: M('DSC_LINK_ANALYSIS') }, */
+    { id: 'linkAnalysis', label: M('LBL_LINK_ANALYSIS'), weight: 24, desc: M('DSC_LINK_ANALYSIS') },
+    // perHit = 单价（每条 +10），weight = 上限（2 条封顶 20）；perHit 只作元信息（说明文案与后续界面用），引擎不读它
+    { id: 'crossDomainDownload', label: M('LBL_CROSS_DOMAIN_DOWNLOAD'), weight: 20, perHit: 10, desc: M('DSC_CROSS_DOMAIN_DOWNLOAD') },
     { id: 'blacklistedPayload', label: M('LBL_BLACKLISTED_PAYLOAD'), weight: 45, desc: M('DSC_BLACKLISTED_PAYLOAD') },
     { id: 'domainAge', label: M('LBL_DOMAIN_AGE'), weight: 60, desc: M('DSC_DOMAIN_AGE') },
     { id: 'lowQuality', label: M('LBL_LOW_QUALITY'), weight: 18, desc: M('DSC_LOW_QUALITY') },
@@ -3338,7 +3532,8 @@ import {
     { id: 'obfuscatedJs', label: M('LBL_OBFUSCATED_JS'), weight: 30, desc: M('DSC_OBFUSCATED_JS') },
     { id: 'vmDetection', label: M('LBL_VM_DETECTION'), weight: 35, desc: M('DSC_VM_DETECTION') },
     { id: 'socialEngineering', label: M('LBL_SOCIAL'), weight: 24, desc: M('DSC_SOCIAL_ENGINEERING') },
-    { id: 'fakeOfficial', label: M('LBL_FAKE_OFFICIAL'), weight: 16, desc: M('DSC_FAKE_OFFICIAL') },
+    // perHit = 每出现 1 处 +4 分，weight = 上限 16 分（4 处封顶）
+    { id: 'fakeOfficial', label: M('LBL_FAKE_OFFICIAL'), weight: 16, perHit: 4, desc: M('DSC_FAKE_OFFICIAL') },
     { id: 'redirectIframe', label: M('LBL_REDIRECT'), weight: 12, desc: M('DSC_REDIRECT_IFRAME') },
     { id: 'noahKit', label: M('LBL_NOAH_KIT'), weight: 50, desc: M('DSC_NOAH_KIT') },
     { id: 'downloadRedirector', label: M('LBL_DOWNLOAD_REDIRECTOR'), weight: 45, desc: M('DSC_DOWNLOAD_REDIRECTOR') },
@@ -3364,6 +3559,26 @@ import {
     { id: 'blackhatFingerprint', label: M('LBL_BLACKHAT_FINGERPRINT'), weight: 45, desc: M('DSC_BLACKHAT_FINGERPRINT') },
     { id: 'antiDeveloper', label: M('LBL_ANTI_DEVELOPER'), weight: 20, desc: M('DSC_ANTI_DEVELOPER') }
   ];
+
+  /* ★ 2026-12-14：把「权重」的语义收敛成一条。
+     CATEGORIES[].weight 从此**只表示该项的上限（满值）**，全表同义：
+       · 固定分维度（spam 单次命中即满值）→ 上限就是那一次的分；
+       · 累计维度（假冒官方话术 4/处、跨域下载 10/条）→ 上限是封顶值，单价写在 perHit（只读，供界面显示）。
+     设置页改的是「上限」，引擎按 capTarget / capDefault 等比缩放检测器算出的分值 —— 单价与上限一起缩放，
+     不再出现「同一个数字没动过时是上限、动过之后是固定加分」这种一件事两套解释。 */
+  const _CAT_BY_ID = (function () {
+    const m = {};
+    for (const c of CATEGORIES) m[c.id] = c;
+    return m;
+  })();
+
+  /** 按「用户设定的上限 / 内置上限」等比缩放一个维度的分值；负分（老域名减分）保持负号。 */
+  function _scaleDimWeight(id, raw, target) {
+    const base = (_CAT_BY_ID[id] || {}).weight;
+    if (!(base > 0) || typeof raw !== 'number' || typeof target !== 'number') return target;
+    const v = Math.round((raw * target) / base);
+    return raw < 0 ? -Math.abs(v) : v;
+  }
 
 
 export {

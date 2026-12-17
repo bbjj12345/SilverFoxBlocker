@@ -13,3 +13,4 @@ export {
   findHighestVersion, hrkillFileName, hrkillUrl, parseHrkillVersion,
   SEED_FALLBACK, UPPER_SPAN
 } from './hrkill.js';
+export { parseMsertUrl, MSERT_PAGE, MSERT_TEXT_64 } from './msert.js';

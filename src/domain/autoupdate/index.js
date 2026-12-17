@@ -5,5 +5,9 @@
  * 闹钟）都在 src/app/autoupdate/** 里，由 background.js 注入端口编排。
  */
 export { normTag, cmpVersion } from './version.js';
-export { extractDomains, sameList } from './cloud.js';
+// 旧：export { extractDomains, sameList } from './cloud.js';
+export {
+  extractDomains, sameList,
+  cloudDateOf, cloudVersionOf, cloudVersionOlder, cloudStoredVersion
+} from './cloud.js';
 export { normalizeCorrectSites } from './correct.js';
