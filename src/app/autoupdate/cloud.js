@@ -23,11 +23,33 @@ export function createCloudSync(port) {
   const sameList = p.sameList;
   const sanitize = p.sanitize;        // (arr, listKind) -> {list, dropped, wild, ...}
   const normCorrect = p.normCorrect;  // (arr) -> [{product, brands, domain, sites}]
+  /* 2026-12-16：版本（分发日期）纯逻辑由领域层注入；缺省退回「无版本」，
+     仅保证旧调用方/测试桩不因少传端口而抛错。 */
+  const cloudVersionOf = p.cloudVersionOf || function () { return ''; };
+  const cloudStoredVersion = p.cloudStoredVersion || function () { return ''; };
+  const cloudVersionOlder = p.cloudVersionOlder || function (a, b) { return !!a && !!b && String(a) < String(b); };
   const log = p.log || function () {};
   const warn = p.warn || function () {};
   const now = p.now || function () { return Date.now(); };
 
   let inFlight = null;
+
+  /* 读 createFetchJson 附在结果上的响应头（不可枚举 __sfMeta；旧桩没有就返回 null）。 */
+  function respHeader(json, name) {
+    try {
+      const meta = json && json.__sfMeta;
+      const h = meta && meta.headers;
+      return h && typeof h.get === 'function' ? h.get(name) : null;
+    } catch (e) { return null; }
+  }
+
+  /* 2026-12-17：多个版本来源（JSON version / X-List-Version / Last-Modified）取更晚的一个。
+     打包时自动写入时间戳后，旧 JSON 里的手写 version 可能比响应头旧，不能让它压住新时间戳。 */
+  function newerVersion(a, b) {
+    if (!a) return b || '';
+    if (!b) return a;
+    return cloudVersionOlder(a, b) ? b : a;
+  }
 
   async function pull(type) {
     const isWhite = type === 'white';
@@ -35,6 +57,16 @@ export function createCloudSync(port) {
     // 自动路径不带 nocache=1：拿服务端 5 分钟内缓存即可，也避免定点敲上游
     const url = CLOUD_API + '?type=' + (isWhite ? 'white' : 'black') + '&_=' + now();
     const json = await fetchJson(url, { headers: { 'X-API-Key': CLOUD_API_KEY } }, 15000);
+    /* 2026-12-16：Worker 在上游双源都失败时会发旧缓存副本并标 X-Data-Stale: 1。
+       旧实现完全不看响应头，把旧副本当成最新写入；现在直接拒绝本轮写入。 */
+    if (String(respHeader(json, 'X-Data-Stale') || '') === '1') {
+      throw new Error(name + '：服务端返回旧缓存副本（X-Data-Stale），已拒绝写入');
+    }
+    /* 2026-12-16：名单分发日期。JSON 顶层 version 优先；Worker 响应头 X-List-Version 兜底；
+       再退到 Last-Modified（部分镜像/代理会带）。认不出返回 ''，由写入前护栏决定是否拒绝。 */
+    const listVersion = newerVersion(
+      newerVersion(cloudVersionOf(json), cloudVersionOf(respHeader(json, 'X-List-Version'))),
+      cloudVersionOf(respHeader(json, 'Last-Modified')));
     const raws = extractDomains(json);
     if (!raws) throw new Error(name + '：返回的结构无法识别（找不到域名数组）');
     const r = sanitize(raws, isWhite ? 'cloudWhite' : 'cloudBlack');
@@ -47,7 +79,20 @@ export function createCloudSync(port) {
       : { list: [], dropped: [], wild: [] };
     r.exceptions = excRes.list || [];
     r.source = '云端接口';
+    r.version = listVersion;
     return r;
+  }
+
+  /* 写入前的新旧护栏：有上次分发日期时，候选名单必须带日期且不得更早。 */
+  function versionReject(label, candVer, prevVer) {
+    if (!prevVer) return '';
+    if (!candVer) {
+      return label + '：名单缺少分发日期，无法确认不早于上次更新的 ' + prevVer + '，已拒绝写入';
+    }
+    if (cloudVersionOlder(candVer, prevVer)) {
+      return label + '：名单分发日期 ' + candVer + ' 早于上次更新的 ' + prevVer + '，已拒绝写入';
+    }
+    return '';
   }
 
   function readFlag() {
@@ -75,6 +120,17 @@ export function createCloudSync(port) {
           [CLOUD_KEYS.meta]: {}
         }, resolve);
       });
+      /* 2026-12-16：先过版本护栏再算差异/写盘。任一份早于上次更新的分发日期（或缺日期而
+         已有基线）都整轮拒绝写入，不更新 meta.updated / 上次成功时间。 */
+      const prevMeta = cur[CLOUD_KEYS.meta] || {};
+      const prevWhiteVer = cloudStoredVersion(prevMeta.white);
+      const prevBlackVer = cloudStoredVersion(prevMeta.black);
+      const tooOld = versionReject('白名单', white.version, prevWhiteVer) ||
+        versionReject('黑名单', black.version, prevBlackVer);
+      if (tooOld) {
+        warn('[SilverFoxBlocker][自动更新] ' + tooOld);
+        return { ok: false, error: tooOld, rejected: 'older' };
+      }
       const diff = function (prev, next) {
         const ps = new Set(prev || []), ns = new Set(next);
         return {
@@ -97,6 +153,8 @@ export function createCloudSync(port) {
         correct: (white.correct || []).length,
         exceptions: (white.exceptions || []).length,
         source: white.source || '云端接口',
+        // 2026-12-16：记录本次写入所依据的名单分发日期（YYYY-MM-DD）
+        version: white.version || '',
         auto: true
       };
       meta.black = {
@@ -104,8 +162,14 @@ export function createCloudSync(port) {
         added: db.added, removed: db.removed, wild: black.wild.length, dropped: black.dropped.length,
         paths: black.paths || 0, drops: black.dropped.slice(0, 40),
         source: black.source || '云端接口',
+        // 2026-12-16：同上
+        version: black.version || '',
         auto: true
       };
+      // 2026-12-16：顶层记「最近一次同步的名单分发日期」（两份取较新者），供展示/排查
+      meta.dist = (white.version && black.version)
+        ? (white.version > black.version ? white.version : black.version)
+        : (white.version || black.version || prevMeta.dist || '');
       // 内容没变就只写 meta：与设置页一致，避免无谓触发 onChanged → 后台重注入
       const payload = { [CLOUD_KEYS.meta]: meta };
       if (!sameW) payload[CLOUD_KEYS.white] = white.list;
@@ -117,8 +181,9 @@ export function createCloudSync(port) {
       flags.markRun(LAST_CLOUD_KEY);   // 只有两份名单都写成功才算这轮完成
       log('[SilverFoxBlocker][自动更新] 已同步：黑 ' + black.list.length + ' 条（新增 ' + db.added +
         ' / 移除 ' + db.removed + '），白 ' + white.list.length + ' 条（新增 ' + dw.added +
-        ' / 移除 ' + dw.removed + '），官网映射 ' + (white.correct || []).length + ' 条');
-      return { ok: true, white: white.list.length, black: black.list.length };
+        ' / 移除 ' + dw.removed + '），官网映射 ' + (white.correct || []).length + ' 条' +
+        (meta.dist ? '，名单日期 ' + meta.dist : ''));
+      return { ok: true, white: white.list.length, black: black.list.length, version: meta.dist || '' };
     } catch (e) {
       warn('[SilverFoxBlocker][自动更新] 写入失败：', e && e.message ? e.message : e);
       return { ok: false, error: String(e && e.message ? e.message : e) };

@@ -22,6 +22,7 @@
  *   auth: { setPending: Function },
  *   authPersist: Function,
  *   stat: { bumpOnce: Function },
+ *   hold?: { arm: Function },
  *   hostOf: (url: string) => string,
  *   fileOfUrl: (url: string) => string,
  *   originOfUrl: (url: string) => string,
@@ -70,6 +71,20 @@ export function createConfirmFlow(p) {
             at: now()
           });
           p.authPersist();
+        } catch (e) {}
+      }
+
+      /* 2026-12-14：把「这条暂停只等到什么时候」记一处。
+         页面上的 30 秒计时器负责准时（到点发消息让后台取消），这里写进 storage.session
+         的期限负责「页面关了 / 消息没送到」时的兜底（alarm 到点收尾，见 expire.js）。
+         只在能归到标签页时记：桌面通知那条路没有页面条，用户可能过一阵才点按钮，
+         自动取消会误伤。 */
+      if (tid != null && tid >= 0 && p.hold && item.id != null) {
+        try {
+          p.hold.arm({
+            id: item.id, tabId: tid, host: host, filename: filename,
+            url: item.url || '', siteKey: siteKey || ''
+          }, 30000);
         } catch (e) {}
       }
 

@@ -1,10 +1,12 @@
 // >>> handler: download
 /*
- * src/app/handlers/download.js —— 六条「下载过程中的用户动作」消息（5.12 第六组搬运）
+ * src/app/handlers/download.js —— 「下载过程中的动作」消息（5.12 第六组搬运）
  *
  * 这一组是「拦截之后人来决定」的那半：手势上报、保持拦截、仍要下载、
  *   页面级拦截回执、载荷地址学习、解析器跟随。判「该不该拦」在 domain/download，
  *   动手取消/擦除在 app/download（5.6 / 5.7 已拆），这里只做消息到端口的分派。
+ *   2026-12-14 补了一条 sf-exe-timeout：30 秒提示条到点、用户什么都没点（不是人做的动作，
+ *   但走的仍是这条「暂停之后怎么收尾」的链路）。
  *
  * 本组最重的是 sf-allow-download（约 90 行）：它的每一个分支都是有来历的，
  *   搬动时逐行保留，注释连同「哪一版为什么改」一起带走，不做任何「顺手整理」。
@@ -18,6 +20,7 @@
  *   通讯：       tabMsg(tabId, msg) / originOf(url)
  *   学习：       dlLearn(url, opts) / learnPayloadHosts(msg) / followResolver(url, tabId)
  *   统计：       bumpBlocks()
+ *   期限：       hold.disarm(dlId) / expireHeld(pending, tabId)   （2026-12-14）
  */
 export function createDownloadHandler(p) {
   return function handleDownloadMsg(msg, sender, sendResponse) {
@@ -54,12 +57,37 @@ export function createDownloadHandler(p) {
         //   「保持拦截」的语义是「不要这个文件」→ 显式取消 + 擦除。
         try {
           const pd = p.getPending(tid);
+          // ★ 2026-12-14：已经有结论了，先把「30 秒到期自动取消」的期限撤掉，
+          //   否则到点会再取消一次（无害但会多计一次拦截/多弹一条提示）。
+          try { if (pd && pd.id != null && p.hold) p.hold.disarm(pd.id); } catch (e0) {}
           if (pd && pd.id != null) p.cancelAndErase(pd.id);
         } catch (e) {}
         try { p.clearPending(tid); } catch (e) {}
         p.authPersist();
       }
       try { sendResponse({ ok: true }); } catch (e) {}
+      return;
+    }
+
+    if (msg.type === 'sf-exe-timeout') {
+      /* ★ 2026-12-14：页面上的 30 秒提示条到点，用户一个按钮都没点。
+         语义是「没确认 = 不要这个文件」→ 真的取消，而不是只收起提示条（旧行为会留下
+         一条永远暂停的下载，用户没有入口、浏览器却还能续传）。
+         后台不轻信页面：只处理**本标签页确实登记过的**那条 pending，取消/复查/计数
+         全在编排层（app/download/expire.js），这里只做消息到动作的翻译。 */
+      const tid = sender.tab ? sender.tab.id : null;
+      let r = { ok: false, reason: 'no_pending' };
+      if (tid != null) {
+        try {
+          const pd = p.getPending(tid);
+          if (pd && pd.id != null) {
+            try { if (p.hold) p.hold.disarm(pd.id); } catch (e0) {}
+            try { p.clearPending(tid); } catch (e1) {}
+            r = p.expireHeld(pd, tid) || { ok: true };
+          }
+        } catch (e) { r = { ok: false, reason: 'error' }; }
+      }
+      try { sendResponse(r); } catch (e) {}
       return;
     }
 
@@ -83,6 +111,10 @@ export function createDownloadHandler(p) {
       if (pendingId == null && msg && msg.dlId != null) {
         pendingId = (typeof msg.dlId === 'number') ? msg.dlId : null;
       }
+
+      // ★ 2026-12-14：用户明确要这条文件 → 撤掉「30 秒到期自动取消」的期限。
+      //   必须在 resume 之前撤：resume 是异步的，晚一步就可能被超时判定抢先取消。
+      try { if (pendingId != null && p.hold) p.hold.disarm(pendingId); } catch (e0) {}
 
       // ★ 2026-11-23（授权模型）：用户点「继续下载」= 明确授权本页。
       //   授权后本页后续的同站下载不再重复询问（直到用户刷新/导航，见 tabs.onUpdated）。

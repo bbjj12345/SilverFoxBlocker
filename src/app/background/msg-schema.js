@@ -39,6 +39,8 @@ export const INBOUND = [
   { type: 'sf-leave',                dir: 'in', async: false, domain: 'tabs', handler: 'tabs' },
   { type: 'sf-gesture',              dir: 'in', async: false, domain: 'download', handler: 'download' },
   { type: 'sf-exe-deny',             dir: 'in', async: false, domain: 'download', handler: 'download' },
+  /* 2026-12-14：暂停确认条 30 秒到点（用户没点任何按钮）→ 后台真的取消这条下载 */
+  { type: 'sf-exe-timeout',          dir: 'in', async: false, domain: 'download', handler: 'download' },
   { type: 'sf-allow-download',       dir: 'in', async: true,  domain: 'download', handler: 'download' },
   { type: 'sf-record-blocked-download', dir: 'in', async: false, domain: 'download', handler: 'download' },
   { type: 'sf-learn-payload',        dir: 'in', async: true,  domain: 'download', handler: 'download' },
@@ -67,6 +69,7 @@ export const OUTBOUND = [
   { type: 'sf-dl-checking',          dir: 'out', domain: 'download' },
   { type: 'sf-dl-taken-over',        dir: 'out', domain: 'download' },
   { type: 'sf-exe-confirm',          dir: 'out', domain: 'download' },
+  { type: 'sf-dl-timeout-cancelled', dir: 'out', domain: 'download' },
   { type: 'sf-allow-note',           dir: 'out', domain: 'download' },
   { type: 'sf-download-blocked',     dir: 'out', domain: 'download' },
   { type: 'sf-dl-ext-blocked',       dir: 'out', domain: 'download' },

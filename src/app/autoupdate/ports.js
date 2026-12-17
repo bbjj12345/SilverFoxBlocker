@@ -74,7 +74,21 @@ export function createFetchJson(deps) {
       const res = await doFetch(url, Object.assign({ cache: 'no-store', signal: ctrl.signal }, opts || {}));
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
-      try { return JSON.parse(text); } catch (e) { throw new Error('返回的不是合法 JSON'); }
+      // 旧：try { return JSON.parse(text); } catch (e) { throw new Error('返回的不是合法 JSON'); }
+      let out;
+      try { out = JSON.parse(text); } catch (e) { throw new Error('返回的不是合法 JSON'); }
+      /* 2026-12-16：把响应头随解析结果一起带回（不可枚举属性，JSON.stringify / 深比较不受影响）。
+         云端名单要靠 X-Data-Stale 判断服务端是否发了旧缓存副本，并靠 X-List-Version 兜底版本日期；
+         此前 fetchJson 只回 JSON 正文，响应头全部丢掉了。 */
+      if (out && (typeof out === 'object' || typeof out === 'function')) {
+        try {
+          Object.defineProperty(out, '__sfMeta', {
+            value: { status: res.status, headers: res.headers || null },
+            enumerable: false, configurable: true
+          });
+        } catch (e) { /* 个别环境不允许加属性：退化为没有响应头 */ }
+      }
+      return out;
     } finally { clearTimer(timer); }
   };
 }

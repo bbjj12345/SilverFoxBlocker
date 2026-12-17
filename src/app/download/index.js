@@ -35,3 +35,9 @@ export { createOnCreatedHandler } from './on-created.js';
 export { createAllowedBook } from './allowed.js';
 export { createAuthStore } from './auth-store.js';
 export { createSiteFirstStore } from './site-first-store.js';
+/* 2026-12-14：暂停待确认的 30 秒期限（记录 → 到期由 expire 收尾）。
+   两者彼此零 import：hold-deadline 只记时刻，expire 只按 id 动手。 */
+export { createHoldDeadlines } from './hold-deadline.js';
+export { createExpireFlow } from './expire.js';
+/* 2026-12-15：非高危下载的本地诊断（字段快照 + 判决），只读不干预拦截链。 */
+export { createSaveProbe } from './save-probe.js';

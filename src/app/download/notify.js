@@ -72,6 +72,19 @@ export function createDlNotifier(p) {
     tabMsg(tabId, { type: 'sf-allow-note', host: host, filename: filename, reason: reason });
   }
 
+  /**
+   * 2026-12-14：暂停后的 30 秒期限到点，结果回推页面。
+   * stage: 'cancelled'（已取消）/ 'complete'（已经下完了）/ 'gone'（被下载器接走）/ 其它失败原因。
+   * 三种结果对用户的含义完全不同，所以都走同一条消息、由前台按 stage 选文案。
+   */
+  function holdExpired(tabId, host, filename, stage) {
+    tabMsg(tabId, {
+      type: 'sf-dl-timeout-cancelled',
+      host: host, filename: filename || '',
+      stage: stage || 'cancelled'
+    });
+  }
+
   /** 学到新的载荷域名（回一条 toast，让用户能区分「没学到」和「学到了没提示」） */
   function learned(tabIds, host, via) {
     each(tabIds, function (tid) {
@@ -98,6 +111,7 @@ export function createDlNotifier(p) {
     takenOver: takenOver,
     exeConfirm: exeConfirm,
     allowNote: allowNote,
+    holdExpired: holdExpired,
     learned: learned,
     blocked: blocked
   };

@@ -138,6 +138,34 @@ export function createInbox(env) {
       } catch (e) {}
     },
 
+    /* ★ 2026-12-14：暂停确认条 30 秒到点后的结果（后台真的取消了，不是只收条）。
+         三种结果要分开说：真取消了 / 其实已经下完了 / 被下载器接走了（后者只能提醒）。 */
+    'sf-dl-timeout-cancelled': function (msg) {
+      try {
+        const nm = msg.filename ? String(msg.filename).slice(0, 80) : '';
+        const fZh = nm ? ('「' + nm + '」') : '该下载';
+        const fEn = nm ? ('“' + nm + '”') : 'The download';
+        if (msg.stage === 'complete') {
+          toast(bilingual(
+            '⚠️ 30 秒内未选择，「' + (nm || '该文件') + '」其实已经下载完成，扩展未能取消。请自行检查，必要时删除。',
+            '⚠️ No choice was made within 30 s, but ' + fEn + ' had already finished downloading and could not be cancelled. Check it yourself and delete it if needed.'
+          ));
+          return;
+        }
+        if (msg.stage && msg.stage !== 'cancelled') {
+          toast(bilingual(
+            '⚠️ 30 秒内未选择，但 ' + fZh + ' 未能取消（可能已被下载器接管）。请到下载器中检查并取消任务。',
+            '⚠️ No choice was made within 30 s, but ' + fEn + ' could not be cancelled (a download manager may have taken it). Check and cancel it in your download manager.'
+          ));
+          return;
+        }
+        toast(bilingual(
+          '⏱ 30 秒内未选择，已自动取消 ' + fZh + '（已计入拦截次数）。需要时请回到页面重新点击下载。',
+          '⏱ No choice within 30 s, so ' + fEn + ' was cancelled automatically (counted as a block). Click download again on the page if you still need it.'
+        ));
+      } catch (e) {}
+    },
+
     /* ★ 2026-11-26：分析期挂起方式改为「暂停」——
           safe → 后台 resume 同一条下载（不再新建请求），这里只做轻提示；
           timeout（判不出结论）→ 保持暂停，告诉用户可以去下载栏自行恢复或删除。 */

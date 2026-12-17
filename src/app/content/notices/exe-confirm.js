@@ -1,10 +1,12 @@
 /*
  * src/app/content/notices/exe-confirm.js —— 高危文件「先暂停，再问一次」确认条
  *
- * 后台 confirmHighRiskDownload() 取消下载后推 sf-exe-confirm，这里挂一条**不阻塞页面**的确认条
- * （对齐既有策略：先暂停，再让用户决定），两个出口：
+ * 后台 confirmHighRiskDownload() 暂停下载后推 sf-exe-confirm，这里挂一条**不阻塞页面**的确认条
+ * （对齐既有策略：先暂停，再让用户决定），三个出口：
  *   · 继续下载 → 走 sf-allow-download 让后台重新发起（会先登记放行，避免二次拦截）；
- *   · 保持拦截 → 只收起提示，下载已取消，不重试。
+ *   · 保持拦截 → 只收起提示，下载已取消，不重试；
+ *   · 30 秒不选 → 发 sf-exe-timeout，由后台取消（2026-12-14；旧行为是「只收条、不取消」，
+ *     会在下载栏留下一条永远暂停、却仍可续传的条目）。
  *
  * 为什么不做全屏蒙版：场景是「用户本来在浏览大站、后台偷偷推了个安装包」，
  *   蒙版反而打断阅读；一条能看清来源域名的轻提示足够，且不会让用户以为页面坏了。
@@ -105,7 +107,9 @@ export function createExeConfirm(env) {
 
       const title = doc.createElement('div');
       title.className = 'sf-xb-t';
-      title.textContent = t('已暂停一个可执行文件下载', 'An executable download was paused');
+      /* 2026-12-14：标题里就写明「不选择会怎样」——到点不再只是收条，而是真的取消。 */
+      title.textContent = t('已暂停一个可执行文件下载（30 秒内不选择将自动取消）',
+        'An executable download was paused (auto-cancelled in 30 s if you do not choose)');
 
       const desc = doc.createElement('div');
       desc.className = 'sf-xb-d';
@@ -118,22 +122,26 @@ export function createExeConfirm(env) {
           head + '已先暂停。这是你在本机第一次从该站点下载可执行文件，扩展先暂停并询问一次；'
             + '若这次下载是你主动点击的，点「继续下载」即可，确认后同一站点不再重复询问。'
             + (info.reason === 'analysis' ? '（当前页面还在安全分析中。）' : '')
-            + '注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。',
+            + '注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。'
+            + '30 秒内不选择将自动取消这次下载；需要时请回到页面重新点击下载。',
           head + ' was paused. This is the first time you have downloaded an executable from this site on this machine, so the extension paused it to ask once. '
             + 'If you started this download yourself, just choose Resume; once you confirm, this site will not be asked again. '
             + (info.reason === 'analysis' ? '(This page is still being analysed.) ' : '')
-            + 'Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually.'
+            + 'Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually. '
+            + 'Without a choice within 30 seconds the download is cancelled automatically; click download again on the page if you still need it.'
         );
       } else {
         desc.textContent = t(
           head + '可能不是由你的点击触发的（页面自己开始下载），已先暂停。'
             + (info.reason === 'analysis' ? '当前页面还在安全分析中。' : '')
             + '本页的第一次下载需要你确认；确认后本页不再重复询问（刷新页面后重新生效）。'
-            + '注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。',
+            + '注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。'
+            + '30 秒内不选择将自动取消这次下载；需要时请回到页面重新点击下载。',
           head + ' may not have been triggered by your click (the page started it by itself), so it was paused. '
             + (info.reason === 'analysis' ? 'The page is still being analysed. ' : '')
             + 'The first download on this page needs your confirmation; after that this page will not ask again (this resets when the page is reloaded). '
-            + 'Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually.'
+            + 'Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually. '
+            + 'Without a choice within 30 seconds the download is cancelled automatically; click download again on the page if you still need it.'
         );
       }
 
@@ -206,8 +214,17 @@ export function createExeConfirm(env) {
       };
       shownAt = env.now ? env.now() : Date.now();
       holdAtShow = ms;
+      /* 旧（2026-11-24 ~ 2026-12-13）：到点只收提示条，下载仍停在「已暂停」——
+         既没有入口、也不会被取消，用户下次打开下载栏点「继续」文件照样落地（假拦截）。
       // 到点自动收起：下载保持「已取消」，不会自己重来。
       timer = after(remove, ms);
+         新（2026-12-14）：到点 = 用户没确认 = 不要这个文件 → 先收起提示条，
+         再让后台真的取消它（后台负责复查、擦除、计一次「拦截下载」并回一条结果提示）。
+         页面侧不做取消：它拿不到 downloads API，而且取消必须活过标签页关闭。 */
+      timer = after(function () {
+        remove();
+        try { send({ type: 'sf-exe-timeout' }, function () {}); } catch (e) {}
+      }, ms);
     } catch (e) { return false; }
     return true;
   }
