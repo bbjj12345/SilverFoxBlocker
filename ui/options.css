@@ -417,8 +417,40 @@ html.theme-light .dlbl-item .dx { border-color: rgba(0,0,0,.16); }
 .rescue-linkcard { margin-top: 16px; padding: 14px 22px; }
 .rescue-url { margin-top: 8px; font-size: calc(12px * var(--sf-scale)); font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; color: #9db8ff; background: rgba(8,12,24,.5); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px 12px; word-break: break-all; cursor: pointer; transition: border-color .18s; }
 .rescue-url:hover { border-color: rgba(125,180,255,.6); }
+/* 2026-12-16：其他卸载工具里「双官网明文链接」直接用 <a class="rescue-url">（可点、可复制） */
+.rescue-linkcard a.rescue-url { display: block; text-decoration: none; }
 .rescue-steps { margin: 6px 0 4px; padding-left: 22px; }
 .rescue-steps li { font-size: calc(13px * var(--sf-scale)); line-height: 2; opacity: .85; }
+
+/* 其他急救工具（2026-12-05）：沿用 .rescue-hero / .rescue-linkcard，
+   只补「优点 / 不足」两组列表与「展开使用步骤」的排版。
+   文案按作者提供的 .txt 原文照搬（data-i18n-skip），所以这里只管可读性。 */
+.rescue-hero-mt { border: 1px solid rgba(143,182,255,.18); background: linear-gradient(160deg, rgba(143,182,255,.05), rgba(143,182,255,.02)); }
+.rescue-ico-mt { background: rgba(143,182,255,.12); border-color: rgba(143,182,255,.3); }
+.btn-rescue-mt { color: #06101f; background: linear-gradient(135deg,#9dc0ff,#8fa6ff); box-shadow: 0 8px 22px rgba(125,160,255,.28); }
+.rescue-txt .mt-h { margin: 12px 0 0; font-size: calc(12.5px * var(--sf-scale)); font-weight: 800; opacity: .9; }
+.rescue-txt .mt-list { margin: 3px 0 0; padding-left: 18px; font-size: calc(12.5px * var(--sf-scale)); line-height: 1.7; opacity: .65; }
+.rescue-txt .mt-list li { margin: 2px 0; }
+.rescue-txt .mt-sublist { margin: 4px 0 0; padding-left: 16px; list-style: circle; }
+.rescue-txt .mt-more { margin-top: 12px; }
+.rescue-txt .mt-more > summary { cursor: pointer; font-size: calc(12.5px * var(--sf-scale)); font-weight: 700; color: #9db8ff; opacity: .9; }
+.rescue-txt .mt-more[open] > summary { margin-bottom: 6px; }
+html.theme-light .rescue-txt .mt-more > summary { color: #3a78d0; }
+html.theme-light .btn-rescue-mt { color: #06101f; }
+/* 2026-12-05：在线分析平台 / 反勒索平台两页的「备选入口」链接行（如 Jotti 中英文版、卡巴企业版/个人版）。
+   与右侧主按钮区分：主按钮只放一个「打开官网」，侧链放同一条目下的其它入口。 */
+.rescue-txt .mt-links { margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 6px; font-size: calc(12.5px * var(--sf-scale)); }
+/* 2026-12-11：直链卡里的「下载 32 位版 / 使用条款」也是小链接，沿用 .mt-links 的配色 ——
+   否则深色主题下是浏览器默认深蓝，等于看不见。 */
+.sec-desc a { color: #9db8ff; text-decoration: underline; text-underline-offset: 2px; }
+.sec-desc a:hover { color: #c3d6ff; }
+html.theme-light .sec-desc a { color: #3a78d0; }
+html.theme-light .sec-desc a:hover { color: #2456a8; }
+.rescue-txt .mt-links a { color: #9db8ff; text-decoration: underline; text-underline-offset: 2px; }
+.rescue-txt .mt-links a:hover { color: #c3d6ff; }
+.rescue-txt .mt-sep { opacity: .4; }
+html.theme-light .rescue-txt .mt-links a { color: #3a78d0; }
+html.theme-light .rescue-txt .mt-links a:hover { color: #2456a8; }
 
 /* 火绒专杀卡片（蓝色调，与 360 急救箱区分） */
 .rescue-hero-hr { border: 1px solid rgba(125,180,255,.22); background: linear-gradient(160deg, rgba(125,180,255,.08), rgba(166,140,255,.04)); }
@@ -631,14 +663,92 @@ html.theme-light .font-opt.active { background: linear-gradient(135deg,#3a7bf0,#
 .back-btn[hidden] { display: none; }
 
 .rule-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; padding: 14px 0 4px; }
+/* 2026-12-05：「急救与工具」的四张入口卡固定两列（两行两列、同宽同高）。
+   不用 auto-fit —— 四张卡在 1080 宽下会被挤成四条窄栏，而这一屏要的是「下面再一行两张」。
+   只在带 .rule-cards--pair 的这一屏生效，规则页那些自动列不受影响。 */
+.rule-cards--pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 620px) { .rule-cards--pair { grid-template-columns: minmax(0, 1fr); } }
+
+/* 2026-12-11：应急处置方案参考搬出方框 —— 方框里只留五张入口卡，方案卡作为方框的兄弟节点
+   浮在右侧：顶部与第一行卡片平齐（卡片内边距 10px + 网格上内边距 14px = 24px），
+   宽度固定、margin-left:auto 把它推到版心最右。窄屏退回上下排。
+   下一轮会按这个新结构重绘边框，所以这里只负责「位置」，不画壳。 */
+.tools-hub { display: flex; align-items: flex-start; gap: 16px; }
+/* 2026-12-11（第二轮）：方框不再跟着版心拉伸 —— 卡片尺寸回到上一版（≈370px），
+   方框宽度交给「中框内容」决定，窗口再宽也不会把小卡吹大。 */
+.tools-hub > .card { flex: 0 1 auto; min-width: 0; }
+/* 2026-12-11（第七轮）：方案卡前面多了一个文字位（.rg-label--aside），两者包进 .hub-aside：
+   文字在左、卡片在右，顶边与方框第一行平齐（方框内边距 10px + 网格上内边距 14px ≈ 24px），
+   margin-left:auto 加在整组上 —— 它把「文字 + 方案卡」一起推到版心最右。 */
+.tools-hub > .hub-aside {
+  flex: 0 0 auto; display: flex; align-items: flex-start; gap: 14px;
+  margin: 25px 0 0 auto;
+}
+.hub-aside > .rg-label--aside { flex: 0 0 auto; width: clamp(150px, 11vw, 176px); }
+.hub-aside > .rule-card--aside { flex: 0 0 236px; }
+
+/* 中框（2026-12-11 第二轮）：一个中框 = 一行（两张小卡）+ 左侧一段说明文字。
+   大框(.card) → 中框(.rule-group) → 小卡(.rule-card) 三层，边框逐层变浅。 */
+.rule-groups { display: flex; flex-direction: column; gap: 14px; padding: 14px 0 4px; }
+.rule-group {
+  /* 2026-12-11（第七轮）：align-items 从 stretch 改成 center —— 左侧说明文字比小卡高得多，
+     小卡再被拉高就成了「空一半的卡片」；改成居中对齐，卡片保持原高、贴着文字居中。 */
+  display: flex; align-items: center; gap: 14px; padding: 12px;
+  border: 1px solid rgba(255,255,255,.10); border-radius: 14px;
+  background: rgba(255,255,255,.028);
+}
+html.theme-light .rule-group { border-color: rgba(20,34,64,.12); background: rgba(20,34,64,.028); }
+/* 左侧文字位（2026-12-11 第七轮）：真的开始写字了 —— 一行小标题 + 1～2 段说明。
+   宽度给死（clamp），四行文字位才会同宽、小卡不会因为文字长短忽宽忽窄；
+   字号沿用 12.5px、行高 1.62，读起来像页边的批注而不是正文。 */
+.rg-label {
+  flex: 0 0 auto; width: clamp(188px, 15vw, 232px);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  font-size: calc(12.5px * var(--sf-scale)); line-height: 1.62;
+}
+.rg-label .rg-tt {
+  font-size: calc(13px * var(--sf-scale)); font-weight: 700;
+  opacity: .82; letter-spacing: .02em;
+}
+.rg-label .rg-tx { opacity: .6; }
+/* 一行两张：上限 372px = 上一版两列网格在 920 版心里的宽度，窄屏自动缩，不会被拉大。 */
+.rg-row { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 372px)); gap: 14px; }
+@media (max-width: 720px) {
+  .rule-group { flex-direction: column; }
+  .rg-label { width: auto; min-width: 0; max-width: none; }
+}
+
+/* 2026-12-11：「应急处置方案参考」要移到版心右侧之外（尽量靠右），而 .content 默认
+   最大 920px —— 与「关于」页同一套做法：只给 #tools 放开上限、同时把左右内边距收窄
+   到 3.2vw，其它页仍受 920 约束，一行不用改。:has() 在旧 Chromium（<105）上被忽略，
+   退回 920px 也只是方案卡没那么靠右，不影响可用性。 */
+.content:has(#tools.active) {
+  max-width: none;
+  padding-left: clamp(16px, 3.2vw, 44px);
+  padding-right: clamp(16px, 3.2vw, 44px);
+}
+
+/* 2026-12-11（第七轮）：断点从 1100 提到 1500 —— 左边多了 188～232px 的文字位、
+   右边多了 150～176px 的方案卡说明，并排需要的总宽从约 1100px 涨到约 1500px；
+   再窄下去「中框 + 两张卡」会被挤成 100px 一条，不如直接上下排。 */
+@media (max-width: 1500px) {
+  .tools-hub { flex-direction: column; }
+  .tools-hub > .card { width: 100%; }   /* 上下排时方框与下方方案卡同宽，左边缘对齐 */
+  .tools-hub > .hub-aside { flex: 1 1 auto; width: 100%; margin: 0; }
+  .hub-aside > .rule-card--aside { flex: 1 1 auto; width: auto; }
+  /* 上下排之后一行能占到整宽，小卡就不必再卡 372px，让它铺满（与上一版观感一致）。 */
+  .rg-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .rule-card {
   display: flex; flex-direction: column; gap: 4px; text-align: left; cursor: pointer;
   padding: 18px; border-radius: 16px;
   background: linear-gradient(160deg, rgba(255,255,255,.07), rgba(255,255,255,.03));
   border: 1px solid rgba(255,255,255,.12);
-  color: inherit; font-family: inherit;
+  color: inherit; font-family: inherit; text-decoration: none;
   transition: transform .15s, border-color .18s, background .18s, box-shadow .18s;
 }
+.rule-card:focus-visible { outline: 2px solid rgba(125,180,255,.65); outline-offset: 2px; }
 .rule-card:hover {
   transform: translateY(-3px); border-color: rgba(125,180,255,.5);
   background: linear-gradient(160deg, rgba(125,180,255,.12), rgba(168,140,255,.06));

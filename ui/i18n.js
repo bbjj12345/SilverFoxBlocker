@@ -225,9 +225,24 @@ const SFI18N = (function () {
     }
   }
 
+  /* 2026-12-05：`data-href-en="plans/index.en.html"` —— 英文界面下把 href 换成这条。
+     为什么需要：方案页是生成期产出的静态文件（chrome-extension:// 下浏览器内置翻译不启用），
+     英文版是另一份 html，入口必须跟着语言走；中文界面一律不动，保留原 href。
+     只在整页翻译时做一次，且 attributeFilter 里不放它，避免 MutationObserver 自己触发自己。 */
+  function applyLangHrefs() {
+    if (!document.querySelectorAll) return;
+    var list = document.querySelectorAll('[data-href-en]');
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      var href = el.getAttribute('data-href-en');
+      if (href && el.getAttribute('href') !== href) el.setAttribute('href', href);
+    }
+  }
+
   function applyAll() {
     walkText(document.body);
     walkAttrs(document.body);
+    applyLangHrefs();
     // 首屏的 active 分区已经翻过，记下来 —— 切走再切回不必重扫
     var acts = document.querySelectorAll('.sec.active');
     for (var i = 0; i < acts.length; i++) if (acts[i].id) doneSections[acts[i].id] = 1;

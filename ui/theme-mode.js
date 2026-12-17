@@ -56,7 +56,15 @@ const SFThemeMode = (function () {
       btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
     }
     /* 本地镜像：下次打开设置页 / 弹窗时先同步落一次，避免首帧闪一下深色 */
-    try { localStorage.setItem('sfColorMode', current); } catch (e) {}
+    // 2026-12-16：旧行只落「模式」（light / system / system-invert），方案页还得自己再解析一遍，
+    // 而且一旦与另一页的镜像不同步就会退回深色。现在再加一个「已解析结果」镜像 sfColorResolved
+    // （就是此刻页面上真正生效的 light / dark），方案页直接读它，与扩展主页面所见完全一致。
+    // 旧行保留备查：
+    // try { localStorage.setItem('sfColorMode', current); } catch (e) {}
+    try {
+      localStorage.setItem('sfColorMode', current);
+      localStorage.setItem('sfColorResolved', real);
+    } catch (e) {}
   }
 
   function save(mode) {
