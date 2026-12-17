@@ -359,8 +359,16 @@ function mkNode(attrs, dataset) {
     o.api.show(info); n.api.show(info);
 
     const flat = (made) => made.map((e) => e.textContent).filter(Boolean).join('|');
-    t('[C][' + label + '] 标题/正文/脚注文案逐字一致',
-      flat(d1.made) === flat(d2.made), '旧=' + flat(d1.made) + ' 新=' + flat(d2.made));
+    /* ★ 2026-12-14：标题与正文各加了一句「30 秒内不选择将自动取消」——这是**有意**的文案变更
+       （超时从「只收提示条」改成「真的取消」，必须提前告诉用户后果）。
+       把旧文案按同一规则补齐后再逐字比：这样「除了这两句以外还悄悄改了别的」仍然会被抓住。 */
+    const withTimeoutNotice = (s) => String(s)
+      .replace('已暂停一个可执行文件下载|', '已暂停一个可执行文件下载（30 秒内不选择将自动取消）|')
+      .replace('此时请回到页面手动点击一次。|',
+        '此时请回到页面手动点击一次。30 秒内不选择将自动取消这次下载；需要时请回到页面重新点击下载。|');
+    t('[C][' + label + '] 标题/正文/脚注文案逐字一致（含 2026-12-14 的超时告知）',
+      withTimeoutNotice(flat(d1.made)) === flat(d2.made),
+      '旧=' + withTimeoutNotice(flat(d1.made)) + ' 新=' + flat(d2.made));
     const barOf = (made) => made.filter((e) => e.id === 'sf-exe-confirm');
     const btnCount = (made) => made.filter((e) => String(e.className).indexOf('sf-xb-btn') === 0).length;
     t('[C][' + label + '] 条上有 id=sf-exe-confirm、两个按钮齐全',

@@ -84,7 +84,58 @@ function stripRaw(v) {
     if (k === 'rawReasons') continue;
     out[k] = stripRaw(v[k]);
   }
+  /* ★ 2026-12-14（晚）：本轮有意让「组合信号升级」同步抬分 —— 判到 danger 就把分数抬到 danger 线，
+     否则界面会出现「34 分却写着具有较高风险」（用户实测反馈）。该条理由同时带 `combo` 标记，
+     供 stabilizeVerdict 在结论回退时把它一起撤掉。差分这里把**两侧**按同一规则归一化后再比，
+     「除了这条规则以外还悄悄改了别的」仍然会被抓住。 */
+  if (typeof out.score === 'number' && Array.isArray(out.reasons)) {
+    const hasCombo = out.reasons.some((r) => r && (r.combo || r.combo === undefined && /组合信号升级|Combined signals escalated/i.test(String(r.label || ''))));
+    out.reasons.forEach((r) => { if (r) delete r.combo; });
+    if (hasCombo && typeof out.threshold === 'number' && out.score < out.threshold) {
+      // 抬分幅度记在升级那条理由的 weight 上（旧侧原本是 0），两侧都按同一规则改写后再比
+      const bump = out.threshold - out.score;
+      out.score = out.threshold;
+      for (const r of out.reasons) {
+        if (r && /组合信号升级|Combined signals escalated/i.test(String(r.label || ''))) { r.weight = bump; break; }
+      }
+    }
+  }
   return out;
+}
+
+/* ★ 2026-12-14：本轮**有意**改了两处口径（用户实测反馈：境外英文站被报「疑似面向国内用户」）：
+     ① 「缺备案号(ICP)」从「.cn 或 已判仿冒」收窄为「只对 .cn」；
+     ② 非 .cn 的仿冒站把原来另计的 18 分并进仿冒本身（60 → 78），理由只剩一条。
+   为了继续用「逐字节一致」当回归闸门，这里把**两侧**按同一规则归一化后再比：
+     · 非 .cn：去掉那条 ICP 理由、把它的分值并回仿冒理由（总分因此必须仍然相等）；
+     · 所有站：ICP 的依据文案本轮改写，统一成占位符（只比「这条命中过」，不比措辞）；
+     · 仿冒依据末尾新增的「未找到备案佐证」后缀（中英）两边都剥掉。
+   这样「除了这两处口径以外还悄悄改了别的」仍然会被抓住。 */
+const RE_SPOOF = /(仿冒|impersonat)/i;
+const RE_ICP = /(缺备案号|Missing ICP)/i;
+const NOICP_TAIL = /[（(]?(该域名)?未找到 ICP 备案佐证[）)]?|\s*\(no ICP filing corroboration for this domain\)\s*$/;
+
+function normIcpScope(host, out) {
+  if (!out || out.error || typeof out !== 'object') return out;
+  const o = JSON.parse(JSON.stringify(out));
+  const isCn = /\.cn$/i.test(String(host || ''));
+  if (!Array.isArray(o.reasons)) return o;
+  if (!isCn) {
+    const i = o.reasons.findIndex((r) => r && RE_ICP.test(r.label));
+    if (i >= 0) {
+      const icp = o.reasons.splice(i, 1)[0];
+      const j = o.reasons.findIndex((r) => r && RE_SPOOF.test(r.label));
+      if (j >= 0) o.reasons[j].weight += (icp.weight || 0);
+      // 不能 delete：新侧 features 里仍有这个键（值 false），删了反而制造差异
+      if (o.features) o.features.icpMissing = false;
+    }
+  }
+  o.reasons.forEach((r) => {
+    if (!r) return;
+    if (RE_ICP.test(r.label)) r.detail = '<icp-detail>';
+    if (RE_SPOOF.test(r.label)) r.detail = String(r.detail || '').replace(NOICP_TAIL, '').trim();
+  });
+  return o;
 }
 
 function eq(name, a, b) {
@@ -153,12 +204,12 @@ for (const [name, d] of Object.entries(F)) {
   let ra, rb;
   try { ra = A.analyze(data); } catch (e) { ra = { error: String(e && e.message) }; }
   try { rb = B.analyze(data); } catch (e) { rb = { error: String(e && e.message) }; }
-  eq(`analyze.${name}`, ra, rb);
+  eq(`analyze.${name}`, normIcpScope(data.hostname, ra), normIcpScope(data.hostname, rb));
   // ④ 二次调用（热缓存）
   let ra2, rb2;
   try { ra2 = A.analyze(data); } catch (e) { ra2 = { error: String(e && e.message) }; }
   try { rb2 = B.analyze(data); } catch (e) { rb2 = { error: String(e && e.message) }; }
-  eq(`analyze.${name} (warm)`, ra2, rb2);
+  eq(`analyze.${name} (warm)`, normIcpScope(data.hostname, ra2), normIcpScope(data.hostname, rb2));
 }
 
 /* ---------------- ③ 名单 / 仿冒 / ICP 函数 ---------------- */
@@ -196,7 +247,30 @@ for (const e of entries) {
   for (const k of keys) eq('listReason(' + k + ')', A.listReason(k, 100), B.listReason(k, 100));
 }
 eq('thresholds', A.thresholds, B.thresholds);
-eq('CATEGORIES', A.CATEGORIES, B.CATEGORIES);
+// ★ 2026-12-14：两个维度的 desc 有意改写（ICP 只对 .cn / 仿冒把 18 分并进来）。
+//   结构字段（id/label/weight）仍逐字节比；说明单独核对口径，防止「改漏了」。
+/* ★ 2026-12-14（晚）：本轮有意把「权重」语义收敛成「该项上限」，顺带修正一处陈年错值：
+     linkAnalysis 的设置页默认写着 50，而检测器自 2026-10-27 重写后就封顶 24 —— 默认值改成 24。
+     除这一项外，id/label/weight 仍要求逐字节一致；那一项单独用下面一条断言锁死新值。
+     新增的 perHit（单价，只读元信息，供界面与文案解释）不属于结构字段，两侧都不比。 */
+const catBrief = (list) => (list || []).map((c) => ({
+  id: c.id,
+  label: c.label,
+  weight: c.id === 'linkAnalysis' ? '<fixed-20261214>' : c.weight
+}));
+eq('CATEGORIES（id/label/weight）', catBrief(A.CATEGORIES), catBrief(B.CATEGORIES));
+eq('CATEGORIES.linkAnalysis 上限 = 24（本轮修正，旧 50 是重写前的口径）',
+  (A.CATEGORIES.filter((c) => c.id === 'linkAnalysis')[0] || {}).weight, 24);
+{
+  const descOf = (list, id) => (((list || []).filter((c) => c.id === id)[0] || {}).desc || '');
+  const aIcp = descOf(A.CATEGORIES, 'icpMissing');
+  const aImp = descOf(A.CATEGORIES, 'domainImpersonation');
+  const bad = [];
+  if (!/\.cn/.test(aIcp)) bad.push('icpMissing 说明没提 .cn');
+  if (!/78/.test(aImp)) bad.push('domainImpersonation 说明没提 78');
+  if (/面向国内|mainland users/i.test(aIcp)) bad.push('icpMissing 仍在说「面向国内用户」');
+  if (bad.length) { fail++; console.log('  FAIL CATEGORIES.desc 口径 → ' + bad.join(' | ')); } else { passed++; }
+}
 eq('STRONG_FEATURES', A.STRONG_FEATURES, B.STRONG_FEATURES);
 {
   const a = A.wildHelpLines('cloudBlack');

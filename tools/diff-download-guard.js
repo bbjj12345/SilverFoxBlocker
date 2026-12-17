@@ -357,6 +357,28 @@ console.log('3) 结构护栏');
   ok('background.js 不再自带判定顺序（_tierMain 已消失）', cur.indexOf('_tierMain') === -1);
   ok('主链只剩两处判决调用', (cur.match(/GUARD\.judge(MainDownload|SourceStage)/g) || []).length === 2);
   ok('checkAutoDownload 只剩一处判决调用入口', (cur.match(/GUARD\.judgeAutoDownload\(facts\)/g) || []).length === 2);
+  /* ★ 2026-12-15：非高危静态资源豁免（assetSave）是**新实现独有**的分支 —— 旧实现里没有
+     「图片/音视频/字体」这个概念，所以它不进「旧 vs 新」差分（事实桩不传 assetSave 时
+     两侧仍然逐项一致，见上面 cmpAuto）。这里用两条单向断言锁住：
+       · 传 assetSave 时必须 skip/asset，且**先于**分析期；
+       · 同一事实去掉 assetSave 必须回到 block/analysis（旧语义没被顺手改掉）。
+     为什么不留「改两处才生效」的隐患：这条分支是修「右键另存图片被拦」的唯一出口，
+     被合并/删掉时若没人报错，用户会重新看到壁纸保存被拦。 */
+  (function () {
+    const b = {
+      highRisk: false, enabledGlobal: true, autoDownloadGuard: true, byExtensionOther: false,
+      analyzing: true, strongGesture: false, gesture: false, blProtected: false,
+      siteKey: 'wp.example', siteSeen: true
+    };
+    const withAsset = G.judgeAutoDownload(Object.assign({}, b, { assetSave: true }));
+    ok('非高危 + assetSave → skip/asset（且先于分析期）',
+      withAsset.action === G.AUTO_ACTION.SKIP && withAsset.reason === 'asset',
+      withAsset.action + '/' + withAsset.reason);
+    const withoutAsset = G.judgeAutoDownload(Object.assign({}, b, { assetSave: false }));
+    ok('同一事实去掉 assetSave → 仍 block/analysis（旧语义未改）',
+      withoutAsset.action === G.AUTO_ACTION.BLOCK && withoutAsset.reason === 'analysis',
+      withoutAsset.action + '/' + withoutAsset.reason);
+  })();
   ok('领域层决策模块零 CJK', (function () {
     const a = fs.readFileSync(path.join(ROOT, 'src/domain/download/auto-guard.js'), 'utf8');
     const b = fs.readFileSync(path.join(ROOT, 'src/domain/download/main-guard.js'), 'utf8');

@@ -43,6 +43,47 @@ const IV_BYTES = 12;          // AES-GCM 标准 nonce 长度
 function b64(buf) { return Buffer.from(buf).toString('base64'); }
 function unb64(s) { return Buffer.from(String(s || ''), 'base64'); }
 
+// 2026-12-16：从名单顶层读分发日期（version，兼容常见字段），写进信封 version。
+// 扩展据此判断镜像日期是否早于上次更新日期（旧信封没有 version 时退回信封 at）。
+function cloudVersionOf(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  const keys = ['version', 'updatedAt', 'updated_at', 'publishedAt', 'published_at', 'distDate', 'date'];
+  for (let i = 0; i < keys.length; i++) {
+    const v = obj[keys[i]];
+    if (v == null || v === '') continue;
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v).trim()) || /^(\d{4})(\d{2})(\d{2})$/.exec(String(v).trim());
+    if (m) return m[1] + '-' + m[2] + '-' + m[3];
+  }
+  return '';
+}
+
+// 2026-12-17：打包时自动生成版本（本机时区的 ISO 时间戳，精确到秒，带时区偏移）。
+// 例：2026-12-17T11:35:08+08:00 —— 开头仍是本地 YYYY-MM-DD（展示日期不变），
+// 同时带完整时间点，同一天多次发布也能分出先后。生成后自动写入名单、信封与 .packed.json，
+// 不再需要手动改 JSON 里的 version。
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+function autoStamp(d) {
+  const t = d instanceof Date ? d : new Date();
+  const off = -t.getTimezoneOffset();               // 分钟；东八区 = +480
+  const sign = off >= 0 ? '+' : '-';
+  const abs = Math.abs(off);
+  return t.getFullYear() + '-' + pad2(t.getMonth() + 1) + '-' + pad2(t.getDate()) +
+    'T' + pad2(t.getHours()) + ':' + pad2(t.getMinutes()) + ':' + pad2(t.getSeconds()) +
+    sign + pad2(Math.floor(abs / 60)) + ':' + pad2(abs % 60);
+}
+
+// 把自动生成的 version 写回明文 JSON 源文件（保留原缩进与换行风格，不重排整个文件）。
+function stampSourceText(text, ver) {
+  if (/^\s*\{/.test(text) && /"version"\s*:\s*"[^"]*"/.test(text)) {
+    return text.replace(/("version"\s*:\s*")[^"]*(")/, '$1' + ver + '$2');
+  }
+  const nl = text.indexOf('\r\n') >= 0 ? '\r\n' : '\n';
+  const m = /^(\s*\{)(\r?\n)?/.exec(text);
+  if (!m) return text;
+  if (m[2]) return m[1] + nl + '  "version": "' + ver + '",' + nl + text.slice(m[0].length);
+  return m[1] + '"version": "' + ver + '",' + text.slice(m[1].length);
+}
+
 // 加密：返回可直接 JSON.stringify 的信封对象
 function encryptJson(obj, pass, meta) {
   const plain = Buffer.from(JSON.stringify(obj), 'utf8');
@@ -62,6 +103,8 @@ function encryptJson(obj, pass, meta) {
     iv: b64(iv),
     data: b64(Buffer.concat([body, tag])),
     file: (meta && meta.file) || '',
+    // 2026-12-16：名单分发日期（YYYY-MM-DD）；旧信封无此字段时扩展退回 at 的日期
+    version: (meta && meta.version) || '',
     bytes: plain.length,
     at: new Date().toISOString()
   };
@@ -104,6 +147,11 @@ function main(argv) {
   };
   const EXT_DIR = path.resolve(__dirname, '..');
   let src = path.resolve(getArg('--src', path.join(EXT_DIR, '..', 'SilverFoxBlocker-Cloud')));
+  // 兼容当前仓库布局：云端仓库在仓库根目录（New/SilverFoxBlocker 的上两级）
+  if (!getArg('--src', '') && !fs.existsSync(src)) {
+    const alt = path.resolve(EXT_DIR, '..', '..', 'SilverFoxBlocker-Cloud');
+    if (fs.existsSync(alt)) src = alt;
+  }
   const out = path.resolve(getArg('--out', path.join(EXT_DIR, 'Cloud')));
   // 兼容两种本地布局：名单直接放在仓库根，或放在根下的 List/ 子目录。
   // （2026-11-10 起私有仓库改成了 List/ 结构，旧布局仍然照常可用）
@@ -114,6 +162,9 @@ function main(argv) {
   }
   const pass = getArg('--pass', DEFAULT_PASS);
   const verify = argv.indexOf('--verify') !== -1;
+  // 一次打包共用同一个自动时间戳；可用 --stamp 显式指定（仅测试/复现用）
+  const stampArg = getArg('--stamp', '');
+  const stamp = stampArg ? String(stampArg) : autoStamp();
 
   const files = ['blacklist.json', 'whitelist.json'];
   if (!fs.existsSync(src)) {
@@ -136,7 +187,22 @@ function main(argv) {
     const n = Array.isArray(obj) ? obj.length : (Array.isArray(obj.domains) ? obj.domains.length : 0);
     if (!n) { console.warn('⚠ ' + f + '：域名数组为空，仍然生成（扩展会按 0 条处理）'); }
 
-    const env = encryptJson(obj, pass, { file: f });
+    // 旧（2026-12-16）：const ver = cloudVersionOf(obj);   // 手写 version 原样沿用
+    // 2026-12-17：打包时自动盖时间戳（不再信手写 version），并同步写回明文 JSON 源文件。
+    const ver = stamp;
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) obj.version = ver;
+    try {
+      const raw = fs.readFileSync(p, 'utf8');
+      const next = stampSourceText(raw, ver);
+      if (next !== raw) {
+        JSON.parse(next);            // 校验改写后仍是合法 JSON，坏了宁可不动文件
+        fs.writeFileSync(p, next, 'utf8');
+      }
+    } catch (e) {
+      console.warn('⚠ ' + f + '：自动写入 version 失败（' + e.message + '），仅信封内使用该时间戳');
+    }
+    // 旧：const env = encryptJson(obj, pass, { file: f });
+    const env = encryptJson(obj, pass, { file: f, version: ver });
     const dest = path.join(out, f + '.enc');
     fs.writeFileSync(dest, JSON.stringify(env, null, 2), 'utf8');
 
@@ -152,9 +218,10 @@ function main(argv) {
         process.exitCode = 2;
       }
     }
-    packed[f] = { sha256: plainSha(obj), count: n, at: new Date().toISOString(), bytes: fs.statSync(dest).size };
+    // 旧：packed[f] = { sha256: plainSha(obj), count: n, at: new Date().toISOString(), bytes: fs.statSync(dest).size };
+    packed[f] = { sha256: plainSha(obj), count: n, at: new Date().toISOString(), version: ver, bytes: fs.statSync(dest).size };
     console.log('✓ ' + f + ' → Cloud/' + f + '.enc（' + n + ' 条，密文 ' +
-      fs.statSync(dest).size + ' 字节' + note + '）');
+      fs.statSync(dest).size + ' 字节，自动时间戳 ' + ver + note + '）');
     okCount++;
   });
 
@@ -166,4 +233,4 @@ function main(argv) {
 
 if (require.main === module) main(process.argv.slice(2));
 
-module.exports = { encryptJson, decryptEnvelope, TAG, ITER, DEFAULT_PASS };
+module.exports = { encryptJson, decryptEnvelope, TAG, ITER, DEFAULT_PASS, cloudVersionOf, autoStamp, stampSourceText };

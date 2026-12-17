@@ -476,15 +476,18 @@ async function scenarioCancel(sc) {
   const cur = fs.readFileSync(path.join(ROOT, 'background.js'), 'utf8');
   ok('background.js 里旧宿主调用已消失（downloads.erase / downloads.pause / downloads.resume）',
     !/PF\.downloads\.(erase|pause|resume)\(/.test(cur));
-  ok('background.js 只剩 9 处薄壳转发',
-    (cur.match(/_dlActions\./g) || []).length === 9);
-  /* 5.15：装配拆成四段 + 一张别名出口表。下面三条锁住「拆了但没走样」：
+  // 2026-12-14：新增 hold / expireHeld / expireDue 三处转发（暂停待确认的到期收尾）
+  ok('background.js 只剩 12 处薄壳转发',
+    (cur.match(/_dlActions\./g) || []).length === 12);
+  /* 5.15：装配拆成多段 + 一张别名出口表。下面三条锁住「拆了但没走样」：
    *   ① 标记齐全（缺一个 = 段落被合并回去，e2e 抽块也会跟着断）；
    *   ② 出口表只改名不构造（一旦在里面 new 工厂，就又有两处构造点）；
-   *   ③ 每段自己最多构造两个工厂（一段里塞三个，说明按职责切错了）。 */
-  ok('装配按四段 + 一张出口表切分', (function () {
+   *   ③ 每段自己最多构造两个工厂（一段里塞三个，说明按职责切错了）。
+   * 2026-12-14：新增 expire 段（暂停待确认的到点收尾），因为 guard 已经有 blocker/confirmer 两个工厂。 */
+  ok('装配按五段 + 一张出口表切分', (function () {
     const marks = ['// >>> dl-actions: base', '// >>> dl-actions: entry',
-      '// >>> dl-actions: guard', '// >>> dl-actions: release', '// >>> dl-actions: exports'];
+      '// >>> dl-actions: guard', '// >>> dl-actions: expire',
+      '// >>> dl-actions: release', '// >>> dl-actions: exports'];
     return marks.every(function (m) { return cur.indexOf(m) !== -1; })
       && cur.indexOf('// <<< dl-actions: end') !== -1;
   })());
@@ -496,7 +499,7 @@ async function scenarioCancel(sc) {
     return tbl.indexOf('DLACT.create') === -1 && /const _dlActions = \{/.test(tbl);
   })());
   ok('每段自己最多构造两个工厂', (function () {
-    const segs = ['base', 'entry', 'guard', 'release'];
+    const segs = ['base', 'entry', 'guard', 'expire', 'release'];
     const tags = segs.map(function (n) { return '// >>> dl-actions: ' + n; });
     return segs.every(function (n, k) {
       const i = cur.indexOf(tags[k]);

@@ -231,19 +231,21 @@ const MSGS = [
       /^THREW:/.test(oc.rets[0]) && /^THREW:/.test(nc.rets[0]), '旧=' + oc.rets[0] + ' 新=' + nc.rets[0]);
   }
 
-  /* ---------- D. 表结构：16 个类型，一个不多一个不少 ---------- */
+  /* ---------- D. 表结构：17 个类型，一个不多一个不少 ---------- */
   {
     const nn = await bootNew([], {});
     const keys = Object.keys(nn.inbox._handlers).sort();
-    t('[D] 消息表恰好 16 个类型', keys.length === 16, keys.join(', '));
+    t('[D] 消息表恰好 17 个类型', keys.length === 17, keys.join(', '));
     // 旧实现里真实注册过的 16 个 type（写死一份，防止「表里少了但样本也没测」的假绿）
+    //   2026-12-14 新增第 17 个 sf-dl-timeout-cancelled（暂停确认条 30 秒到点后的结果），旧实现没有它。
     const EXPECTED = [
       'sf-getStatus', 'sf-download-blocked', 'sf-dl-ext-blocked', 'sf-download-allow-failed',
       'sf-dl-checking', 'sf-auto-dl-blocked', 'sf-dl-taken-over', 'sf-exe-confirm',
       'sf-allow-note', 'sf-held-dropped', 'sf-held-resumed', 'sf-held-timeout',
-      'sf-resolver-hit', 'sf-payload-learned', 'sf-dl-learned', 'sf-cloud-lists-updated'
+      'sf-resolver-hit', 'sf-payload-learned', 'sf-dl-learned', 'sf-cloud-lists-updated',
+      'sf-dl-timeout-cancelled'
     ].sort();
-    t('[D] 16 个 type 与旧实现逐一对应（缺一或多一都算错）', j(keys) === j(EXPECTED),
+    t('[D] 17 个 type 与旧实现逐一对应（缺一或多一都算错）', j(keys) === j(EXPECTED),
       '缺=' + EXPECTED.filter((k) => keys.indexOf(k) < 0).join(',') +
       ' 多=' + keys.filter((k) => EXPECTED.indexOf(k) < 0).join(','));
   }
