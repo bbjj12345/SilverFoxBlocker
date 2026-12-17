@@ -1698,6 +1698,34 @@ var SFBundleBackground = (() => {
       if (!b) return a;
       return cloudVersionOlder2(a, b) ? b : a;
     }
+    function contentSig(parts) {
+      const rows = [];
+      (parts || []).forEach(function(p2) {
+        if (!p2) return;
+        if (Array.isArray(p2)) {
+          p2.map(function(x) {
+            return typeof x === "string" ? x : JSON.stringify(x);
+          }).sort().forEach(function(x) {
+            rows.push(x);
+          });
+        } else {
+          rows.push(String(p2));
+        }
+      });
+      rows.sort();
+      const str = rows.join("\n");
+      let h1 = 2166136261 >>> 0, h2 = 2654435769 >>> 0;
+      for (let i = 0; i < str.length; i++) {
+        const c = str.charCodeAt(i);
+        h1 ^= c;
+        h1 = Math.imul(h1, 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ c, 2246822507) + i >>> 0;
+      }
+      return ("00000000" + h1.toString(16)).slice(-8) + ("00000000" + h2.toString(16)).slice(-8);
+    }
+    function sameVersion(a, b) {
+      return !!a && !!b && !cloudVersionOlder2(a, b) && !cloudVersionOlder2(b, a);
+    }
     async function pull(type) {
       const isWhite = type === "white";
       const name = isWhite ? "白名单" : "黑名单";
@@ -1769,6 +1797,21 @@ var SFBundleBackground = (() => {
           warn("[SilverFoxBlocker][自动更新] " + tooOld);
           return { ok: false, error: tooOld, rejected: "older" };
         }
+        const whiteHash = contentSig([white.list, white.exceptions, white.correct]);
+        const blackHash = contentSig([black.list]);
+        const prevWhiteHash = prevMeta.white && prevMeta.white.hash;
+        const prevBlackHash = prevMeta.black && prevMeta.black.hash;
+        const conflict = function(label, candHash, prevHash, candVer, prevVer) {
+          if (prevHash && candHash !== prevHash && sameVersion(candVer, prevVer)) {
+            return label + "：同一时间戳 " + candVer + " 但内容与上次同步不同，疑似旧快照或冲突，已拒绝写入";
+          }
+          return "";
+        };
+        const conflictMsg = conflict("白名单", whiteHash, prevWhiteHash, white.version, prevWhiteVer) || conflict("黑名单", blackHash, prevBlackHash, black.version, prevBlackVer);
+        if (conflictMsg) {
+          warn("[SilverFoxBlocker][自动更新] " + conflictMsg);
+          return { ok: false, error: conflictMsg, rejected: "conflict" };
+        }
         const diff = function(prev, next) {
           const ps = new Set(prev || []), ns = new Set(next);
           return {
@@ -1803,6 +1846,8 @@ var SFBundleBackground = (() => {
           source: white.source || "云端接口",
           // 2026-12-16：记录本次写入所依据的名单分发日期（YYYY-MM-DD）
           version: white.version || "",
+          // 2026-12-17：内容指纹（同时间戳防覆盖）
+          hash: whiteHash,
           auto: true
         };
         meta.black = {
@@ -1818,6 +1863,8 @@ var SFBundleBackground = (() => {
           source: black.source || "云端接口",
           // 2026-12-16：同上
           version: black.version || "",
+          // 2026-12-17：同上
+          hash: blackHash,
           auto: true
         };
         meta.dist = white.version && black.version ? white.version > black.version ? white.version : black.version : white.version || black.version || prevMeta.dist || "";
