@@ -129,6 +129,105 @@ export function createCloudList(port) {
   // 而服务端其实成功了，还会白跑一遍镜像通道。
   const SF_CLOUD_API_TIMEOUT = 10000;
 
+  /* -------------------------------------------------------------------------
+   * 2026-12-16：云端名单分发日期（版本）识别与比较
+   *
+   * 云端 JSON 顶层约定 version: "YYYY-MM-DD"（分发日期）；读取时也兼容
+   * updatedAt / updated_at / publishedAt / published_at / date / at。
+   * 加密镜像信封的 at 是分发时间，没有 version 时用它的日期兜底。
+   * 日期统一归一成 YYYY-MM-DD，按字符串比较先后。
+   * 与 src/domain/autoupdate/cloud.js 保持同一口径（页面模块不能 import src/**）。
+   * ----------------------------------------------------------------------- */
+  const CLOUD_VERSION_KEYS = ['version', 'updatedAt', 'updated_at', 'publishedAt', 'published_at', 'distDate', 'date', 'at'];
+  function cloudValidYmd(y, m, d) {
+    if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return '';
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return '';
+    return String(y) + '-' + (m < 10 ? '0' : '') + m + '-' + (d < 10 ? '0' : '') + d;
+  }
+  function cloudDateOf(value) {
+    if (value == null) return '';
+    if (typeof value === 'number') {
+      if (!isFinite(value) || value <= 0) return '';
+      const dt = new Date(value > 1e12 ? value : value * 1000);
+      if (isNaN(dt.getTime())) return '';
+      return cloudValidYmd(dt.getFullYear(), dt.getMonth() + 1, dt.getDate());
+    }
+    const s = String(value).trim();
+    if (!s) return '';
+    let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+    if (m) return cloudValidYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+    if (m) return cloudValidYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    const t = Date.parse(s);
+    if (isNaN(t)) return '';
+    const dt = new Date(t);
+    return cloudValidYmd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+  }
+  /* 2026-12-17：版本为打包时自动生成的完整时间戳（兼容旧的 YYYY-MM-DD）；
+     比较按时间点毫秒数，同日多次编辑也能分出先后；展示日期走 cloudDateOf()。 */
+  function cloudVersionOf(obj) {
+    if (obj == null) return '';
+    if (typeof obj === 'number') {
+      if (!isFinite(obj) || obj <= 0) return '';
+      const dt = new Date(obj > 1e12 ? obj : obj * 1000);
+      return isNaN(dt.getTime()) ? '' : dt.toISOString();
+    }
+    if (typeof obj !== 'object') {
+      const s = String(obj).trim();
+      if (!s) return '';
+      let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      if (m) return cloudValidYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+      m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+      if (m) return cloudValidYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+      const _t = Date.parse(s);
+      if (!isNaN(_t)) return /^\d{4}-\d{2}-\d{2}T/.test(s) ? s : new Date(_t).toISOString();
+      m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+      return m ? cloudValidYmd(Number(m[1]), Number(m[2]), Number(m[3])) : '';
+    }
+    for (let i = 0; i < CLOUD_VERSION_KEYS.length; i++) {
+      const k = CLOUD_VERSION_KEYS[i];
+      if (obj[k] == null || obj[k] === '') continue;
+      const d = cloudVersionOf(obj[k]);
+      if (d) return d;
+    }
+    return '';
+  }
+  function cloudVersionTime(v) {
+    if (v == null) return NaN;
+    const s = String(v).trim();
+    if (!s) return NaN;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return Date.parse(s + 'T00:00:00Z');
+    const m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+    if (m) return Date.parse(m[1] + '-' + m[2] + '-' + m[3] + 'T00:00:00Z');
+    return Date.parse(s);
+  }
+  function cloudVersionOlder(a, b) {
+    const ta = cloudVersionTime(a), tb = cloudVersionTime(b);
+    return isFinite(ta) && isFinite(tb) && ta < tb;
+  }
+  function cloudVersionNewest(a, b) {
+    if (!a) return b || '';
+    if (!b) return a;
+    return cloudVersionOlder(a, b) ? b : a;
+  }
+  function cloudStoredVersion(entry) {
+    if (!entry || typeof entry !== 'object') return '';
+    const v = cloudVersionOf(entry.version);
+    if (v) return v;
+    return cloudDateOf(Number(entry.updated) || 0);
+  }
+  // 状态行里的名单日期后缀（中英由 sfBi 现拼；版本可能是完整时间戳，只显示日期部分）
+  function cloudVersionText(wv, bv) {
+    const w = cloudDateOf(wv), b = cloudDateOf(bv);
+    if (!w && !b) return '';
+    if (w && b && w === b) return sfBi('；名单日期 ' + w, '; list date ' + w);
+    const parts = [];
+    if (w) parts.push(sfBi('白名单 ' + w, 'white ' + w));
+    if (b) parts.push(sfBi('黑名单 ' + b, 'black ' + b));
+    return sfBi('；名单日期 ', '; list dates: ') + parts.join(' / ');
+  }
+
   // 兼容多种云端 JSON 形态：纯数组 / {domains:[]} / {list:[]} / {data:[]} / 换行分隔字符串
   function extractCloudArray(json) {
     if (Array.isArray(json)) return json;
@@ -386,7 +485,8 @@ export function createCloudList(port) {
   // 旧：  if (source && source !== '云端接口') s += '（数据源：' + source + '）';
   // 旧：  return s;
   // 旧：}
-  function cloudCountsText(w, b, bw, ignoredW, ignoredB, unchanged, pathB, pathW, source, correctN, excN) {
+  // 旧：function cloudCountsText(w, b, bw, ignoredW, ignoredB, unchanged, pathB, pathW, source, correctN, excN) {
+  function cloudCountsText(w, b, bw, ignoredW, ignoredB, unchanged, pathB, pathW, source, correctN, excN, versionText) {
     const en = sfIsEn();
     const sep = en ? ', ' : '、';
     const tags = function (wild, path) {
@@ -403,6 +503,8 @@ export function createCloudList(port) {
     if (ignoredW) s += sfBi('；已忽略白名单 ', '; ignored allowlist entries: ') + ignoredW + sfBi(' 条（格式不合法）', ' (malformed)');
     if (correctN) s += sfBi('；云端官网映射 ', '; cloud official-site mappings: ') + correctN + sfBi(' 条', ' entries');
     if (excN) s += sfBi('；云端例外 ', '; cloud exceptions: ') + excN + sfBi(' 条', ' entries');
+    // 2026-12-16：显示名单分发日期（拉取完成时的状态行与刷新后的状态行都会带）
+    if (versionText) s += versionText;
     if (source && source !== '云端接口') s += sfBi('（数据源：', ' (source: ') + source + (en ? ')' : '）');
     return s;
   }
@@ -498,7 +600,9 @@ export function createCloudList(port) {
         // 旧（2026-11-22 早先版本）：第 11 个实参是 mb.wildSuffix（整站后缀条数），已随口径合并删除。
         // 旧：(mb.wildSuffix || 0)
         // ★ 2026-11-23：第 11 个实参改为「云端例外条数」
-        (mw.exceptions != null ? mw.exceptions : eN)
+        (mw.exceptions != null ? mw.exceptions : eN),
+        // 2026-12-16：第 12 个实参 = 名单分发日期（旧 meta 无 version 时退回顶层 dist）
+        cloudVersionText(mw.version || m.dist, mb.version || m.dist)
       );
       // 未生效条目的明细（原文 + 原因）直接列在下面：此前只在 console 里，用户看不到
       // 旧：白名单里含 * / ? 的条目一律列为「不会生效」的杂项；2026-11-11 起白名单也支持通配，
@@ -611,7 +715,8 @@ export function createCloudList(port) {
     return JSON.parse(new TextDecoder().decode(plain));
   }
 
-  async function fetchCloudList(type) {
+  // 旧：async function fetchCloudList(type) {
+  async function fetchCloudList(type, minDate) {
     const cands = cloudUrlCandidates(type);
     const errs = [];
     // 两套短路标记必须分开：GitHub 侧 404（快照没发布）不代表 Gitee 也没有；
@@ -627,6 +732,21 @@ export function createCloudList(port) {
       try {
         const res = await fetchWithTimeout(c.url, { headers: c.headers },
           c.name === '云端接口' ? SF_CLOUD_API_TIMEOUT : SF_CLOUD_FETCH_TIMEOUT);
+        /* 2026-12-16：读取响应头（跨域自定义头已在 Worker 的 Access-Control-Expose-Headers 暴露）。
+           · X-Data-Stale: 1 —— Worker 在上游双源都失败时发的旧缓存副本，直接拒绝，绝不写入；
+           · X-List-Version —— JSON 缺 version 时的名单分发日期兜底；
+           · Last-Modified —— 镜像/代理响应头的最后修改时间（镜像日期兜底）；
+           · X-Data-Source / X-Cache-Age —— 状态行与排查用。 */
+        const hdr = function (name) {
+          try { return res.headers && typeof res.headers.get === 'function' ? res.headers.get(name) : null; } catch (e) { return null; }
+        };
+        const hdrStale = hdr('X-Data-Stale');
+        const hdrListDate = cloudVersionOf(hdr('X-List-Version'));
+        const hdrLastMod = cloudVersionOf(hdr('Last-Modified'));
+        const hdrCacheAge = hdr('X-Cache-Age');
+        if (String(hdrStale || '') === '1') {
+          throw new Error('服务端返回旧缓存副本（X-Data-Stale），已拒绝写入');
+        }
         const text = await res.text();
         if (!res.ok) {
           if (res.status === 401) throw new Error('鉴权失败：API Key 与 worker 的 LIST_API_KEY 不一致');
@@ -640,6 +760,8 @@ export function createCloudList(port) {
         }
         let json;
         try { json = JSON.parse(text); } catch (e) { throw new Error('返回的不是合法 JSON'); }
+        // 2026-12-16：加密信封在解密前先读它的分发日期（version 优先，旧信封退回 at）
+        const envVersion = c.enc ? cloudVersionOf(json) : '';
         // 加密快照：JSON 外壳解开后才是真正的名单对象，后面所有步骤完全复用。
         // 解密失败（口令不匹配 / 文件被篡改）对每个反代都是同一个结果，不必挨个重试。
         if (c.enc) {
@@ -649,6 +771,33 @@ export function createCloudList(port) {
             const err = new Error(de && de.message ? de.message : '快照解密失败');
             err.noRetry = true;
             throw err;
+          }
+        }
+        /* 2026-12-16：日期护栏（核心修复）——
+           上次成功写入时记录了名单分发日期（minDate），这次候选数据必须能识别日期且不得更早：
+             · 名单日期（内层 JSON version）早于上次 → 拒绝该通道；
+             · 加密镜像信封日期（envVersion / Last-Modified）早于上次 → 拒绝该通道；
+             · 两边都认不出日期且有基线 → 无法确认，同样拒绝（宁可不更新也不倒退）。
+           抛普通 Error（不设 noRetry），让循环继续尝试后面的通道。 */
+        /* 2026-12-17：JSON 内版本 / 响应头版本 / 镜像信封版本 / Last-Modified 可能新旧不一
+           （例如内层 JSON 的 version 是旧的手写日期，而打包时已自动把新时间戳写进信封/响应头），
+           统一取最晚的一个作为本次候选日期；只要最晚的那个不早于基线就接受。
+           这样手动编辑过的 JSON 即使旧 version 没改，也不会被自己更新的快照拦住。 */
+        const listDate = cloudVersionNewest(cloudVersionOf(json), hdrListDate);
+        const mirrorDate = c.mirror ? cloudVersionNewest(envVersion, hdrLastMod) : '';
+        const candidateDate = cloudVersionNewest(listDate, mirrorDate);
+        const prevDate = cloudDateOf(minDate);
+        // minDate 现在是完整版本（时间戳），用 cloudVersionOf 而不是 cloudDateOf 取基线
+        const prevVer = cloudVersionOf(minDate) || cloudDateOf(minDate);
+        if (prevVer) {
+          if (candidateDate && cloudVersionOlder(candidateDate, prevVer)) {
+            const shown = cloudDateOf(candidateDate) || candidateDate;
+            const prevShown = cloudDateOf(prevVer) || prevVer;
+            throw new Error((c.mirror ? '加密镜像日期 ' : '名单日期 ') + shown + ' 早于上次更新的 ' + prevShown + '，已拒绝写入');
+          }
+          if (!candidateDate) {
+            const prevShown = cloudDateOf(prevVer) || prevVer;
+            throw new Error('无法识别名单日期，无法确认不早于上次更新的 ' + prevShown + '，已拒绝写入');
           }
         }
         // ★ 2026-11-12：白名单 JSON 除 domains 外还可带 correct_sites（品牌词 → 正确官网），
@@ -678,6 +827,11 @@ export function createCloudList(port) {
         }
         // 原本就是空数组 → 允许（例如白名单暂时清空），状态行会显示 0 条，不会被误解
         r.source = c.name;
+        // 2026-12-16：本次写入所依据的名单分发日期（展示 + 写入 meta 作为下次护栏基线）
+        r.version = candidateDate || '';
+        r.listDate = listDate;
+        r.mirrorDate = mirrorDate;
+        r.cacheAge = hdrCacheAge || '';
         r.correct = correct;
         // 云端例外：真正生效的条目 + 被丢弃明细（与白名单同源）
         r.exceptions = excRes.list || [];
@@ -686,7 +840,7 @@ export function createCloudList(port) {
         // 转发到状态行（「数据源：云端接口·Gitee」），否则源站切换了用户完全看不出来。
         if (c.name === '云端接口') {
           try {
-            const ds = res.headers.get('X-Data-Source');
+            const ds = hdr('X-Data-Source');
             if (ds) r.dataSource = String(ds).slice(0, 20);
           } catch (e) { /* 读不到头不影响同步结果 */ }
         }
@@ -722,17 +876,37 @@ export function createCloudList(port) {
     // 2026-11-12：文案里的「黑白名单」会读成「黑白·名单」，加一个斜杠断词
     setCloudStatus('正在从云端拉取黑/白名单…');
     try {
-      // 两份并行拉取；任一失败都会抛错，此时本地不做任何写入（不会出现半新半旧）
-      // 两份并行拉取；任一失败都会抛错，此时本地不做任何写入（不会出现半新半旧）
-      // fetchCloudList 返回的是 { list, wild, dropped }：list 已经是「会真正生效」的条目
-      const lists = await Promise.all([fetchCloudList('white'), fetchCloudList('black')]);
-      const white = lists[0];
-      const black = lists[1];
+      /* 2026-12-16：先读本地快照与上次记录的分发日期，再把「上次日期」作为下界传给拉取。
+         旧做法先拉后读：拉取过程中没有基线，旧接口副本 / 旧加密镜像会直接覆盖新名单。 */
       const cur = await new Promise((resolve) => {
         PF.storage.local.get({
           [SF_CLOUD_KEY_WHITE]: [], [SF_CLOUD_KEY_BLACK]: [], [SF_CLOUD_KEY_CORRECT]: [], [SF_CLOUD_KEY_EXCEPTION]: [], [SF_CLOUD_META_KEY]: {}
         }, resolve);
       });
+      const prevMeta = cur[SF_CLOUD_META_KEY] || {};
+      const prevWhiteDate = cloudStoredVersion(prevMeta.white);
+      const prevBlackDate = cloudStoredVersion(prevMeta.black);
+      // 两份并行拉取；任一失败都会抛错，此时本地不做任何写入（不会出现半新半旧）
+      // fetchCloudList 返回的是 { list, wild, dropped }：list 已经是「会真正生效」的条目
+      // 旧：const lists = await Promise.all([fetchCloudList('white'), fetchCloudList('black')]);
+      const lists = await Promise.all([
+        fetchCloudList('white', prevWhiteDate),
+        fetchCloudList('black', prevBlackDate)
+      ]);
+      const white = lists[0];
+      const black = lists[1];
+      /* 写入前双保险：再按同一基线核对一次（防止 fetchCloudList 被单独调用、或实现分叉）。 */
+      const tooOld = function (label, candDate, prevDate) {
+        if (!prevDate) return '';
+        const prevShown = cloudDateOf(prevDate) || prevDate;
+        if (!candDate) return label + '缺少分发日期，无法确认不早于上次更新的 ' + prevShown + '，已拒绝写入';
+        if (cloudVersionOlder(candDate, prevDate)) {
+          return label + '日期 ' + (cloudDateOf(candDate) || candDate) + ' 早于上次更新的 ' + prevShown + '，已拒绝写入';
+        }
+        return '';
+      };
+      const rejectMsg = tooOld('白名单', white.version, prevWhiteDate) || tooOld('黑名单', black.version, prevBlackDate);
+      if (rejectMsg) throw new Error(rejectMsg);
       // 镜像覆盖：云端这份直接替换旧快照（不是并集），云端删掉的条目才会真正失效
       const diff = function (prev, next) {
         const p = new Set(prev || []);
@@ -771,7 +945,9 @@ export function createCloudList(port) {
         correct: (white.correct || []).length,
         // ★ 2026-11-23：云端例外条数（状态行展示用；0 时不显示）
         exceptions: (white.exceptions || []).length,
-        source: white.source || '云端接口'
+        source: white.source || '云端接口',
+        // 2026-12-16：本次写入所依据的名单分发日期（下次同步的拒旧基线）
+        version: white.version || ''
       };
       meta.black = {
         updated: now, count: black.list.length, pulled: black.list.length + black.dropped.length,
@@ -779,8 +955,14 @@ export function createCloudList(port) {
         paths: black.paths || 0, drops: black.dropped.slice(0, 40),
         // 旧（2026-11-22 早先版本）：wildSuffix —— 整站后缀条数，口径已合并，不再落盘。
         // 旧：wildSuffix: black.wildSuffix || 0,
-        source: black.source || '云端接口'
+        source: black.source || '云端接口',
+        // 2026-12-16：同上
+        version: black.version || ''
       };
+      // 2026-12-16：顶层记录「最近一次同步的名单分发日期」（两份取较新者），供展示/排查
+      meta.dist = (white.version && black.version)
+        ? (white.version > black.version ? white.version : black.version)
+        : (white.version || black.version || prevMeta.dist || '');
       // 内容没变就只写 meta：此前无条件 set 会触发 onChanged → 后台重注入 + 四个缓存清空，
       //   一份干净的名单也跟着抖一下。
       const payload = { [SF_CLOUD_META_KEY]: meta };
@@ -811,7 +993,9 @@ export function createCloudList(port) {
         // 旧（2026-11-22 早先版本）：第 11 个实参是 black.wildSuffix，口径合并后删除。
         // 旧：black.wildSuffix || 0
         // ★ 2026-11-23：第 11 个实参改为云端例外条数
-        , (white.exceptions || []).length
+        , (white.exceptions || []).length,
+        // 2026-12-16：第 12 个实参 = 本次拉取到的名单分发日期（拉取完成即显示）
+        cloudVersionText(white.version, black.version)
       ));
       // 旧（2026-11-22 早先版本）：曾额外打印「其中整站后缀 N」；口径合并后回到单一通配数。
       // 旧：console.log('[云端名单] 黑', black.list.length, '条（通配', black.wild.length,
@@ -822,7 +1006,8 @@ export function createCloudList(port) {
       console.log('[云端名单] 黑', black.list.length, '条（通配', black.wild.length,
         '/ 忽略', black.dropped.length, '；新增', db.added, '/ 移除', db.removed,
         '）；白', white.list.length, '条（忽略', white.dropped.length,
-        '；新增', dw.added, '/ 移除', dw.removed, '）');
+        '；新增', dw.added, '/ 移除', dw.removed, '）',
+        meta.dist ? '；名单日期 ' + meta.dist : '');
       // 被忽略的条目一定要可见：控制台里给出原文与原因，用户/作者才有办法修名单
       if (black.dropped.length || white.dropped.length) {
         console.warn('[云端名单] 以下条目未生效：', white.dropped.concat(black.dropped));

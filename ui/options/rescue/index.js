@@ -23,17 +23,36 @@ export function createRescue(port) {
   const RESCUE_360_PE_URL = port.pe360Url;
   const PF = port.host;
 
-function sfRescueDirect(btn, urlEl, url, originalText, safety, filename) {
+/* 直链文字位：写文字 + 顺手把「同一行的小字下载链接」（data-link 指的 <a>）改成同一条地址。
+   2026-12-11：MSS 的 32 位地址是运行时才算出来的，所以 href 不能只靠 HTML 写死。 */
+function setRescueUrl(el, url) {
+  if (!el) return;
+  el.textContent = url;
+  el.title = '点击复制';
+  const aId = el.getAttribute && el.getAttribute('data-link');
+  if (aId) { const a = document.getElementById(aId); if (a) a.href = url; }
+}
+
+function sfRescueDirect(btn, urlEl, url, originalText, safety, filename, done) {
   if (safety) clearTimeout(safety);
   if (btn) { btn.disabled = false; btn.textContent = originalText; }
-  if (urlEl) urlEl.textContent = url;
-  // 默认用 URL 末段当文件名；带查询串的直链（AdwCleaner 的 ?channel=release）
-  // 由配置显式给出 filename，避免把 "adwcleaner?channel=release" 当成文件名。
+  setRescueUrl(urlEl, url);
+  // 默认用 URL 末段当文件名；带查询串的直链（AdwCleaner 的 ?channel=release、
+  // MSS 的 ?packageType=…&arch=amd64）由配置显式给出 filename，避免把查询串当文件名。
   const fname = filename || (url.split('/').pop() || 'rescue.bin').split('?')[0];
   if (PF.downloads && PF.downloads.download) {
-    PF.downloads.download({ url: url, filename: fname, conflictAction: 'uniquify' });
+    /* 一定要读 lastError：否则「被拦 / 被下载器接管 / 地址不通」都会显示成「已开始下载」 */
+    try {
+      PF.downloads.download({ url: url, filename: fname, conflictAction: 'uniquify' }, function () {
+        const err = PF.runtime && PF.runtime.lastError;
+        if (done) done(err ? (err.message || 'download_failed') : null);
+      });
+    } catch (e) {
+      if (done) done((e && e.message) || 'download_failed');
+    }
   } else {
     window.open(url, '_blank', 'noopener');
+    if (done) done(null);
   }
 }
 
@@ -47,13 +66,15 @@ function sfRescueDownload(tool) {
   // KVRT / AdwCleaner：直链本身就是「最新版」，没有版本探测这一步，直接走下载。
   // 复用同一套 sfRescueDirect（写直链、调 PF.downloads、无权限时退化为新标签打开）。
   if (cfg.direct) {
-    sfRescueDirect(btn, urlEl, cfg.fallback, originalText, null, cfg.filename);
+    sfRescueDirect(btn, urlEl, cfg.fallback, originalText, null, cfg.filename, function (err) {
+      if (err) { showToast('下载失败：' + err); return; }
+      showToast('已开始下载：' + (cfg.filename || cfg.fallback.split('/').pop() || 'tool.exe'));
+    });
     try {
       const kv = {};
       kv[cfg.store] = cfg.fallback;
       if (PF.storage && PF.storage.local) PF.storage.local.set(kv);
     } catch (e) {}
-    showToast('已开始下载：' + (cfg.filename || cfg.fallback.split('/').pop() || 'tool.exe'));
     return;
   }
   const fallbackUrl = cfg.fallback;
@@ -74,18 +95,24 @@ function sfRescueDownload(tool) {
     if (btn) { btn.disabled = false; btn.textContent = originalText; }
     res = res || {};
     if (res.ok) {
-      if (urlEl) { urlEl.textContent = res.url; urlEl.title = '点击复制'; }
+      setRescueUrl(urlEl, res.url);
+      /* 32 位那一行（只有 MSS 有）：后台把同一个版本换成 arch=x86 一起回传，
+         和 64 位同步显示，也都写进缓存 —— 否则重开页面时 64 位是新版本、32 位还停在兜底版本 */
+      if (res.url32) setRescueUrl($('mtMsert32Url'), res.url32);
       // 缓存到 storage.local，下次进入页面秒显最新直链
       try {
         const kv = {};
         kv[cfg.store] = res.url;
+        if (res.url32) kv.mtMsert32Url = res.url32;
         PF.storage.local.set(kv);
       } catch (e) {}
-      showToast(res.fallback ? '自动获取失败，已使用备用直链开始下载' : ('已开始下载：' + (res.filename || res.url)));
+      if (res.downloadError) showToast('下载失败：' + res.downloadError);
+      else showToast(res.fallback ? '已用备用直链开始下载' : ('已开始下载：' + (res.filename || res.url)));
     } else {
       // 后台未触发下载：兜底直接下载备用直链
-      sfRescueDirect(btn, urlEl, fallbackUrl, originalText, null);
-      showToast('获取失败，已使用备用直链开始下载');
+      sfRescueDirect(btn, urlEl, fallbackUrl, originalText, null, cfg.filename, function (err) {
+        showToast(err ? ('下载失败：' + err) : '获取失败，已使用备用直链开始下载');
+      });
     }
   });
 }
@@ -93,8 +120,7 @@ function sfRescueDownload(tool) {
 // 直链卡片：点击复制（360 / 火绒 / KVRT / AdwCleaner 四张卡共用）
 function bindRescueCopy(el, fallback) {
   if (!el) return;
-  el.textContent = fallback;
-  el.title = '点击复制';
+  setRescueUrl(el, fallback);
   el.addEventListener('click', function () {
     const txt = el.textContent || fallback;
     try {
@@ -127,7 +153,7 @@ function bindRescue() {
         Object.keys(SF_RESCUE_TOOLS).forEach(function (tool) {
           const cfg = SF_RESCUE_TOOLS[tool];
           const el = $(cfg.url);
-          if (el && kv[cfg.store]) { el.textContent = kv[cfg.store]; el.title = '点击复制'; }
+          if (el && kv[cfg.store]) setRescueUrl(el, kv[cfg.store]);
         });
       });
     }

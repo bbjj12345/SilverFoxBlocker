@@ -35,11 +35,17 @@ export function createDetect(port) {
       const w = (typeof weights[c.id] === 'number') ? weights[c.id] : c.weight;
       // 当前加载出来的权重即视为该项「默认」，供「恢复默认」按钮回退（data-default）
       const defW = w;
+      /* ★ 2026-12-14：这里只显示「上限」，不再自己拼「每处 +N」——
+         拼出来的句子是动态串，进不了词典（英文界面会留中文）。单价与上限的关系
+         由该项的维度说明（DSC_*，随引擎走中英两套）负责讲清。 */
       return '<div class="row cat-row">' +
         '<div class="rl"><div class="rt">' + c.label + '<span class="weight">权重 ' + w + '</span></div>' +
         '<div class="rd">' + (c.desc || '') + '</div></div>' +
         '<div class="cat-ctl">' +
-          '<div class="wedit" title="调整权重：保存设置后该维度的评分权重即按此值生效">' +
+          /* 旧提示（2026-12-14 前）：「调整权重：保存设置后该维度的评分权重即按此值生效」——
+             这句把「权重」说成固定加分，与按处/按条累计的维度（假冒官方话术、跨域下载）冲突：
+             那些维度改完之后会被压成常量。现在统一为「上限，按比例缩放」。 */
+          '<div class="wedit" title="调整权重：这里调的是该项的上限，保存后按比例同时缩放单价与上限">' +
             '<span class="wlabel">调整权重</span>' +
             '<div class="wstepper">' +
               '<button type="button" class="wstep" data-d="-1" aria-label="减少权重">−</button>' +
