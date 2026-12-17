@@ -574,7 +574,10 @@ async function getText(url, opts, ms) {
   try {
     const res = await fetch(url, Object.assign({}, opts || {}, { signal: controller.signal }));
     const text = await res.text();
-    return { ok: res.ok, status: res.status, text: text };
+    // 2026-12-17：顺手带出 Last-Modified，作为自动版本（文件实际修改时间）的来源之一
+    let lm = "";
+    try { lm = (res.headers && typeof res.headers.get === "function") ? (res.headers.get("last-modified") || "") : ""; } catch (e) {}
+    return { ok: res.ok, status: res.status, text: text, lastModified: lm };
   } catch (e) {
     const msg = (e && e.message) || String(e);
     return { ok: false, status: 0, text: "", error: /abort/i.test(msg) ? "超时" : msg };
@@ -585,6 +588,9 @@ async function getText(url, opts, ms) {
 
 // 2026-12-16：识别人名单顶层的分发日期（YYYY-MM-DD），与扩展端 cloudDateOf / cloudVersionOf 同口径。
 //   Worker 把它放进响应头 X-List-Version，扩展在 JSON 缺字段时也能拿到版本并显示名单日期。
+// 2026-12-17：版本改为打包/提交时自动生成的真实时间戳；保留 YYYY-MM-DD 兼容。
+//   比较按时间点毫秒数（同一天多次发布也能分先后）；JSON 里的旧 version 与 Last-Modified
+//   同时存在时取更晚的一个 —— 手动改了 JSON 但忘了改 version，也不会被旧时间戳压住。
 function cloudDateOf(value) {
   if (value == null) return "";
   if (typeof value === "number") {
@@ -597,23 +603,69 @@ function cloudDateOf(value) {
   var s = String(value).trim();
   if (!s) return "";
   var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s) || /^(\d{4})(\d{2})(\d{2})$/.exec(s);
-  if (!m) return "";
-  var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
-  if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return "";
-  var chk = new Date(Date.UTC(y, mo - 1, d));
-  if (chk.getUTCFullYear() !== y || chk.getUTCMonth() !== mo - 1 || chk.getUTCDate() !== d) return "";
-  return y + "-" + (mo < 10 ? "0" : "") + mo + "-" + (d < 10 ? "0" : "") + d;
+  if (m) {
+    var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return "";
+    var chk = new Date(Date.UTC(y, mo - 1, d));
+    if (chk.getUTCFullYear() !== y || chk.getUTCMonth() !== mo - 1 || chk.getUTCDate() !== d) return "";
+    return y + "-" + (mo < 10 ? "0" : "") + mo + "-" + (d < 10 ? "0" : "") + d;
+  }
+  var t = Date.parse(s);
+  if (isNaN(t)) return "";
+  var dt2 = new Date(t);
+  return dt2.getUTCFullYear() + "-" + (dt2.getUTCMonth() < 9 ? "0" : "") + (dt2.getUTCMonth() + 1) + "-" +
+    (dt2.getUTCDate() < 10 ? "0" : "") + dt2.getUTCDate();
 }
-function cloudVersionOf(obj) {
-  if (!obj || typeof obj !== "object") return "";
+function cloudVersionOf(value) {
+  if (value == null) return "";
+  if (typeof value === "number") {
+    if (!isFinite(value) || value <= 0) return "";
+    var dt = new Date(value > 1e12 ? value : value * 1000);
+    return isNaN(dt.getTime()) ? "" : dt.toISOString();
+  }
+  if (typeof value !== "object") {
+    var s = String(value).trim();
+    if (!s) return "";
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s) || /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+    if (m) {
+      var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+      if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return "";
+      var chk = new Date(Date.UTC(y, mo - 1, d));
+      if (chk.getUTCFullYear() !== y || chk.getUTCMonth() !== mo - 1 || chk.getUTCDate() !== d) return "";
+      return y + "-" + (mo < 10 ? "0" : "") + mo + "-" + (d < 10 ? "0" : "") + d;
+    }
+    var t = Date.parse(s);
+    if (!isNaN(t)) {
+      // 带时区的 ISO 原文保留（开头的本地日期可用于展示）；HTTP 日期（Last-Modified）转 ISO
+      if (/^\d{4}-\d{2}-\d{2}T/.test(s)) return s;
+      return new Date(t).toISOString();
+    }
+    return "";
+  }
   var keys = ["version", "updatedAt", "updated_at", "publishedAt", "published_at", "distDate", "date", "at"];
   for (var i = 0; i < keys.length; i++) {
-    var v = obj[keys[i]];
+    var v = value[keys[i]];
     if (v == null || v === "") continue;
-    var d = cloudDateOf(v);
-    if (d) return d;
+    var d2 = cloudVersionOf(v);
+    if (d2) return d2;
   }
   return "";
+}
+function cloudVersionTime(v) {
+  if (v == null) return NaN;
+  var s = String(v).trim();
+  if (!s) return NaN;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return Date.parse(s + "T00:00:00Z");
+  var m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+  if (m) return Date.parse(m[1] + "-" + m[2] + "-" + m[3] + "T00:00:00Z");
+  return Date.parse(s);
+}
+function newestCloudVersion(a, b) {
+  if (!a) return b || "";
+  if (!b) return a;
+  var ta = cloudVersionTime(a), tb = cloudVersionTime(b);
+  if (isFinite(ta) && isFinite(tb) && ta < tb) return b;
+  return a;
 }
 
 // 只接受「真的是一份名单」的 JSON。两个源出错时都可能回 200 + {"message":...} 之类的 JSON，
@@ -651,7 +703,8 @@ async function readFromGithub(env, file, deadline) {
       const pi = parseList(r.text);
       if (!pi.ok) { tries.push({ src: "GitHub", path: path, error: pi.why }); continue; }
       // 旧：return { ok: true, text: r.text, source: "GitHub", path: path, count: pi.count, tries: tries };
-      return { ok: true, text: r.text, source: "GitHub", path: path, count: pi.count, version: pi.version || "", tries: tries };
+      var ghVer = newestCloudVersion(pi.version || "", cloudVersionOf(r.lastModified || ""));
+      return { ok: true, text: r.text, source: "GitHub", path: path, count: pi.count, version: ghVer, tries: tries };
     }
     tries.push({ src: "GitHub", path: path, status: r.status, error: r.error || ("HTTP " + r.status) });
     // 401/403 是 token 失效或没权限；429 是 GitHub 限流。换目录也一样，别浪费预算
@@ -691,7 +744,8 @@ async function readFromGitee(env, file, deadline) {
         const pi = parseList(r.text);
         if (!pi.ok) { tries.push({ src: "Gitee", path: path, ref: ref || "(默认)", error: pi.why }); continue; }
         // 旧：return { ok: true, text: r.text, source: "Gitee", path: path, ref: ref || "(默认)", count: pi.count, tries: tries };
-        return { ok: true, text: r.text, source: "Gitee", path: path, ref: ref || "(默认)", count: pi.count, version: pi.version || "", tries: tries };
+        var gtVer = newestCloudVersion(pi.version || "", cloudVersionOf(r.lastModified || ""));
+        return { ok: true, text: r.text, source: "Gitee", path: path, ref: ref || "(默认)", count: pi.count, version: gtVer, tries: tries };
       }
 
       tries.push({ src: "Gitee", path: path, ref: ref || "(默认)", status: r.status, error: r.error || ("HTTP " + r.status) });

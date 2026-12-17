@@ -1079,22 +1079,47 @@ var SFBundleBackground = (() => {
   }
   function cloudVersionOf(obj) {
     if (obj == null) return "";
-    if (typeof obj === "string" || typeof obj === "number") return cloudDateOf(obj);
-    if (typeof obj !== "object") return "";
+    if (typeof obj === "number") {
+      if (!isFinite(obj) || obj <= 0) return "";
+      const dt = new Date(obj > 1e12 ? obj : obj * 1e3);
+      return isNaN(dt.getTime()) ? "" : dt.toISOString();
+    }
+    if (typeof obj !== "object") {
+      const s = String(obj).trim();
+      if (!s) return "";
+      let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      if (m) return _validYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+      m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+      if (m) return _validYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+      const _t = Date.parse(s);
+      if (!isNaN(_t)) return /^\d{4}-\d{2}-\d{2}T/.test(s) ? s : new Date(_t).toISOString();
+      m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+      return m ? _validYmd(Number(m[1]), Number(m[2]), Number(m[3])) : "";
+    }
     for (let i = 0; i < CLOUD_VERSION_KEYS.length; i++) {
       const k = CLOUD_VERSION_KEYS[i];
       if (obj[k] == null || obj[k] === "") continue;
-      const d = cloudDateOf(obj[k]);
+      const d = cloudVersionOf(obj[k]);
       if (d) return d;
     }
     return "";
   }
+  function cloudVersionTime(v) {
+    if (v == null) return NaN;
+    const s = String(v).trim();
+    if (!s) return NaN;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return Date.parse(s + "T00:00:00Z");
+    const m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+    if (m) return Date.parse(m[1] + "-" + m[2] + "-" + m[3] + "T00:00:00Z");
+    return Date.parse(s);
+  }
   function cloudVersionOlder(a, b) {
-    return !!a && !!b && String(a) < String(b);
+    const ta = cloudVersionTime(a), tb = cloudVersionTime(b);
+    return isFinite(ta) && isFinite(tb) && ta < tb;
   }
   function cloudStoredVersion(entry) {
     if (!entry || typeof entry !== "object") return "";
-    const v = cloudDateOf(entry.version);
+    const v = cloudVersionOf(entry.version);
     if (v) return v;
     return cloudDateOf(Number(entry.updated) || 0);
   }
@@ -1668,6 +1693,11 @@ var SFBundleBackground = (() => {
         return null;
       }
     }
+    function newerVersion(a, b) {
+      if (!a) return b || "";
+      if (!b) return a;
+      return cloudVersionOlder2(a, b) ? b : a;
+    }
     async function pull(type) {
       const isWhite = type === "white";
       const name = isWhite ? "白名单" : "黑名单";
@@ -1676,7 +1706,10 @@ var SFBundleBackground = (() => {
       if (String(respHeader(json, "X-Data-Stale") || "") === "1") {
         throw new Error(name + "：服务端返回旧缓存副本（X-Data-Stale），已拒绝写入");
       }
-      const listVersion = cloudVersionOf2(json) || cloudVersionOf2(respHeader(json, "X-List-Version")) || cloudVersionOf2(respHeader(json, "Last-Modified"));
+      const listVersion = newerVersion(
+        newerVersion(cloudVersionOf2(json), cloudVersionOf2(respHeader(json, "X-List-Version"))),
+        cloudVersionOf2(respHeader(json, "Last-Modified"))
+      );
       const raws = extractDomains2(json);
       if (!raws) throw new Error(name + "：返回的结构无法识别（找不到域名数组）");
       const r = sanitize(raws, isWhite ? "cloudWhite" : "cloudBlack");
