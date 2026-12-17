@@ -1,0 +1,51 @@
+# Cannot sign in with a PIN
+
+For users who sign in to Windows with a Microsoft account, the PIN may stop working after leaving Safe Mode. This usually happens because some services or drivers do not load fully in Safe Mode, so the PIN verification components (TPM, Windows Hello services) do not come back properly. Try these in order:
+
+Method 1: sign in with a password and reset the PIN (simplest; requires that “For improved security, only allow Windows Hello sign-in for Microsoft accounts on this device” was turned off beforehand under Settings → Accounts → Sign-in options)
+
+- On the sign-in screen click “Sign-in options” and choose the password icon (usually a key). Sign in with the Microsoft account password (or the local account password, though PIN users normally sign in with a Microsoft account).
+- Once in, open Settings → Accounts → Sign-in options.
+- Find PIN (Windows Hello), click “Remove”, then restart the computer.
+- After the restart open “Sign-in options” again, click “Add” or “Set up my PIN”, and create a new PIN following the prompts.
+
+Method 2: delete the NGC folder (repair the PIN store)
+
+If method 1 does not help, the PIN store (the NGC folder) may be damaged and has to be cleared by hand:
+
+- Enter Safe Mode (on the sign-in screen hold Shift and click “Restart”, then choose Troubleshoot → Advanced options → Startup Settings → Restart, and press F4 for Safe Mode).
+- Sign in with the password, then press Win+E to open File Explorer.
+- Paste this path into the address bar and press Enter: `C:\Windows\ServiceProfiles\LocalService\AppData\Local\Microsoft`
+- Find the `Ngc` folder, right-click and delete it. If you are told you lack permission: right-click the folder → Properties → Security → Advanced → Change owner, enter the computer name or your user name, tick “Replace owner on subcontainers and objects”, apply, then delete.
+- Restart, sign in normally and set up the PIN again.
+
+Method 3: enable password sign-in through the registry (advanced)
+
+If the sign-in screen will not switch to password sign-in at all, edit the registry from the recovery environment:
+
+- Enter the Windows Recovery Environment (WinRE): on the sign-in screen hold Shift and click “Restart”, or force-restart the computer 2–3 times to trigger automatic repair.
+- Choose Troubleshoot → Advanced options → Command Prompt.
+- Type `regedit` and press Enter to open Registry Editor.
+- Select `HKEY_LOCAL_MACHINE`, then “File” → “Load Hive”.
+- Browse to `C:\Windows\System32\config\SOFTWARE`, open it, and give the hive any name (for example `Offline`).
+- Expand `HKEY_LOCAL_MACHINE\Offline\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device`.
+- Double-click `DevicePasswordLessBuildVersion` on the right, change the value data from 2 to 0, and click OK.
+- Select the `Offline` hive you just loaded, click “File” → “Unload Hive”, and close Registry Editor.
+- Exit Command Prompt and choose “Continue to Windows”. After the restart the sign-in screen offers a password option; sign in with the password and then set up the PIN again.
+
+Method 4: create a new local administrator account
+
+If none of the above works, create a new account to work around the problem. In the WinRE command prompt, type these commands one per line:
+
+`net user <username> <password> /add`
+`net localgroup administrators <username> /add`
+
+(Replace `<username>` and `<password>` with what you want, for example `admin` and `123456` — pick your own password.)
+
+Restart the computer, sign in with the new account, then either move the original account's files over, or set up a PIN in the new account and switch back to the original one.
+
+Please note:
+
+If BitLocker or Device encryption is enabled, back up the 48-digit recovery key before clearing the TPM or modifying system files, or the data may become inaccessible. The recovery key can be looked up at https://account.microsoft.com/devices/recoverykey; use the entry with the latest date. `OSV` is the system drive (C:), `FDV` is a data drive (D:, E: and so on).
+
+TPM problems: if the PIN frequently becomes unavailable, search for “Security processor troubleshooting” in Windows, click “Clear TPM” and restart (again, mind the recovery key).

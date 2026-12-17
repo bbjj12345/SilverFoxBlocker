@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>General rescue from a locked computer · Emergency playbooks</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
+  --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
+  --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
+}
+/* 2026-12-11：这一页原来跟的是「系统深色 / 浅色」（@media prefers-color-scheme），
+   而扩展自己有独立的 colorMode 设置 —— 结果扩展选暗黑、这一页却跟着系统亮着。
+   现在明暗只由 html.theme-light 决定：theme.js 按扩展设置上色，页面右上角那枚按钮只改本页。
+   旧写法按「只注释保留」的约定留在下面：
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+    --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+    --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+  }
+}
+*/
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+  --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+  --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.doc { max-width: 820px; margin: 0 auto; padding: 28px 22px 64px; }
+.doc-nav {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 22px;
+  border-bottom: 1px dashed var(--line); font-size: 13px;
+}
+.doc-nav a { color: var(--accent); text-decoration: none; }
+.doc-nav a:hover { text-decoration: underline; }
+/* 中英对照入口（2026-12-05）：每一页右上角一枚小胶囊，点了换语种。
+   这是静态页，不能靠脚本切语言 —— 英文版是生成期产出的另一份 html。 */
+.doc-nav .doc-lang {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 12px; text-decoration: none;
+}
+.doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+/* 本页明暗开关（2026-12-11）：与语言胶囊同一副长相；只改这一页的 html.theme-light，
+   点了也不会去动扩展设置（逻辑在 theme.js，写的是 localStorage 的 sfPlansTheme）。 */
+.doc-theme {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  line-height: 1.7; cursor: pointer; white-space: nowrap;
+}
+.doc-theme:hover { color: var(--text); border-color: var(--accent); }
+.doc-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doc-body h1 {
+  font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
+}
+.doc-body h2 {
+  font-size: 19px; margin: 30px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.doc-body h3 { font-size: 16px; margin: 22px 0 8px; }
+.doc-body h4, .doc-body h5, .doc-body h6 { font-size: 15px; margin: 18px 0 6px; }
+.doc-body p { margin: 10px 0; white-space: pre-wrap; }
+/* 代码 / 命令块：连续代码行单独成块，等宽 + 横向滚动，Tab 已按 4 空格展开 */
+.doc-body .doc-pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--code-bg); border-left: 3px solid var(--line);
+  overflow-x: auto; white-space: pre;
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65;
+}
+/* 分栏 / 表格：txt 里用 Tab、空格对齐的「方法 / 原理 / 特点」这类内容。
+   直接当正文会因比例字体而参差，转成真表格后列由浏览器对齐，长文在单元格内折行。 */
+.doc-body .doc-table-wrap { overflow-x: auto; }
+.doc-body .doc-table {
+  width: 100%; margin: 14px 0; border-collapse: collapse;
+  font-size: 13.5px; line-height: 1.65;
+}
+.doc-body .doc-table th, .doc-body .doc-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.doc-body .doc-table th { background: var(--code-bg); font-weight: 700; white-space: nowrap; }
+/* 第一列多是名字 / 键名（TrojanDownloader、ADDITIONAL_ INFORMATION），
+   折行会把标识符切两半；给足宽度让它整段显示。 */
+.doc-body .doc-table td:first-child { white-space: nowrap; }
+.doc-body .doc-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body ul, .doc-body ol { margin: 10px 0; padding-left: 24px; }
+.doc-body li { margin: 5px 0; }
+.doc-body li::marker { color: var(--accent); }
+.doc-body blockquote {
+  margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--warn);
+  background: var(--code-bg); border-radius: 0 10px 10px 0; color: var(--text);
+}
+.doc-body blockquote p { margin: 0; }
+.doc-body code {
+  padding: 1px 6px; border-radius: 6px; background: var(--code-bg);
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: .92em;
+}
+.doc-body hr { border: 0; border-top: 1px dashed var(--line); margin: 24px 0; }
+.doc-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(143,182,255,.35); }
+.doc-body a:hover { border-bottom-color: currentColor; }
+.doc-body a[target="_blank"]::after { content: " ↗"; font-size: .85em; opacity: .7; }
+.doc-foot {
+  margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--muted);
+}
+/* 目录页 */
+.doc-index h1 { margin-bottom: 6px; }
+.doc-index .doc-lead { color: var(--muted); font-size: 13.5px; margin: 0 0 22px; }
+.plan-list { display: grid; gap: 12px; }
+.plan-card {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  text-decoration: none; color: inherit;
+  transition: transform .15s, border-color .18s;
+}
+.plan-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.plan-idx {
+  flex: 0 0 auto; min-width: 30px; text-align: center; font-weight: 800;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.plan-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-t { font-weight: 800; font-size: 15.5px; }
+.plan-d { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.doc-empty {
+  padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px;
+  color: var(--muted); text-align: center; background: var(--panel);
+}
+@media print {
+  /* 打印一律白底：这里必须连 .theme-light 一起写，否则它的优先级比 :root 高、压不住 */
+  :root, :root.theme-light { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  .doc { max-width: none; padding: 0; }
+  .doc-nav, .doc-foot { display: none; }
+  .doc-body a { color: #000; }
+}
+</style>
+<script src="theme.js"></script>
+</head>
+<body>
+<main class="doc">
+  <nav class="doc-nav">
+    <a href="index.en.html">← All playbooks</a>
+    <a class="doc-lang" href="%E8%AE%A1%E7%AE%97%E6%9C%BA%E9%94%81%E6%9C%BA%E7%9A%84%E4%B8%80%E8%88%AC%E9%80%9A%E7%94%A8%E8%A7%A3%E6%95%91%E6%96%B9%E6%B3%95.html">中文</a>
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ Light" data-label-dark="☾ Dark" data-title-light="This page: light · click for dark (this page only; the extension setting is untouched)" data-title-dark="This page: dark · click for light (this page only; the extension setting is untouched)" aria-pressed="false">☾ Dark</button>
+    <a class="doc-back-settings" href="../options.html#sec=tools">Back to Settings · Rescue &amp; Tools</a>
+  </nav>
+  <article class="doc-body">
+<h1>General rescue from a locked computer</h1>
+<p>0x1 General rescue from a screen locker</p>
+<p>How the program works</p>
+<p>A screen locker is essentially a large window that starts automatically at boot, covers the whole display, and has no non-client area. At the same time it blocks Task Manager, Command Prompt and similar tools by installing message hooks, editing the registry or running a process-watch loop, so the user cannot terminate it by ordinary means. The window therefore exists from boot and cannot be closed; you need the correct password to get the computer back.</p>
+<p>How to fix it</p>
+<p>A screen locker normally starts through an autostart entry. Windows 7 users can press F8 at boot (Windows 10 needs WinRE) to enter Safe Mode. Safe Mode loads only the drivers, services and applications the OS needs, so the malicious program does not run and the computer is usable. In Safe Mode, look for the suspicious startup entry (with <code>msconfig</code>, for example), disable it so the program no longer starts, boot normally, and finally delete the malicious files.</p>
+<p>Careful! The registry stores configuration for the system and applications, and casually changing permissions on registry keys can have serious consequences. Prefer <code>msconfig</code> for services and startup items first. If you cannot find the malicious entry there, back up the registry before going in.</p>
+<hr>
+<p>0x2 General rescue from a user-account lock</p>
+<p>How the program works</p>
+<p>A user-account locker usually forces a new password on the account with the <code>net user</code> command.</p>
+<p>How to fix it</p>
+<p>You need a PE boot disk (make one on a working computer or buy one; prefer a UEFI-capable PE). Boot from it, then use the PE's built-in password tool to clear the account password. The tool differs between PE builds; the exact steps are not covered here.</p>
+<hr>
+<p>0x3 General rescue from a boot lock</p>
+<p>How the program works</p>
+<p>A boot lock — also called a hard-disk logical lock or MBR lock — works by damaging the hard disk's master boot sector, so the computer cannot find the system.</p>
+<p>The Master Boot Record (MBR), also called the master boot sector, is the first sector the computer reads from the disk at boot; its three-dimensional address is (cylinder, head, sector) = (0, 0, 1). The information in the MBR can be written by any partitioning tool running on any OS; it is not tied to a particular system — as long as a valid MBR exists, any operating system can boot. The MBR records information about the disk itself and the size and position of its partitions, and is the key entry point for the data. If it is damaged, the basic data structures on the disk are lost.</p>
+<p>The malware first copies the correct boot-sector data elsewhere as a backup, then writes the author's data into the boot sector: the message to display, the password characters, the comparison code and the restore code. When the victim types the password, the comparison code checks it against the stored characters; if it matches, the restore code copies the backed-up boot data back to its original place, and the computer can find and start the operating system again.</p>
+<p>How to fix it</p>
+<p>You need a PE boot disk (make one on a working computer or buy one; prefer a UEFI-capable PE) and hard-disk partitioning software (DiskGenius, for example).</p>
+<p>(1) Using DiskGenius as the example: boot into PE, then open DiskGenius — either the copy bundled with the PE or one you brought along. It must be DiskGenius Professional 4.5 or later.</p>
+<p>(2) In DiskGenius find the damaged disk (the sign is a disk that was partitioned and worked fine, but whose partitions disappeared after the lock). Run “Search for lost partitions” and keep every partition it finds; when the search finishes, click “Save changes”.</p>
+<p>(3) If the partition table is MBR, rebuild the master boot record (“Rebuild MBR”), then repair the BCD with a boot-repair tool (bcdautofix, for example) and the computer should boot again.</p>
+<p>(4) If the partition table is GPT, first delete the small partitions the search found — do not delete the large ones (C:, D: and so on). With DiskGenius 5.2 or later, create ESP/MSR partitions in the free sectors, then use a “BIOS/UEFI boot repair tool” to recreate the boot entry, and the computer should boot again.</p>
+<p>GPT and MBR partition tables differ: on a UEFI system, the operating system on a GPT disk is normally started by an EFI application file in the ESP partition, not by a boot program on the active primary partition.</p>
+  </article>
+  <footer class="doc-foot">SilverFoxBlocker · Emergency playbooks · Generated from the documents bundled with the extension — do not edit by hand</footer>
+</main>
+</body>
+</html>

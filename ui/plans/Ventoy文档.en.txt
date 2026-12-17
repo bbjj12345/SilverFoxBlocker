@@ -1,0 +1,17 @@
+# Making the motherboard trust the Ventoy certificate
+
+1. The first boot from a Ventoy drive fails with `Error: Verification failed.`
+
+2. Click OK and choose `Enroll keys from disk`.
+
+3. Choose `VTOYEFI`, then the `.cer` entry with the long file name.
+
+4. Choose Continue, then Yes, then Reboot.
+
+5. After the reboot, boot into Ventoy as usual.
+
+About partitioning:
+
+Prefer GPT for a new computer (2015 or later), UEFI support, a drive larger than 2 TB, or Secure Boot.
+
+Prefer MBR for an old motherboard, an uncertain boot mode, or maximum compatibility.

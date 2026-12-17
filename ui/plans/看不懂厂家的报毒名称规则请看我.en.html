@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Understanding vendor detection names · Emergency playbooks</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
+  --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
+  --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
+}
+/* 2026-12-11：这一页原来跟的是「系统深色 / 浅色」（@media prefers-color-scheme），
+   而扩展自己有独立的 colorMode 设置 —— 结果扩展选暗黑、这一页却跟着系统亮着。
+   现在明暗只由 html.theme-light 决定：theme.js 按扩展设置上色，页面右上角那枚按钮只改本页。
+   旧写法按「只注释保留」的约定留在下面：
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+    --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+    --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+  }
+}
+*/
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+  --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+  --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.doc { max-width: 820px; margin: 0 auto; padding: 28px 22px 64px; }
+.doc-nav {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 22px;
+  border-bottom: 1px dashed var(--line); font-size: 13px;
+}
+.doc-nav a { color: var(--accent); text-decoration: none; }
+.doc-nav a:hover { text-decoration: underline; }
+/* 中英对照入口（2026-12-05）：每一页右上角一枚小胶囊，点了换语种。
+   这是静态页，不能靠脚本切语言 —— 英文版是生成期产出的另一份 html。 */
+.doc-nav .doc-lang {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 12px; text-decoration: none;
+}
+.doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+/* 本页明暗开关（2026-12-11）：与语言胶囊同一副长相；只改这一页的 html.theme-light，
+   点了也不会去动扩展设置（逻辑在 theme.js，写的是 localStorage 的 sfPlansTheme）。 */
+.doc-theme {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  line-height: 1.7; cursor: pointer; white-space: nowrap;
+}
+.doc-theme:hover { color: var(--text); border-color: var(--accent); }
+.doc-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doc-body h1 {
+  font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
+}
+.doc-body h2 {
+  font-size: 19px; margin: 30px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.doc-body h3 { font-size: 16px; margin: 22px 0 8px; }
+.doc-body h4, .doc-body h5, .doc-body h6 { font-size: 15px; margin: 18px 0 6px; }
+.doc-body p { margin: 10px 0; white-space: pre-wrap; }
+/* 代码 / 命令块：连续代码行单独成块，等宽 + 横向滚动，Tab 已按 4 空格展开 */
+.doc-body .doc-pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--code-bg); border-left: 3px solid var(--line);
+  overflow-x: auto; white-space: pre;
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65;
+}
+/* 分栏 / 表格：txt 里用 Tab、空格对齐的「方法 / 原理 / 特点」这类内容。
+   直接当正文会因比例字体而参差，转成真表格后列由浏览器对齐，长文在单元格内折行。 */
+.doc-body .doc-table-wrap { overflow-x: auto; }
+.doc-body .doc-table {
+  width: 100%; margin: 14px 0; border-collapse: collapse;
+  font-size: 13.5px; line-height: 1.65;
+}
+.doc-body .doc-table th, .doc-body .doc-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.doc-body .doc-table th { background: var(--code-bg); font-weight: 700; white-space: nowrap; }
+/* 第一列多是名字 / 键名（TrojanDownloader、ADDITIONAL_ INFORMATION），
+   折行会把标识符切两半；给足宽度让它整段显示。 */
+.doc-body .doc-table td:first-child { white-space: nowrap; }
+.doc-body .doc-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body ul, .doc-body ol { margin: 10px 0; padding-left: 24px; }
+.doc-body li { margin: 5px 0; }
+.doc-body li::marker { color: var(--accent); }
+.doc-body blockquote {
+  margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--warn);
+  background: var(--code-bg); border-radius: 0 10px 10px 0; color: var(--text);
+}
+.doc-body blockquote p { margin: 0; }
+.doc-body code {
+  padding: 1px 6px; border-radius: 6px; background: var(--code-bg);
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: .92em;
+}
+.doc-body hr { border: 0; border-top: 1px dashed var(--line); margin: 24px 0; }
+.doc-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(143,182,255,.35); }
+.doc-body a:hover { border-bottom-color: currentColor; }
+.doc-body a[target="_blank"]::after { content: " ↗"; font-size: .85em; opacity: .7; }
+.doc-foot {
+  margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--muted);
+}
+/* 目录页 */
+.doc-index h1 { margin-bottom: 6px; }
+.doc-index .doc-lead { color: var(--muted); font-size: 13.5px; margin: 0 0 22px; }
+.plan-list { display: grid; gap: 12px; }
+.plan-card {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  text-decoration: none; color: inherit;
+  transition: transform .15s, border-color .18s;
+}
+.plan-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.plan-idx {
+  flex: 0 0 auto; min-width: 30px; text-align: center; font-weight: 800;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.plan-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-t { font-weight: 800; font-size: 15.5px; }
+.plan-d { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.doc-empty {
+  padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px;
+  color: var(--muted); text-align: center; background: var(--panel);
+}
+@media print {
+  /* 打印一律白底：这里必须连 .theme-light 一起写，否则它的优先级比 :root 高、压不住 */
+  :root, :root.theme-light { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  .doc { max-width: none; padding: 0; }
+  .doc-nav, .doc-foot { display: none; }
+  .doc-body a { color: #000; }
+}
+</style>
+<script src="theme.js"></script>
+</head>
+<body>
+<main class="doc">
+  <nav class="doc-nav">
+    <a href="index.en.html">← All playbooks</a>
+    <a class="doc-lang" href="%E7%9C%8B%E4%B8%8D%E6%87%82%E5%8E%82%E5%AE%B6%E7%9A%84%E6%8A%A5%E6%AF%92%E5%90%8D%E7%A7%B0%E8%A7%84%E5%88%99%E8%AF%B7%E7%9C%8B%E6%88%91.html">中文</a>
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ Light" data-label-dark="☾ Dark" data-title-light="This page: light · click for dark (this page only; the extension setting is untouched)" data-title-dark="This page: dark · click for light (this page only; the extension setting is untouched)" aria-pressed="false">☾ Dark</button>
+    <a class="doc-back-settings" href="../options.html#sec=tools">Back to Settings · Rescue &amp; Tools</a>
+  </nav>
+  <article class="doc-body">
+<h1>Understanding vendor detection names</h1>
+<p>Read this together with <a href="%E7%9C%8B%E4%B8%8D%E6%87%82%E6%8A%A5%E6%AF%92%E7%B1%BB%E5%9E%8B%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">Understanding detection types</a>.</p>
+<p>Note: this document only explains detection names from Microsoft Defender, 360 and Huorong. Other Chinese antivirus products are basically not worth considering for personal users; if you can use foreign antivirus software, you already have the knowledge and skill this document offers.</p>
+<hr>
+<p>About Microsoft Defender:</p>
+<p>[Most of this section is quoted from ANY_LNK; original: <a href="https://www.bilibili.com/read/cv17745210/" target="_blank" rel="noreferrer">https://www.bilibili.com/read/cv17745210/</a> ; if you can, see <a href="https://www.bilibili.com/read/readlist/rl579945" target="_blank" rel="noreferrer">https://www.bilibili.com/read/readlist/rl579945</a> for more]</p>
+<p>●A suffix such as <code>!MTB</code>, <code>!MSR</code>, <code>!rfn</code>, or no suffix at all, means a purely local detection. Accuracy is decent.</p>
+<p>●A suffix of <code>!plock</code> (previous-generation cloud detection) or <code>!cl</code> (next-generation cloud detection) means the cloud database was involved.</p>
+<p>●A suffix of <code>!ml</code> (machine learning) is where false positives concentrate.</p>
+<p>Special note:</p>
+<p>[Quoted from ANY_LNK, <a href="https://www.bilibili.com/read/cv17745210/]" target="_blank" rel="noreferrer">https://www.bilibili.com/read/cv17745210/]</a></p>
+<p>Microsoft has no true cloud scanning. Cloud-related detections are delivered through Dynamic Security Intelligence updates sent from the cloud. This is effectively an extra local signature update: even if you go offline afterwards, the threat is still detected until the update expires (by time, by the next main virus/spyware database update, by manual removal, and so on).</p>
+<p>About <code>Win32/Wacatac.B!ml</code>:</p>
+<p>[Quoted from <a href="https://superuser.com/questions/1829864/trojanwin32-wacatac-bml-found-in-c-extend-deleted]" target="_blank" rel="noreferrer">https://superuser.com/questions/1829864/trojanwin32-wacatac-bml-found-in-c-extend-deleted]</a></p>
+<p>Detection of such files rests on a very loose rule set. For example, the rule set may be “2 of 3 matches”: (1) a generic file name (such as <code>SQOTT.exe</code>), (2) no digital signature, and (3) packed executable code.</p>
+<p>(That answer is not entirely accurate: <code>!ml</code> is mostly detected by cloud machine learning, and may also come from the BFS module — block at first sight.)</p>
+<hr>
+<p>About 360</p>
+<p>●360's QVM II has a very high false-positive rate, so real-time protection does not enable the QVM II engine by default. (Quoted from a Virus Bar regular: only 360 Antivirus has a real-time protection module; 360 Total Security only does periodic background scans and scans on read/write/execute.)</p>
+<hr>
+<p>About Huorong</p>
+<p>●Huorong detection-name format:</p>
+<p>&lt;TECH:&gt;TYPE/&lt;PLATFORM.&gt;Name&lt;!ADDITIONAL_INFORMATION&gt;</p>
+<div class="doc-table-wrap">
+<table class="doc-table">
+<thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>TECH</td><td>engine technology (optional; for example HVM means the Huorong behaviour sandbox was used, SVM means the script behaviour sandbox was used)</td></tr>
+<tr><td>TYPE</td><td>malware category</td></tr>
+<tr><td>PLATFORM</td><td>platform type; optional when it is Win32 (W32)</td></tr>
+<tr><td>Name</td><td>detection name</td></tr>
+<tr><td>ADDITIONAL_ INFORMATION</td><td>extra information</td></tr>
+</tbody>
+</table>
+</div>
+<p>Example: <code>HVM:TrojanDownloader/W32.Upatre.A!gen</code></p>
+<p>●Huorong malware categories</p>
+<p>The Huorong antivirus engine classifies malware as follows:</p>
+<div class="doc-table-wrap">
+<table class="doc-table">
+<thead><tr><th>Name</th><th>Chinese</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>Trojan</td><td>木马病毒</td><td>Enters the system through the network or a vulnerability, hides there, damages the system or the security of legitimate software, and leaks the user's private information.</td></tr>
+<tr><td>TrojanDownloader</td><td>下载者木马</td><td>Threatens the system indirectly by downloading other malware; usually small, with a tempting name and icon to lure the user.</td></tr>
+<tr><td>TrojanSpy</td><td>盗号木马</td><td>Hides in the system and waits for a chance to steal account credentials, causing financial loss.</td></tr>
+<tr><td>TrojanDropper</td><td>释放器木马</td><td>Threatens the system indirectly by dropping other malware.</td></tr>
+<tr><td>TrojanClicker</td><td>点击器木马</td><td>Visits specific sites in the background to generate fake traffic and revenue for the author, consuming the infected host's bandwidth.</td></tr>
+<tr><td>TrojanProxy</td><td>代理木马</td><td>Turns the infected host into a proxy so attackers can use it as a stepping stone and avoid tracing.</td></tr>
+<tr><td>Backdoor</td><td>后门病毒</td><td>Secretly opens ports and privileges for remote control, or connects out to the attacker's server, turning the host into a “zombie”.</td></tr>
+<tr><td>Worm</td><td>蠕虫病毒</td><td>Spreads actively through removable media, networks and vulnerabilities; highly contagious.</td></tr>
+<tr><td>Virus</td><td>感染型病毒</td><td>Attaches malicious code to normal programs and spreads through the infected programs.</td></tr>
+<tr><td>Rootkit</td><td>内核后门病毒</td><td>Hijacks the OS kernel and fights security software by hiding processes, registry keys and file operations.</td></tr>
+<tr><td>Bootkit</td><td>引导后门病毒</td><td>Hijacks the kernel before or during boot, hiding processes, registry keys and file operations to fight security software.</td></tr>
+<tr><td>OMacro</td><td>宏病毒</td><td>Infects documents saved by Office applications and spreads through the Office global template.</td></tr>
+<tr><td>DOC</td><td>恶意文档</td><td>The document carries malicious code, or its structure could be exploited by an overflow attack.</td></tr>
+<tr><td>Adware</td><td>广告程序</td><td>Grey advertising software that does not directly damage the system or files, but shows ads or carries fraud risk.</td></tr>
+<tr><td>Constructor</td><td>病毒生成器</td><td>Lets an author mass-generate new variants to evade security products.</td></tr>
+<tr><td>HackTool</td><td>黑客工具</td><td>A tool that attackers can use to control a computer or launch network attacks.</td></tr>
+<tr><td>VirTool</td><td>代码混淆器</td><td>Code transformation, anti-tracing and anti-VM techniques used specifically to fight security software.</td></tr>
+<tr><td>Exploit</td><td>漏洞攻击程序</td><td>Malware that attacks through a software vulnerability.</td></tr>
+<tr><td>Joke</td><td>玩笑程序</td><td>Does not threaten system security, but frightens the user with actions, sounds or images.</td></tr>
+<tr><td>TEST</td><td>引擎测试程序</td><td>Contains no malicious code; only tests whether the antivirus engine works.</td></tr>
+</tbody>
+</table>
+</div>
+<p>●Protection modules</p>
+<p>Inside Huorong, the modules that directly quarantine the original file are: Virus scan, File real-time monitor and Malicious behaviour monitor (multi-step). The quarantine area and the security log show which module detected a file. Files detected by these three modules may be suspended or terminated, then quarantined and deleted.</p>
+<p>Files handled through “Virus scan” are usually manual: quick scan, full scan, custom scan (including scan from the right-click menu).</p>
+<p>Single-step HIPS modules are: System hardening, Application hardening and Custom rules. Actions are allow, block and terminate.</p>
+<p>New protection modules in Huorong 6.0:</p>
+<p>●Memory protection. When it fires, the malicious process is terminated and the detected memory block is backed up to quarantine, with the source “Memory protection”. For processes in system paths, it does not terminate them after detection; it tries to repair them with sfc. It does not suspend the process, so the process can still act between detection and handling.</p>
+<p>Huorong's manual scan also includes memory scanning. Detections show a path of the form <code>mem://[memory address]-[path of the process's file]</code>, the same “path” that Memory protection reports. (Memory protection is essentially behaviour-triggered automatic memory scanning.)</p>
+<p>●AMSI scan. Currently only on Windows 10 and later; it belongs to the File real-time monitor and is off by default. It only scans scripts sent by the three script interpreters <code>wscript.exe</code>, <code>cscript.exe</code> and <code>powershell.exe</code>; other AMSI calls are not handled.</p>
+<p>The path tells you the source, e.g. a PowerShell script shows a path beginning with <code>Powershell_*</code>.</p>
+<p>●New scan engine in Huorong 6.0 (not recommended for everyday use) — Advanced heuristic engine:</p>
+<p>Data-mining algorithms plus Huorong's virtualisation technology detect new, unknown malware efficiently. (Windows 7 and later only.)</p>
+<p>This engine is only enabled for Custom scan under Virus scan (other modules such as File real-time monitor do not use it; other scan modes such as Quick scan and Full scan do not use it). Detections from this engine in Custom scan show a name beginning with <code>ADV:</code> (the TECH field is <code>ADV</code>). [Note that the Malicious behaviour monitor (multi-step) can also produce names beginning with <code>ADV</code>, but that <code>ADV</code> does not refer to this technology.] Its false-positive rate is currently high; do not leave it on for everyday use.</p>
+<p>The engine is machine learning; the component is <code>MachineLearnDB</code>, with the files <code>ml.db</code> and <code>libadv.dll</code>.</p>
+<p>Scan engine files</p>
+<p>Scan engine database files<br>C:\ProgramData\Huorong\Sysdiag\virdb\hwl.db<br>C:\ProgramData\Huorong\Sysdiag\virdb\prop.db<br>C:\ProgramData\Huorong\Sysdiag\virdb\pset.db<br>C:\ProgramData\Huorong\Sysdiag\virdb\troj.db</p>
+<p>Virtual sandbox files<br>libvxf.tdl libvxf.vdl libvxf.dat libvxf.vds</p>
+<p>Advanced heuristic engine files<br>libadv.dll<br>C:\ProgramData\Huorong\Sysdiag\virdb\ml.db</p>
+<p>Data files</p>
+<p>Quarantine path (files inside are stored encrypted)<br>C:\ProgramData\Huorong\Sysdiag\Quarantine</p>
+<p>Security log path (provide these files when the Malicious behaviour monitor produces a false positive)<br>C:\ProgramData\Huorong\Sysdiag\log.db<br>C:\ProgramData\Huorong\Sysdiag\log.db-shm<br>C:\ProgramData\Huorong\Sysdiag\log.db-wal</p>
+<p>Popup-blocker log path (provide these when the pop-up blocker misses a non-functional ad pop-up and you want a rule added)<br>C:\ProgramData\Huorong\Sysdiag\PopupSnap<br>C:\ProgramData\Huorong\Sysdiag\popblkuser.db<br>C:\ProgramData\Huorong\Sysdiag\popblkuser.db-shm<br>C:\ProgramData\Huorong\Sysdiag\popblkuser.db-wal</p>
+<p>●When reporting a false positive, provide the security log (and a screenshot of the scan) plus the detected file. If the Malicious behaviour monitor (multi-step) produced it, also provide <code>log.db</code>, <code>log.db-shm</code> and <code>log.db-wal</code> (unless it reproduces reliably). If Memory protection produced it, also provide the backed-up memory block from quarantine.</p>
+  </article>
+  <footer class="doc-foot">SilverFoxBlocker · Emergency playbooks · Generated from the documents bundled with the extension — do not edit by hand</footer>
+</main>
+</body>
+</html>

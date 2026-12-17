@@ -1,0 +1,15 @@
+# Suspected or confirmed account-stealing trojan
+
+Common signs:
+
+- Your QQ account suddenly reports a login from another location, or odd posts appear in your Qzone.
+- You get a flood of emails about Steam trades or Steam logins from another location.
+- A Steam friend sends you a “CS:GO tournament” message asking you to click a link and vote for a team to win skins, or someone posing as support DMs you with “needs an update” or “your account has been banned”.
+- The WeGame/Steam login box misbehaves when dragged; the username and password fields do not move smoothly with the window.
+- A game downloaded from Wallpaper Engine (“小红车”) is flagged as malicious, or the game folder/archive tells you to disable antivirus software.
+
+What to do:
+
+- Install antivirus software and run a full scan.
+- If Steam was stolen: change the password, reset the Steam API key and the Steam login credentials (SSFN), re-bind and enable the mobile authenticator, and clear all browser cookies and cache on the computer.
+- If QQ mail or similar was stolen: change the password, set a separate QQ Mail password, and after changing it sign in again to Qzone and the other services in a normal browser.

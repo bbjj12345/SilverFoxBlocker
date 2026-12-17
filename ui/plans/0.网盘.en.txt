@@ -1,0 +1,8 @@
+# Cloud drives
+
+If you need more tools, use these links:
+
+- https://1858003587.share.123pan.cn/123pan/ZRjSvd-KZLbd (register a 123 Cloud Drive account first, open the link, save the tools you need to your own drive and then download them; the free quota is 10 GB per month)
+- https://www.guangyapan.com/s/1954847952132091917_arVsxnd6zFGA_T1j (high-speed downloads are limited to 2 GB per day)
+
+Start with the folder tree to get familiar with how the drive is organised. The folder tree is the authoritative source for where a file sits. Before using a shared tool, read its Readme.txt and the other .txt documents — that gives you a basic understanding of the tool. If something is unclear and you want to dig deeper, search online or ask an AI. If you still cannot understand the instructions, the tool is not for you; do not poke at it.

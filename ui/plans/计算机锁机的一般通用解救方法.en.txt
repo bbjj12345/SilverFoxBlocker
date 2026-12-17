@@ -1,0 +1,51 @@
+# General rescue from a locked computer
+
+0x1 General rescue from a screen locker
+
+How the program works
+
+A screen locker is essentially a large window that starts automatically at boot, covers the whole display, and has no non-client area. At the same time it blocks Task Manager, Command Prompt and similar tools by installing message hooks, editing the registry or running a process-watch loop, so the user cannot terminate it by ordinary means. The window therefore exists from boot and cannot be closed; you need the correct password to get the computer back.
+
+How to fix it
+
+A screen locker normally starts through an autostart entry. Windows 7 users can press F8 at boot (Windows 10 needs WinRE) to enter Safe Mode. Safe Mode loads only the drivers, services and applications the OS needs, so the malicious program does not run and the computer is usable. In Safe Mode, look for the suspicious startup entry (with `msconfig`, for example), disable it so the program no longer starts, boot normally, and finally delete the malicious files.
+
+Careful! The registry stores configuration for the system and applications, and casually changing permissions on registry keys can have serious consequences. Prefer `msconfig` for services and startup items first. If you cannot find the malicious entry there, back up the registry before going in.
+
+===================================================================================================================
+
+0x2 General rescue from a user-account lock
+
+How the program works
+
+A user-account locker usually forces a new password on the account with the `net user` command.
+
+How to fix it
+
+You need a PE boot disk (make one on a working computer or buy one; prefer a UEFI-capable PE). Boot from it, then use the PE's built-in password tool to clear the account password. The tool differs between PE builds; the exact steps are not covered here.
+
+===================================================================================================================
+
+0x3 General rescue from a boot lock
+
+How the program works
+
+A boot lock — also called a hard-disk logical lock or MBR lock — works by damaging the hard disk's master boot sector, so the computer cannot find the system.
+
+The Master Boot Record (MBR), also called the master boot sector, is the first sector the computer reads from the disk at boot; its three-dimensional address is (cylinder, head, sector) = (0, 0, 1). The information in the MBR can be written by any partitioning tool running on any OS; it is not tied to a particular system — as long as a valid MBR exists, any operating system can boot. The MBR records information about the disk itself and the size and position of its partitions, and is the key entry point for the data. If it is damaged, the basic data structures on the disk are lost.
+
+The malware first copies the correct boot-sector data elsewhere as a backup, then writes the author's data into the boot sector: the message to display, the password characters, the comparison code and the restore code. When the victim types the password, the comparison code checks it against the stored characters; if it matches, the restore code copies the backed-up boot data back to its original place, and the computer can find and start the operating system again.
+
+How to fix it
+
+You need a PE boot disk (make one on a working computer or buy one; prefer a UEFI-capable PE) and hard-disk partitioning software (DiskGenius, for example).
+
+(1) Using DiskGenius as the example: boot into PE, then open DiskGenius — either the copy bundled with the PE or one you brought along. It must be DiskGenius Professional 4.5 or later.
+
+(2) In DiskGenius find the damaged disk (the sign is a disk that was partitioned and worked fine, but whose partitions disappeared after the lock). Run “Search for lost partitions” and keep every partition it finds; when the search finishes, click “Save changes”.
+
+(3) If the partition table is MBR, rebuild the master boot record (“Rebuild MBR”), then repair the BCD with a boot-repair tool (bcdautofix, for example) and the computer should boot again.
+
+(4) If the partition table is GPT, first delete the small partitions the search found — do not delete the large ones (C:, D: and so on). With DiskGenius 5.2 or later, create ESP/MSR partitions in the free sectors, then use a “BIOS/UEFI boot repair tool” to recreate the boot entry, and the computer should boot again.
+
+GPT and MBR partition tables differ: on a UEFI system, the operating system on a GPT disk is normally started by an EFI application file in the ESP partition, not by a boot program on the active primary partition.

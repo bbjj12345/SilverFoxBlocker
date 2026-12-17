@@ -1,0 +1,25 @@
+# Turning off Memory Integrity (HVCI)
+
+Turn off Memory integrity under Settings → Privacy & security → Windows Security → Device security → Core isolation; it takes effect after a restart.
+
+If the Silver Fox trojan has blocked Windows Security so that it will not open, download “Win11 轻松设置” (Win11 Easy Settings) and turn Memory integrity off from its toolbox. Recent Silver Fox samples have been written to target that tool too, so the toolbox may also fail.
+
+The standalone 360 Rescue Box's “strong mode + full scan” releases a lot of unsigned, randomly named drivers that look very much like malicious behaviour, and Memory integrity blocks them. Memory integrity is turned off to clear the way for the standalone 360 Rescue Box.
+
+Memory integrity (Hypervisor-protected Code Integrity, HVCI) is a key kernel protection in Windows. It uses hardware virtualisation to run code-integrity checks in an isolated environment, ensuring that only verified kernel-mode code can execute. That means any unsigned driver, or any attempt to modify the kernel, is blocked. For an advanced threat like the Silver Fox trojan, which needs to load unsigned drivers and fight at the kernel level, Memory integrity is one of the biggest obstacles to its survival.
+
+The trojan knows that “turn off Memory integrity” is followed by “run the standalone 360 Rescue Box”, and it fights that tooth and nail. Turning Memory integrity off does make it easier for the trojan to dig deeper into the system in the short term — so what the trojan really wants to prevent is not the “off” action itself, but the “Rescue Box scan” that comes next.
+
+A Silver Fox trojan living on the system is most afraid of being found and removed, because that defeats the purpose of an advanced persistent threat (APT). When you manually turn Memory integrity off, the trojan realises things are going wrong — the user is clearing the way for a powerful antivirus tool such as 360 Rescue Box, which gets deep into the system by loading many unsigned drivers to fight stubborn malware.
+
+So the trojan plays “sacrifice the pawn to save the king”: its long-term interest is to keep hiding, and although blocking “turn off Memory integrity” may leave the system less wide open, it can still run comfortably; the short-term threat is the user getting in its face and very likely being cleaned out by 360 Rescue Box. That is why it fights the whole “turn off Memory integrity → run Rescue Box” sequence, even at the cost of some later convenience. The “cannot turn it off” or “turned it off and got a blue screen” situations users run into are very likely the trojan meddling.
+
+Using 360 Rescue Box for WinPE together with FirPE and a wired connection is recommended. PE is a different home ground: it bypasses the polluted system on the disk entirely, so all the trojan's tricks stop working.
+
+When you boot from a USB drive into a WinPE system such as FirPE, the computer runs a clean, independent mini-Windows from the USB drive. The infected operating system on the disk — including the Silver Fox trojan inside it — is not running at all; every malicious process and driver is just a static file with no way to fight back.
+
+In that environment Rescue Box is no longer limited by the infected system's APIs: it treats the disk as an external storage device and can read raw data such as boot sectors and system files. The rootkit techniques the trojan used to hide itself stop working completely.
+
+Also, Memory integrity is a kernel protection that Windows loads only after a normal boot. It simply does not exist in the PE preinstallation environment, so whether it is on or off makes no difference to scanning from PE.
+
+Memory integrity keeps unsigned drivers out of the kernel and is an extremely important line of defence. Keep it on at all times; turn it off temporarily only when you need to scan.

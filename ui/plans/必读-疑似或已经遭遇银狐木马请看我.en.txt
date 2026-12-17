@@ -1,0 +1,189 @@
+# Suspected or confirmed Silver Fox trojan (read this first)
+
+Possible Silver Fox trojan infection:
+
+0. The Silver Fox trojan is a highly stealthy, continuously evolving remote-access trojan that steals sensitive information, controls devices remotely, and is used for fraud and cyberattacks. It is malware of the trojan class and normally cannot copy itself or infect other files, unlike a classic file-infector virus. Calling it the “Silver Fox virus” is imprecise.
+
+1. [The main scenario for personal users] Visiting a Silver Fox delivery site disguised as a legitimate product's official site — for example a site impersonating Kaspersky at https://web-kaspersky.com.cn (the real Kaspersky site is https://www.kaspersky.com.cn), one impersonating GIMP at https://g-gimp.com.cn (the real site is https://www.gimp.org, which has no official Chinese page), or one impersonating BuildCores at https://ch-buildcores.com.cn (the real site is https://www.buildcores.com, which has no official Chinese page; apart from Google Play there is no official download page). [Employees of government and corporate organisations are hit by this scenario too.]
+
+2. [The main scenario for corporate users] A colleague sends “promotion list”, “disciplinary list”, “payslip” or “tax inspection notice” in a work group or WeCom, with “everyone listed must read this”. Their machine may already be under remote control, and the message may well have been sent by the attacker. [This is a classic social-engineering attack.]
+
+3. [The social-engineering scenario] A relative or friend suddenly messages you on WeChat or in a QQ group asking you to “scan this code for a subsidy” or “check this link”. Their account may already be under remote control, and the message may well have been sent by the attacker.
+
+===================================================================================================================
+
+How to guard against the Silver Fox trojan:
+
+0. [Security awareness] Learn to recognise official sites, and do not rely too much on search-engine results — search engines can be poisoned by SEO. If you do not know a product's official domain, ask an AI. [Careful: AI can be poisoned too, so keep reading.]
+
+0-1. [One general measure] Mostly everyday habits:
+
+	i. Turn on UAC (User Account Control), so the system warns you when something suspicious asks for elevation.
+
+	ii. [Important] In File Explorer → View → Show, tick “File name extensions” and “Hidden items”. That lets you spot double extensions such as `.pdf.exe` or `.png.img`.
+
+0-2. [Another general measure] Mostly prevention up front:
+
+	i. Watch what you download. A normal installer is usually `setup.exe` or `setup.msi`; a portable build is usually `portable.zip`. An `install.zip` under 5 MB that unpacks to `install.exe` should be treated as a Silver Fox loader. [Note: recent delivery sites have added anti-analysis behaviour — they sometimes serve the genuine WeChat installer as well as a loader. The WeChat installer is large, which makes online analysis sites that automatically fetch and scan files time out, and prevents them from detonating it in a sandbox. Attack and defence keep escalating.]
+
+	ii. Scan downloaded files with antivirus software. If it flags something, trust it first; better safe than sorry. If you are sure it is a false positive, restore the file or add an exclusion then. [For how to judge a false positive, keep reading.]
+
+	iii. Submit the file to VirusTotal (https://www.virustotal.com/gui/home/upload), Kaspersky Threat Intelligence Portal (https://opentip.kaspersky.com/?tab=upload), ThreatBook Cloud Sandbox (https://s.threatbook.com/), 360 Sandbox (https://ata.360.net/), VirScan (https://www.virscan.org/) or QiAnXin Sandbox (https://sandbox.ti.qianxin.com/sandbox/page) and judge from the report. If you can, submit to ANY.RUN (https://app.any.run/) for a five-minute dynamic analysis. If those are hard to reach, the national computer-virus collaborative analysis platform takes submissions too (https://virus.cverc.org.cn/#/entirety/upload). [Do not upload confidential or private information.]
+
+	iv. If you really want to run the file but are worried, install VMware and test it in a virtual machine.
+
+1. [The main measure for personal users] Recognising an official site is hard for beginners, especially on a site you have never visited. So here are some ways to tell:
+
+	i. [Install a strong third-party antivirus], such as Kaspersky or 360. Antivirus products usually have web protection that blocks risky sites. If it blocks you, be careful: you may have narrowly avoided a Silver Fox delivery site. If you do not like installing antivirus, Microsoft SmartScreen in Windows Security also blocks some dangerous sites, though less effectively.
+
+	ii. [Install a browser security extension]. From Microsoft Edge Add-ons you can install SilverFoxBlocker (this extension), Malwarebytes Browser Guard or AdGuard; from the Chrome Web Store you can install Bitdefender Web Sage and others. (Chrome extensions work in Edge, but the first three block better, and none beat a desktop antivirus such as Bitdefender Antivirus Free.)
+
+	iii. Check whether the domain looks normal and whether it has an ICP filing number. Mainstream Chinese sites usually use `xxx.cn`, `pinyin.com` or `pinyin.cn`. A domain that looks like the pinyin of a product name but is misspelled should be treated as a Silver Fox delivery site. Mainstream foreign sites usually put Chinese pages at `xxx.com/zh-CN` or `xxx.com/zh`; sites at `xxx.com.cn`, `xxx.cn`, `web-xxx` or `ch-xxx` should be treated as delivery sites. You can check the filing at the MIIT's official system (https://beian.miit.gov.cn): open “Public query” and enter the domain or filing number. A site with no filing number, or with one that returns nothing, should be treated as a delivery site.
+
+	iv. Check the site's “look and feel” (very unscientific — it takes seeing a lot of fake sites to develop the instinct; beginners cannot judge by “gut feeling” or “staring”):
+
+		a. Is the background excessively vivid (a gradient from dark blue to dark purple to dark magenta, for example), or excessively plain (blue background, green button, white text, large font, very little content)?
+
+		b. Are there emoji-style icons (rockets, shields and so on) next to buttons? That is the single biggest tell of an AI-generated site.
+
+		c. Is there obvious boasting, such as “the world's most powerful antivirus technology” or “an extremely powerful image editor”?
+
+		d. Are there real user reviews? Reviews that only come from “domestic users” and all read like “Mr. Zhang, programmer”, “Ms. Li, housewife” or “Wang, high-school student” are almost certainly AI-generated.
+
+		e. Hover the cursor over the “Download” button and see whether a real download link appears. If it says `javascript:void(0)`, treat the site as a Silver Fox delivery site.
+
+	v. Check whether the site is well built or rushes you to click “Download”. Besides “Download”, try “Other versions”, “Documentation” and similar buttons; if they do nothing and lead nowhere, those features do not exist and the site should be treated as a delivery site. A real site would not have only one working button.
+
+2. [The main measure for corporate users] A warning report from the National Computer Virus Emergency Response Centre states that Silver Fox targets “staff of organisations of a certain size, especially those in HR-related roles”. As the developer of SilverFoxBlocker we are in no position to advise enterprises; these are just suggestions:
+
+	i. Individuals should not casually visit sites they are not allowed to visit; it is an easy way to bring malware into the intranet.
+
+	ii. Administrators can deploy EDR and tighten policies to stop intrusions at the source.
+
+	iii. If there is a problem, ask your internal IT engineers, not individual developers like us or ordinary users. This is a disclaimer.
+
+===================================================================================================================
+
+Symptoms of a Silver Fox infection — any one of them is reason enough to suspect it:
+
+1. [The most common symptom] The system stutters badly, fans run at full speed, temperatures stay high. Open Task Manager with Ctrl+Shift+Esc and you see one or more randomly named processes (such as `xhr53Jv.exe`) using the CPU; total CPU use is above 50% and almost all of it comes from those processes. You cannot end the process, or it comes back after you do; the process file lives in an empty folder with the same name (for example `C:/Users/Public/xhr53Jv`). [The trojan is mining cryptocurrency on your machine, which shortens hardware life and can cause other problems.]
+
+1-1 [Additional, advanced symptom] Silver Fox samples may include anti-analysis and anti-debugging behaviour. One sample from 4 September 2026 actively avoids Task Manager: as soon as it detects that Task Manager is open it goes to sleep and pauses mining, and CPU use drops back to normal almost instantly (from 60% to 13%); the randomly named process still stays resident in the background. [“CPU use looks normal” alone is not a reliable test for infection.]
+
+2. [One of the clearest symptoms] Antivirus software stops working: it cannot be installed, installation errors out, existing antivirus is forcibly closed, the system reboots by itself and antivirus will not run after the reboot. Dialogues appear saying “Your organisation used Application Control for Business to block this app” or “Your organisation used Windows Defender Application Control to block this app”. [The trojan has forged a WDAC policy to block antivirus installation and execution.]
+
+2-1. [Additional, the other clearest symptom] Antivirus is cut off from the network precisely: other sites work in the browser, but antivirus vendors' sites such as https://weishi.360.cn refuse the connection, and antivirus (if it still runs) cannot reach the cloud for scanning.
+
+3. [The third clearest symptom] Program Compatibility Assistant says “A driver cannot load on this device”, but the object is a “picture” named `ranchserv.png`. It is really `truesight.sys` in disguise, published by Adlice Software of France. This BYOVD driver (Bring Your Own Vulnerable Driver) can kill processes and delete registry keys by force. [This is one of the few pieces of good news: not only does it tell you that you are infected, it also shows that the BYOVD driver was stopped by Microsoft's Vulnerable Driver Blocklist — the current Silver Fox is being suppressed and cannot use its full destructive power. Even so, that state is enough to cripple 360 Total Security, 360 Antivirus, Huorong and similar products.]
+
+4. Abnormal network traffic. Even with no large downloads or video playing, traffic stays high, and you can see the machine connecting to unfamiliar IP addresses. [The trojan has reached its C2 server, is pulling payloads from it and talking to it — private information may be leaking.]
+
+===================================================================================================================
+
+What the Silver Fox trojan does:
+
+1. [The biggest harm to personal users] Account and social behaviour goes wrong, possibly including remote control. Bank balances drop for no reason; social accounts (WeChat, QQ and so on) are taken over and used to send ads or scams. [The trojan may have stolen credentials and established a remote-control backdoor.]
+
+1-1. [Other harm to personal users] See below; the same as for corporate users.
+
+1-2. [Additional harm to personal users] In recent years Silver Fox has taken to abusing legitimate remote-control software (AnyDesk, ToDesk, UU Remote and others) as an attack tool. After taking over the victim's machine, the attacker may use remote software already installed there, which makes tracing and forensics harder.
+
+2. [One of the biggest harms to corporate users] Privacy leaks, information theft and financial loss. The trojan can read files, browser passwords, social accounts, email, online banking details, financial data, customer records and internal confidential documents remotely, and can watch the screen, keyboard, camera and microphone — full-spectrum espionage, with serious financial consequences.
+
+2-1. [Second biggest harm to corporate users] Remote control and persistence: after infection the trojan stays for the long term, starting at boot through registry Run keys, scheduled tasks and system services. The attacker can run commands remotely, download malware, modify files or consume system resources.
+
+2-2. [Third biggest harm to corporate users] Lateral spread: Silver Fox can move across the corporate intranet, infecting other endpoints and widening the attack. Data leaks, system outages and operational losses follow. The attacker can impersonate executives or colleagues in the victim's messaging tools to order finance staff to make fake transfers, and can use controlled machines as a springboard for further attacks or spam.
+
+2-3. [Fourth biggest harm to corporate users] Files tampered with or lost. This is not Silver Fox's main trick — it is more ransomware's home ground — but what if?
+
+===================================================================================================================
+
+The mainstream cleaning procedure:
+
+1. Edit the hosts file at `C:\Windows\System32\drivers\etc` — see [Editing the hosts file](不会修改hosts文件请看我.html).
+
+2. Turn off Memory integrity — see [Turning off Memory integrity](不会关闭内存完整性请看我.html).
+
+3. Use Huorong's malware removal tool (not Huorong antivirus). If it is blocked, use the unsigned build. (Get it from the Huorong forum yourself, or from this extension and update it manually.)
+
+4. Try installing antivirus software (Kaspersky Free here; activation code `A23B5-44EXM-85MVF-KM2GQ`). If it installs, update the database and run a full scan.
+
+4-1. If Kaspersky fails to install or will not open, and you judge that the trojan is blocking it, download the standalone 360 Rescue Box. Unpack it and run `360急救箱运行不了请点我-加强版.bat`, tick “strong mode” and run a full scan. When it has finished, try installing Kaspersky again; if it installs, update the database and run a full scan.
+
+4-2. If Kaspersky failed to install for another reason, find the matching fix yourself:
+
+	i. Clean the registry, with CCleaner or Revo Registry Cleaner for example.
+
+	ii. Uninstall other antivirus products, such as Huorong, 360 or McAfee. Chinese antivirus can be installed over the top and then uninstalled from Settings → Apps → Installed apps; foreign antivirus is uninstalled from the same place. If you need a removal tool, they are in `常用工具集合，使用前先看Readme.txt和引导简介/卸载工具/杀毒软件专用卸载工具`.
+
+	iii. If VMware is installed, Kaspersky cannot install. Uninstall VMware, install Kaspersky, then reinstall VMware and turn off “hardware virtualisation” in Kaspersky's settings.
+
+	iv. For error 27300, run CMD as administrator and enter `reg delete HKEY_CLASSES_ROOT\CLSID\{3d09c1ca-2bcc-40b7-b9bb-3f3ec143a87b} /f`. That removes the VMware Bridge notifier object key. If it still fails, see [Kaspersky Free will not install](无法安装卡巴斯基免费版请看我.html).
+
+	v. If a WDAC policy is blocking it, delete the policy file, restart, then run the removal tool again — see [[不会处理Windows Defender应用程序控制请看我|Dealing with Windows Defender Application Control]].
+
+5. Turn Memory integrity back on and keep up the protection. In everyday use, trust your antivirus first.
+
+===================================================================================================================
+
+Our cleaning procedure:
+
+Warning! This is a **no-holds-barred** procedure. Its first goal is to remove as much malware as possible; it **takes longer and demands more hands-on skill**, and it **may damage system components or personal data**!
+
+0. From a clean computer, open the cloud-drive page and download Ventoy. Also download Kaspersky Rescue Disk, Dr.Web LiveDisk, FirPE, 360 Rescue Box (standalone + WinPE builds), Huorong's malware removal tool, QiAnXin's stubborn-virus removal tool, KVRT, Dr.Web CureIt!, ESET Online Scanner, F-Secure Online Scanner and HitmanPro. Take a 32 GB USB drive, build a Ventoy multi-boot drive on the clean computer, and copy all of those tools onto it.
+
+1. Prepare a network cable in advance (or a networking data cable: connect the PC to a phone over USB and enable USB tethering, so the PC uses the phone's connection). Turn off device encryption — see [Turning off device encryption](不会关闭设备加密请看我.html). [Device encryption takes several hours to turn off.] Then **shut down** the infected computer. Power it on while tapping the setup key repeatedly (look up the key for your motherboard; ASUS boards use F2) to enter BIOS/UEFI. Turn off Secure Boot (Ventoy supports it, but off is always safer), change the boot order so the USB drive comes first, and boot from it.
+
+1-1. Make the motherboard trust the Ventoy certificate — see [Making the motherboard trust the Ventoy certificate](Ventoy文档.html).
+
+2. First-aid pass: choose `krd.iso` and scan with Kaspersky Rescue Disk. This is a mini-Linux environment. Tick the full-disk scan, and choose “shut down” when it has finished. If you want to be extra sure, reboot and choose `drweb-livedisk-900-cd.iso` for a second, complementary pass with Dr.Web LiveDisk, then “shut down”. Cross-scanning takes time but works well.
+
+3. Second-aid pass: do not unplug the USB drive; keep the boot order and the wired connection, reboot and choose `FirPE-V2.1.1.iso` to enter WinPE. Run Huorong's malware removal tool, Kingsoft's stubborn-virus tool and 360 Rescue Box for WinPE, each with a full scan; you can also try QiAnXin's stubborn-virus tool. Note: Huorong's tool “bundles and installs Huorong antivirus by default” when the scan ends — remember to untick it.
+
+3-1. Things that need permissions you do not have in normal Windows (editing hosts, deleting Silver Fox folders and policy files, cleaning the registry) can be done from WinPE. Choose “shut down” when finished.
+
+	i. Edit hosts. If normal Windows refuses (“you may not have appropriate permissions”), do it in WinPE — see [Editing the hosts file](不会修改hosts文件请看我.html).
+
+	ii. Delete the Silver Fox folders and policy file. If normal Windows will not let you delete `C:/Users/Public/xhr53Jv` (or wherever the trojan lives), try from WinPE. On the original system drive go to Users → Public, find the `xhr53Jv` folder and right-click “Delete”. It may contain hidden `.dat`/`.tb` files that need Administrator rights in normal Windows; a file shredder can wipe them. The same applies to `C:/Windows/System32/CodeIntegrity/SiPolicy.p7b`. 360 Rescue Box usually removes them automatically — see [[不会处理Windows Defender应用程序控制请看我|Dealing with Windows Defender Application Control]].
+
+	iii. Clean the registry — see [Editing the registry](不会修改注册表请看我.html).
+
+4. Third-aid pass: unplug the USB drive, enter BIOS/UEFI the same way, turn Secure Boot back on, make sure the boot order points at the hard disk again, and boot into normal Windows. If the network works, cross-scan with KVRT, Dr.Web CureIt!, ESET Online Scanner, F-Secure Online Scanner and HitmanPro; otherwise fix the network first, then scan.
+
+5. Turn device encryption back on, install antivirus software and finish up. Check WMI event subscriptions with `Get-WmiObject -Class __EventFilter` and make sure nothing suspicious is there (no output at all, or no unfamiliar output). This method steps outside the limits of the running Windows system, bypassing “turn off Memory integrity” and “edit hosts”, so in theory it cleans more thoroughly — but it needs a USB drive and a network cable (or data cable), and it takes longer. Follow the document.
+
+===================================================================================================================
+
+Unconventional options we do not recommend:
+
+1. Use a System Restore point to roll the system back to before the infection. You lose the last few days of data and files, and Silver Fox usually damages the restore mechanism anyway, so it is not reliable.
+
+1-1. Use AOMEI Backupper to image the system into a full backup on an external drive, then roll back from that image. This requires off-site storage (if the image is on the infected machine it is untrustworthy) and a habit of regular backups (most people do not have one). Not recommended as a primary measure.
+
+2. Rename `360safe.exe` to get around Silver Fox's file-name block. Skip the desktop shortcut and double-click the program in its folder; 360 may start. Not reliable.
+
+3. Hand it to an AI agent and tell it “my device is infected with the Silver Fox trojan and antivirus will not run”, asking the agent to clean it autonomously. Success is inconsistent and it can cause new problems; not recommended.
+
+===================================================================================================================
+
+The last resort:
+
+If, after reading this document (yourself or with an AI's guidance), you still cannot do it — or you follow it and the malware is still not fully gone — reinstall the system.
+
+1. Vendors preinstall their own software. You can try reinstalling through it. On ASUS, for example, “MyASUS → ASUS Cloud Recovery” pulls a fresh system from ASUS's cloud servers. This wipes the system drive (C:) but keeps the data drive (D:). Back up your data first, to be safe. Other vendors have their own tools. Keeping D: may leave malware behind; judge the risk yourself.
+
+2. If recovery does not work, get the latest image from Microsoft's download page (Windows 11: https://www.microsoft.com/zh-cn/software-download/windows11 ; Windows 10: https://www.microsoft.com/zh-cn/software-download/windows10). Put the `.iso` on the Ventoy drive: boot into Ventoy, choose `Win11_25H2_Chinese_Simplified_x64_v2.iso` (or a similar name) and follow the installer, or use WinNTSetup from the cloud drive, at `常用工具按需取用/工具在这里/常用工具集合，使用前先看Readme.txt和引导简介/其他工具/重装系统工具WinNTSetup (配合.iso镜像使用)/WinNTSetup.zip`. Note: this loses the vendor's preinstalled software and may leave Windows unactivated.
+
+2-1. Check the current edition under Settings → System → System information and download a matching image. Microsoft's official Media Creation Tool, also available at https://www.microsoft.com/zh-cn/software-download/windows11, picks the right edition automatically.
+
+2-2. On a brand-name PC you can reactivate with the OEM key stored in BIOS/UEFI:
+
+	i. Open Windows Terminal or PowerShell as administrator.
+
+	ii. Run: `Get-CimInstance -ClassName SoftwareLicensingService | Select-Object OA3xOriginalProductKey` and copy the 25-character key it returns.
+
+	iii. Open Settings → System → Activation → Change product key, paste the key and click Next.
+
+	iv. Once the system has verified it with Microsoft's servers, it shows “Activated”.
+
+2-3. If you are feeling very brave, you can try KMS activation, a key circulating online, or turning off antivirus and running PowerShell (Administrator) with `irm https://get.activated.win | iex`. [Careful: every one of those can in theory enable a fileless attack. Judge them carefully.]

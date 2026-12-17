@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大多数恶意软件的通用查杀流程 · 应急处置方案参考</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
+  --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
+  --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
+}
+/* 2026-12-11：这一页原来跟的是「系统深色 / 浅色」（@media prefers-color-scheme），
+   而扩展自己有独立的 colorMode 设置 —— 结果扩展选暗黑、这一页却跟着系统亮着。
+   现在明暗只由 html.theme-light 决定：theme.js 按扩展设置上色，页面右上角那枚按钮只改本页。
+   旧写法按「只注释保留」的约定留在下面：
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+    --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+    --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+  }
+}
+*/
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+  --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+  --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.doc { max-width: 820px; margin: 0 auto; padding: 28px 22px 64px; }
+.doc-nav {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 22px;
+  border-bottom: 1px dashed var(--line); font-size: 13px;
+}
+.doc-nav a { color: var(--accent); text-decoration: none; }
+.doc-nav a:hover { text-decoration: underline; }
+/* 中英对照入口（2026-12-05）：每一页右上角一枚小胶囊，点了换语种。
+   这是静态页，不能靠脚本切语言 —— 英文版是生成期产出的另一份 html。 */
+.doc-nav .doc-lang {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 12px; text-decoration: none;
+}
+.doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+/* 本页明暗开关（2026-12-11）：与语言胶囊同一副长相；只改这一页的 html.theme-light，
+   点了也不会去动扩展设置（逻辑在 theme.js，写的是 localStorage 的 sfPlansTheme）。 */
+.doc-theme {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  line-height: 1.7; cursor: pointer; white-space: nowrap;
+}
+.doc-theme:hover { color: var(--text); border-color: var(--accent); }
+.doc-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doc-body h1 {
+  font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
+}
+.doc-body h2 {
+  font-size: 19px; margin: 30px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.doc-body h3 { font-size: 16px; margin: 22px 0 8px; }
+.doc-body h4, .doc-body h5, .doc-body h6 { font-size: 15px; margin: 18px 0 6px; }
+.doc-body p { margin: 10px 0; white-space: pre-wrap; }
+/* 代码 / 命令块：连续代码行单独成块，等宽 + 横向滚动，Tab 已按 4 空格展开 */
+.doc-body .doc-pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--code-bg); border-left: 3px solid var(--line);
+  overflow-x: auto; white-space: pre;
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65;
+}
+/* 分栏 / 表格：txt 里用 Tab、空格对齐的「方法 / 原理 / 特点」这类内容。
+   直接当正文会因比例字体而参差，转成真表格后列由浏览器对齐，长文在单元格内折行。 */
+.doc-body .doc-table-wrap { overflow-x: auto; }
+.doc-body .doc-table {
+  width: 100%; margin: 14px 0; border-collapse: collapse;
+  font-size: 13.5px; line-height: 1.65;
+}
+.doc-body .doc-table th, .doc-body .doc-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.doc-body .doc-table th { background: var(--code-bg); font-weight: 700; white-space: nowrap; }
+/* 第一列多是名字 / 键名（TrojanDownloader、ADDITIONAL_ INFORMATION），
+   折行会把标识符切两半；给足宽度让它整段显示。 */
+.doc-body .doc-table td:first-child { white-space: nowrap; }
+.doc-body .doc-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body ul, .doc-body ol { margin: 10px 0; padding-left: 24px; }
+.doc-body li { margin: 5px 0; }
+.doc-body li::marker { color: var(--accent); }
+.doc-body blockquote {
+  margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--warn);
+  background: var(--code-bg); border-radius: 0 10px 10px 0; color: var(--text);
+}
+.doc-body blockquote p { margin: 0; }
+.doc-body code {
+  padding: 1px 6px; border-radius: 6px; background: var(--code-bg);
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: .92em;
+}
+.doc-body hr { border: 0; border-top: 1px dashed var(--line); margin: 24px 0; }
+.doc-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(143,182,255,.35); }
+.doc-body a:hover { border-bottom-color: currentColor; }
+.doc-body a[target="_blank"]::after { content: " ↗"; font-size: .85em; opacity: .7; }
+.doc-foot {
+  margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--muted);
+}
+/* 目录页 */
+.doc-index h1 { margin-bottom: 6px; }
+.doc-index .doc-lead { color: var(--muted); font-size: 13.5px; margin: 0 0 22px; }
+.plan-list { display: grid; gap: 12px; }
+.plan-card {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  text-decoration: none; color: inherit;
+  transition: transform .15s, border-color .18s;
+}
+.plan-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.plan-idx {
+  flex: 0 0 auto; min-width: 30px; text-align: center; font-weight: 800;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.plan-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-t { font-weight: 800; font-size: 15.5px; }
+.plan-d { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.doc-empty {
+  padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px;
+  color: var(--muted); text-align: center; background: var(--panel);
+}
+@media print {
+  /* 打印一律白底：这里必须连 .theme-light 一起写，否则它的优先级比 :root 高、压不住 */
+  :root, :root.theme-light { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  .doc { max-width: none; padding: 0; }
+  .doc-nav, .doc-foot { display: none; }
+  .doc-body a { color: #000; }
+}
+</style>
+<script src="theme.js"></script>
+</head>
+<body>
+<main class="doc">
+  <nav class="doc-nav">
+    <a href="index.html">← 全部方案</a>
+    <a class="doc-lang" href="%E5%A4%A7%E5%A4%9A%E6%95%B0%E6%81%B6%E6%84%8F%E8%BD%AF%E4%BB%B6%E7%9A%84%E9%80%9A%E7%94%A8%E6%9F%A5%E6%9D%80%E6%B5%81%E7%A8%8B.en.html">English</a>
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ 明亮" data-label-dark="☾ 暗黑" data-title-light="本页背景：明亮 · 点击切到暗黑（只影响本页，不改扩展设置）" data-title-dark="本页背景：暗黑 · 点击切到明亮（只影响本页，不改扩展设置）" aria-pressed="false">☾ 暗黑</button>
+    <a class="doc-back-settings" href="../options.html#sec=tools">返回设置页「急救与工具」</a>
+  </nav>
+  <article class="doc-body">
+<h1>大多数恶意软件的通用查杀流程</h1>
+<p>警告！这是【不计代价】的查杀方式，以【最大限度清除恶意软件】为首要目标，可能导致系统组件或个人的数据文件【被误伤】！<br>警告！这是【不计代价】的查杀方式，以【最大限度清除恶意软件】为首要目标，可能导致系统组件或个人的数据文件【被误伤】！<br>警告！这是【不计代价】的查杀方式，以【最大限度清除恶意软件】为首要目标，可能导致系统组件或个人的数据文件【被误伤】！</p>
+<hr>
+<p>本文档主要是针对银狐木马的应急处理，但理论上可以通杀大多数恶意软件（可能不包括【勒索病毒】、【盗号木马】、【数据擦除器】等malware）。</p>
+<p>这个方法脱离了Windows系统的限制，理论上可以更加彻底地清除恶意软件；但需要一个U盘、一根网线（或数据线），且需要花费更多时间。操作较为繁琐，要求使用者遵循文档指引。</p>
+<hr>
+<p>我们的查杀流程：<br>0.从干净的电脑访问网盘，下载Ventoy。下载Kaspersky Rescue Disk、Dr.Web LiveDisk、FirPE、360系统急救箱（独立版+WinPE版）、火绒恶性木马专杀工具、奇安信顽固病毒专杀工具、KVRT、Dr.Web CureIt!、ESET Online Scanner、F-Secure Online Scanner、HitmanPro。找一个32GB的U盘，在干净的电脑上制作Ventoy万能启动盘，把上述工具全部放进去。</p>
+<p>1.提前准备好网线（或支持网络的数据线：电脑通过数据线连接手机，手机开启USB联网，相当于电脑利用手机上网），关闭设备加密，具体操作见<a href="%E4%B8%8D%E4%BC%9A%E5%85%B3%E9%97%AD%E8%AE%BE%E5%A4%87%E5%8A%A0%E5%AF%86%E8%AF%B7%E7%9C%8B%E6%88%91.html" target="_blank" rel="noreferrer">不会关闭设备加密请看我</a>。将被感染的电脑【关机】，再次开机的同时连续按键（具体按键请自行查询主板信息，华硕主板的按键是F2）进入BIOS/UEFI。关闭“安全启动”（虽然Ventoy支持安全启动，但关闭总是更加保险的选择），更改被感染的电脑的UEFI启动顺序，从U盘启动。<br>1-1.注意让主板信任Ventoy证书。具体操作见<a href="Ventoy%E6%96%87%E6%A1%A3.html" target="_blank" rel="noreferrer">Ventoy文档</a>。</p>
+<p>2.第一步急救：选择krd.iso，从Kaspersky Rescue Disk启动杀毒。这是一个“mini Linux”环境。注意勾选全盘扫描，完成清除后选择“shut down”。如果不放心，就在重启后再选择drweb-livedisk-900-cd.iso，用Dr.Web LiveDisk作为补充扫描第二轮，完成清除后选择“shut down”。交叉扫描很花时间，但效果很好。</p>
+<p>3.第二步急救：不要拔出U盘，保持启动顺序不变、有线网连接，重启并选择FirPE-V2.1.1.iso，进入WinPE环境。依次使用火绒恶性木马专杀工具、360系统急救箱WinPE版进行全盘扫描，也可以尝试用奇安信顽固病毒专杀工具扫描。注意：火绒恶性木马专杀工具会在扫描结束时“默认捆绑安装火绒安全软件”，记得取消勾选。<br>3-1.对于常规系统下没有权限、无法完成的操作（如修改hosts、删除银狐木马文件夹和策略文件、清理注册表），可以在WinPE环境下完成。完成清除后选择“关机”。<br>    i.修改hosts。如果在常规模式下，你无法修改hosts文件，提示“你可能没有合适的权限”，则可以在WinPE环境下修改。具体操作见<a href="%E4%B8%8D%E4%BC%9A%E4%BF%AE%E6%94%B9hosts%E6%96%87%E4%BB%B6%E8%AF%B7%E7%9C%8B%E6%88%91.html" target="_blank" rel="noreferrer">不会修改hosts文件请看我</a><br>    ii.删除银狐木马文件夹和策略文件。如果在常规模式下，你无法删除C:/Users/Public/xhr53Jv（或银狐木马所在的目录），可以尝试在WinPE环境下删除。在原系统盘下，依次进入 Users-&gt;Public 文件夹，找到xhr53Jv文件夹，直接右键点击“删除”；里面可能有隐藏的.dat、.tb文件，在常规Windows系统下需要Administrator权限才能删除，可以尝试用文件粉碎工具彻底粉碎。C:/Windows/System32/CodeIntegrity/SiPolicy.p7b同理。不过360系统急救箱一般会自动清除它们。具体操作见<a href="%E4%B8%8D%E4%BC%9A%E5%A4%84%E7%90%86Windows%20Defender%E5%BA%94%E7%94%A8%E7%A8%8B%E5%BA%8F%E6%8E%A7%E5%88%B6%E8%AF%B7%E7%9C%8B%E6%88%91.html" target="_blank" rel="noreferrer">不会处理Windows Defender应用程序控制请看我</a><br>    iii.清理注册表。具体操作见<a href="%E4%B8%8D%E4%BC%9A%E4%BF%AE%E6%94%B9%E6%B3%A8%E5%86%8C%E8%A1%A8%E8%AF%B7%E7%9C%8B%E6%88%91.html" target="_blank" rel="noreferrer">不会修改注册表请看我</a></p>
+<p>4.第三步急救：拔掉U盘，用同样的方法进入BIOS/UEFI，开启安全启动，确保引导顺序已改回硬盘优先，进入正常的Windows系统。如果网络连接正常，则使用KVRT、Dr.Web CureIt!、ESET Online Scanner、F-Secure Online Scanner、HitmanPro交叉扫描；否则先解决网络问题，再进行扫描。</p>
+<p>5.开启设备加密，安装杀毒软件收尾。注意用Get-WmiObject -Class __EventFilter检查WMI事件订阅，确保没有可疑项（即没有输出、或没有陌生的输出）。如果不知道WMI事件的具体含义，可以询问AI。</p>
+  </article>
+  <footer class="doc-foot">SilverFoxBlocker · 应急处置方案参考 · 本页由扩展内置文档生成，请勿手工编辑</footer>
+</main>
+</body>
+</html>

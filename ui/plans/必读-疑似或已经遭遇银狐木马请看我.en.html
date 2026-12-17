@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suspected or confirmed Silver Fox trojan (read this first) · Emergency playbooks</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
+  --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
+  --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
+}
+/* 2026-12-11：这一页原来跟的是「系统深色 / 浅色」（@media prefers-color-scheme），
+   而扩展自己有独立的 colorMode 设置 —— 结果扩展选暗黑、这一页却跟着系统亮着。
+   现在明暗只由 html.theme-light 决定：theme.js 按扩展设置上色，页面右上角那枚按钮只改本页。
+   旧写法按「只注释保留」的约定留在下面：
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+    --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+    --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+  }
+}
+*/
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+  --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+  --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.doc { max-width: 820px; margin: 0 auto; padding: 28px 22px 64px; }
+.doc-nav {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 22px;
+  border-bottom: 1px dashed var(--line); font-size: 13px;
+}
+.doc-nav a { color: var(--accent); text-decoration: none; }
+.doc-nav a:hover { text-decoration: underline; }
+/* 中英对照入口（2026-12-05）：每一页右上角一枚小胶囊，点了换语种。
+   这是静态页，不能靠脚本切语言 —— 英文版是生成期产出的另一份 html。 */
+.doc-nav .doc-lang {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 12px; text-decoration: none;
+}
+.doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+/* 本页明暗开关（2026-12-11）：与语言胶囊同一副长相；只改这一页的 html.theme-light，
+   点了也不会去动扩展设置（逻辑在 theme.js，写的是 localStorage 的 sfPlansTheme）。 */
+.doc-theme {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  line-height: 1.7; cursor: pointer; white-space: nowrap;
+}
+.doc-theme:hover { color: var(--text); border-color: var(--accent); }
+.doc-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doc-body h1 {
+  font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
+}
+.doc-body h2 {
+  font-size: 19px; margin: 30px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.doc-body h3 { font-size: 16px; margin: 22px 0 8px; }
+.doc-body h4, .doc-body h5, .doc-body h6 { font-size: 15px; margin: 18px 0 6px; }
+.doc-body p { margin: 10px 0; white-space: pre-wrap; }
+/* 代码 / 命令块：连续代码行单独成块，等宽 + 横向滚动，Tab 已按 4 空格展开 */
+.doc-body .doc-pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--code-bg); border-left: 3px solid var(--line);
+  overflow-x: auto; white-space: pre;
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65;
+}
+/* 分栏 / 表格：txt 里用 Tab、空格对齐的「方法 / 原理 / 特点」这类内容。
+   直接当正文会因比例字体而参差，转成真表格后列由浏览器对齐，长文在单元格内折行。 */
+.doc-body .doc-table-wrap { overflow-x: auto; }
+.doc-body .doc-table {
+  width: 100%; margin: 14px 0; border-collapse: collapse;
+  font-size: 13.5px; line-height: 1.65;
+}
+.doc-body .doc-table th, .doc-body .doc-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.doc-body .doc-table th { background: var(--code-bg); font-weight: 700; white-space: nowrap; }
+/* 第一列多是名字 / 键名（TrojanDownloader、ADDITIONAL_ INFORMATION），
+   折行会把标识符切两半；给足宽度让它整段显示。 */
+.doc-body .doc-table td:first-child { white-space: nowrap; }
+.doc-body .doc-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body ul, .doc-body ol { margin: 10px 0; padding-left: 24px; }
+.doc-body li { margin: 5px 0; }
+.doc-body li::marker { color: var(--accent); }
+.doc-body blockquote {
+  margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--warn);
+  background: var(--code-bg); border-radius: 0 10px 10px 0; color: var(--text);
+}
+.doc-body blockquote p { margin: 0; }
+.doc-body code {
+  padding: 1px 6px; border-radius: 6px; background: var(--code-bg);
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: .92em;
+}
+.doc-body hr { border: 0; border-top: 1px dashed var(--line); margin: 24px 0; }
+.doc-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(143,182,255,.35); }
+.doc-body a:hover { border-bottom-color: currentColor; }
+.doc-body a[target="_blank"]::after { content: " ↗"; font-size: .85em; opacity: .7; }
+.doc-foot {
+  margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--muted);
+}
+/* 目录页 */
+.doc-index h1 { margin-bottom: 6px; }
+.doc-index .doc-lead { color: var(--muted); font-size: 13.5px; margin: 0 0 22px; }
+.plan-list { display: grid; gap: 12px; }
+.plan-card {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  text-decoration: none; color: inherit;
+  transition: transform .15s, border-color .18s;
+}
+.plan-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.plan-idx {
+  flex: 0 0 auto; min-width: 30px; text-align: center; font-weight: 800;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.plan-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-t { font-weight: 800; font-size: 15.5px; }
+.plan-d { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.doc-empty {
+  padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px;
+  color: var(--muted); text-align: center; background: var(--panel);
+}
+@media print {
+  /* 打印一律白底：这里必须连 .theme-light 一起写，否则它的优先级比 :root 高、压不住 */
+  :root, :root.theme-light { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  .doc { max-width: none; padding: 0; }
+  .doc-nav, .doc-foot { display: none; }
+  .doc-body a { color: #000; }
+}
+</style>
+<script src="theme.js"></script>
+</head>
+<body>
+<main class="doc">
+  <nav class="doc-nav">
+    <a href="index.en.html">← All playbooks</a>
+    <a class="doc-lang" href="%E5%BF%85%E8%AF%BB-%E7%96%91%E4%BC%BC%E6%88%96%E5%B7%B2%E7%BB%8F%E9%81%AD%E9%81%87%E9%93%B6%E7%8B%90%E6%9C%A8%E9%A9%AC%E8%AF%B7%E7%9C%8B%E6%88%91.html">中文</a>
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ Light" data-label-dark="☾ Dark" data-title-light="This page: light · click for dark (this page only; the extension setting is untouched)" data-title-dark="This page: dark · click for light (this page only; the extension setting is untouched)" aria-pressed="false">☾ Dark</button>
+    <a class="doc-back-settings" href="../options.html#sec=tools">Back to Settings · Rescue &amp; Tools</a>
+  </nav>
+  <article class="doc-body">
+<h1>Suspected or confirmed Silver Fox trojan (read this first)</h1>
+<p>Possible Silver Fox trojan infection:</p>
+<ol>
+<li>The Silver Fox trojan is a highly stealthy, continuously evolving remote-access trojan that steals sensitive information, controls devices remotely, and is used for fraud and cyberattacks. It is malware of the trojan class and normally cannot copy itself or infect other files, unlike a classic file-infector virus. Calling it the “Silver Fox virus” is imprecise.</li>
+</ol>
+<ol>
+<li>[The main scenario for personal users] Visiting a Silver Fox delivery site disguised as a legitimate product's official site — for example a site impersonating Kaspersky at <a href="https://web-kaspersky.com.cn" target="_blank" rel="noreferrer">https://web-kaspersky.com.cn</a> (the real Kaspersky site is <a href="https://www.kaspersky.com.cn" target="_blank" rel="noreferrer">https://www.kaspersky.com.cn</a>), one impersonating GIMP at <a href="https://g-gimp.com.cn" target="_blank" rel="noreferrer">https://g-gimp.com.cn</a> (the real site is <a href="https://www.gimp.org" target="_blank" rel="noreferrer">https://www.gimp.org</a>, which has no official Chinese page), or one impersonating BuildCores at <a href="https://ch-buildcores.com.cn" target="_blank" rel="noreferrer">https://ch-buildcores.com.cn</a> (the real site is <a href="https://www.buildcores.com" target="_blank" rel="noreferrer">https://www.buildcores.com</a>, which has no official Chinese page; apart from Google Play there is no official download page). [Employees of government and corporate organisations are hit by this scenario too.]</li>
+</ol>
+<ol>
+<li>[The main scenario for corporate users] A colleague sends “promotion list”, “disciplinary list”, “payslip” or “tax inspection notice” in a work group or WeCom, with “everyone listed must read this”. Their machine may already be under remote control, and the message may well have been sent by the attacker. [This is a classic social-engineering attack.]</li>
+</ol>
+<ol>
+<li>[The social-engineering scenario] A relative or friend suddenly messages you on WeChat or in a QQ group asking you to “scan this code for a subsidy” or “check this link”. Their account may already be under remote control, and the message may well have been sent by the attacker.</li>
+</ol>
+<hr>
+<p>How to guard against the Silver Fox trojan:</p>
+<ol>
+<li>[Security awareness] Learn to recognise official sites, and do not rely too much on search-engine results — search engines can be poisoned by SEO. If you do not know a product's official domain, ask an AI. [Careful: AI can be poisoned too, so keep reading.]</li>
+</ol>
+<p>0-1. [One general measure] Mostly everyday habits:</p>
+<p>    i. Turn on UAC (User Account Control), so the system warns you when something suspicious asks for elevation.</p>
+<p>    ii. [Important] In File Explorer → View → Show, tick “File name extensions” and “Hidden items”. That lets you spot double extensions such as <code>.pdf.exe</code> or <code>.png.img</code>.</p>
+<p>0-2. [Another general measure] Mostly prevention up front:</p>
+<p>    i. Watch what you download. A normal installer is usually <code>setup.exe</code> or <code>setup.msi</code>; a portable build is usually <code>portable.zip</code>. An <code>install.zip</code> under 5 MB that unpacks to <code>install.exe</code> should be treated as a Silver Fox loader. [Note: recent delivery sites have added anti-analysis behaviour — they sometimes serve the genuine WeChat installer as well as a loader. The WeChat installer is large, which makes online analysis sites that automatically fetch and scan files time out, and prevents them from detonating it in a sandbox. Attack and defence keep escalating.]</p>
+<p>    ii. Scan downloaded files with antivirus software. If it flags something, trust it first; better safe than sorry. If you are sure it is a false positive, restore the file or add an exclusion then. [For how to judge a false positive, keep reading.]</p>
+<p>    iii. Submit the file to VirusTotal (<a href="https://www.virustotal.com/gui/home/upload" target="_blank" rel="noreferrer">https://www.virustotal.com/gui/home/upload</a>), Kaspersky Threat Intelligence Portal (<a href="https://opentip.kaspersky.com/?tab=upload" target="_blank" rel="noreferrer">https://opentip.kaspersky.com/?tab=upload</a>), ThreatBook Cloud Sandbox (<a href="https://s.threatbook.com/" target="_blank" rel="noreferrer">https://s.threatbook.com/</a>), 360 Sandbox (<a href="https://ata.360.net/" target="_blank" rel="noreferrer">https://ata.360.net/</a>), VirScan (<a href="https://www.virscan.org/" target="_blank" rel="noreferrer">https://www.virscan.org/</a>) or QiAnXin Sandbox (<a href="https://sandbox.ti.qianxin.com/sandbox/page" target="_blank" rel="noreferrer">https://sandbox.ti.qianxin.com/sandbox/page</a>) and judge from the report. If you can, submit to ANY.RUN (<a href="https://app.any.run/" target="_blank" rel="noreferrer">https://app.any.run/</a>) for a five-minute dynamic analysis. If those are hard to reach, the national computer-virus collaborative analysis platform takes submissions too (<a href="https://virus.cverc.org.cn/#/entirety/upload" target="_blank" rel="noreferrer">https://virus.cverc.org.cn/#/entirety/upload</a>). [Do not upload confidential or private information.]</p>
+<p>    iv. If you really want to run the file but are worried, install VMware and test it in a virtual machine.</p>
+<ol>
+<li>[The main measure for personal users] Recognising an official site is hard for beginners, especially on a site you have never visited. So here are some ways to tell:</li>
+</ol>
+<p>    i. [Install a strong third-party antivirus], such as Kaspersky or 360. Antivirus products usually have web protection that blocks risky sites. If it blocks you, be careful: you may have narrowly avoided a Silver Fox delivery site. If you do not like installing antivirus, Microsoft SmartScreen in Windows Security also blocks some dangerous sites, though less effectively.</p>
+<p>    ii. [Install a browser security extension]. From Microsoft Edge Add-ons you can install SilverFoxBlocker (this extension), Malwarebytes Browser Guard or AdGuard; from the Chrome Web Store you can install Bitdefender Web Sage and others. (Chrome extensions work in Edge, but the first three block better, and none beat a desktop antivirus such as Bitdefender Antivirus Free.)</p>
+<p>    iii. Check whether the domain looks normal and whether it has an ICP filing number. Mainstream Chinese sites usually use <code>xxx.cn</code>, <code>pinyin.com</code> or <code>pinyin.cn</code>. A domain that looks like the pinyin of a product name but is misspelled should be treated as a Silver Fox delivery site. Mainstream foreign sites usually put Chinese pages at <code>xxx.com/zh-CN</code> or <code>xxx.com/zh</code>; sites at <code>xxx.com.cn</code>, <code>xxx.cn</code>, <code>web-xxx</code> or <code>ch-xxx</code> should be treated as delivery sites. You can check the filing at the MIIT's official system (<a href="https://beian.miit.gov.cn" target="_blank" rel="noreferrer">https://beian.miit.gov.cn</a>): open “Public query” and enter the domain or filing number. A site with no filing number, or with one that returns nothing, should be treated as a delivery site.</p>
+<p>    iv. Check the site's “look and feel” (very unscientific — it takes seeing a lot of fake sites to develop the instinct; beginners cannot judge by “gut feeling” or “staring”):</p>
+<p>        a. Is the background excessively vivid (a gradient from dark blue to dark purple to dark magenta, for example), or excessively plain (blue background, green button, white text, large font, very little content)?</p>
+<p>        b. Are there emoji-style icons (rockets, shields and so on) next to buttons? That is the single biggest tell of an AI-generated site.</p>
+<p>        c. Is there obvious boasting, such as “the world's most powerful antivirus technology” or “an extremely powerful image editor”?</p>
+<p>        d. Are there real user reviews? Reviews that only come from “domestic users” and all read like “Mr. Zhang, programmer”, “Ms. Li, housewife” or “Wang, high-school student” are almost certainly AI-generated.</p>
+<p>        e. Hover the cursor over the “Download” button and see whether a real download link appears. If it says <code>javascript:void(0)</code>, treat the site as a Silver Fox delivery site.</p>
+<p>    v. Check whether the site is well built or rushes you to click “Download”. Besides “Download”, try “Other versions”, “Documentation” and similar buttons; if they do nothing and lead nowhere, those features do not exist and the site should be treated as a delivery site. A real site would not have only one working button.</p>
+<ol>
+<li>[The main measure for corporate users] A warning report from the National Computer Virus Emergency Response Centre states that Silver Fox targets “staff of organisations of a certain size, especially those in HR-related roles”. As the developer of SilverFoxBlocker we are in no position to advise enterprises; these are just suggestions:</li>
+</ol>
+<p>    i. Individuals should not casually visit sites they are not allowed to visit; it is an easy way to bring malware into the intranet.</p>
+<p>    ii. Administrators can deploy EDR and tighten policies to stop intrusions at the source.</p>
+<p>    iii. If there is a problem, ask your internal IT engineers, not individual developers like us or ordinary users. This is a disclaimer.</p>
+<hr>
+<p>Symptoms of a Silver Fox infection — any one of them is reason enough to suspect it:</p>
+<ol>
+<li>[The most common symptom] The system stutters badly, fans run at full speed, temperatures stay high. Open Task Manager with Ctrl+Shift+Esc and you see one or more randomly named processes (such as <code>xhr53Jv.exe</code>) using the CPU; total CPU use is above 50% and almost all of it comes from those processes. You cannot end the process, or it comes back after you do; the process file lives in an empty folder with the same name (for example <code>C:/Users/Public/xhr53Jv</code>). [The trojan is mining cryptocurrency on your machine, which shortens hardware life and can cause other problems.]</li>
+</ol>
+<p>1-1 [Additional, advanced symptom] Silver Fox samples may include anti-analysis and anti-debugging behaviour. One sample from 4 September 2026 actively avoids Task Manager: as soon as it detects that Task Manager is open it goes to sleep and pauses mining, and CPU use drops back to normal almost instantly (from 60% to 13%); the randomly named process still stays resident in the background. [“CPU use looks normal” alone is not a reliable test for infection.]</p>
+<ol>
+<li>[One of the clearest symptoms] Antivirus software stops working: it cannot be installed, installation errors out, existing antivirus is forcibly closed, the system reboots by itself and antivirus will not run after the reboot. Dialogues appear saying “Your organisation used Application Control for Business to block this app” or “Your organisation used Windows Defender Application Control to block this app”. [The trojan has forged a WDAC policy to block antivirus installation and execution.]</li>
+</ol>
+<p>2-1. [Additional, the other clearest symptom] Antivirus is cut off from the network precisely: other sites work in the browser, but antivirus vendors' sites such as <a href="https://weishi.360.cn" target="_blank" rel="noreferrer">https://weishi.360.cn</a> refuse the connection, and antivirus (if it still runs) cannot reach the cloud for scanning.</p>
+<ol>
+<li>[The third clearest symptom] Program Compatibility Assistant says “A driver cannot load on this device”, but the object is a “picture” named <code>ranchserv.png</code>. It is really <code>truesight.sys</code> in disguise, published by Adlice Software of France. This BYOVD driver (Bring Your Own Vulnerable Driver) can kill processes and delete registry keys by force. [This is one of the few pieces of good news: not only does it tell you that you are infected, it also shows that the BYOVD driver was stopped by Microsoft's Vulnerable Driver Blocklist — the current Silver Fox is being suppressed and cannot use its full destructive power. Even so, that state is enough to cripple 360 Total Security, 360 Antivirus, Huorong and similar products.]</li>
+</ol>
+<ol>
+<li>Abnormal network traffic. Even with no large downloads or video playing, traffic stays high, and you can see the machine connecting to unfamiliar IP addresses. [The trojan has reached its C2 server, is pulling payloads from it and talking to it — private information may be leaking.]</li>
+</ol>
+<hr>
+<p>What the Silver Fox trojan does:</p>
+<ol>
+<li>[The biggest harm to personal users] Account and social behaviour goes wrong, possibly including remote control. Bank balances drop for no reason; social accounts (WeChat, QQ and so on) are taken over and used to send ads or scams. [The trojan may have stolen credentials and established a remote-control backdoor.]</li>
+</ol>
+<p>1-1. [Other harm to personal users] See below; the same as for corporate users.</p>
+<p>1-2. [Additional harm to personal users] In recent years Silver Fox has taken to abusing legitimate remote-control software (AnyDesk, ToDesk, UU Remote and others) as an attack tool. After taking over the victim's machine, the attacker may use remote software already installed there, which makes tracing and forensics harder.</p>
+<ol>
+<li>[One of the biggest harms to corporate users] Privacy leaks, information theft and financial loss. The trojan can read files, browser passwords, social accounts, email, online banking details, financial data, customer records and internal confidential documents remotely, and can watch the screen, keyboard, camera and microphone — full-spectrum espionage, with serious financial consequences.</li>
+</ol>
+<p>2-1. [Second biggest harm to corporate users] Remote control and persistence: after infection the trojan stays for the long term, starting at boot through registry Run keys, scheduled tasks and system services. The attacker can run commands remotely, download malware, modify files or consume system resources.</p>
+<p>2-2. [Third biggest harm to corporate users] Lateral spread: Silver Fox can move across the corporate intranet, infecting other endpoints and widening the attack. Data leaks, system outages and operational losses follow. The attacker can impersonate executives or colleagues in the victim's messaging tools to order finance staff to make fake transfers, and can use controlled machines as a springboard for further attacks or spam.</p>
+<p>2-3. [Fourth biggest harm to corporate users] Files tampered with or lost. This is not Silver Fox's main trick — it is more ransomware's home ground — but what if?</p>
+<hr>
+<p>The mainstream cleaning procedure:</p>
+<ol>
+<li>Edit the hosts file at <code>C:\Windows\System32\drivers\etc</code> — see <a href="%E4%B8%8D%E4%BC%9A%E4%BF%AE%E6%94%B9hosts%E6%96%87%E4%BB%B6%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">Editing the hosts file</a>.</li>
+</ol>
+<ol>
+<li>Turn off Memory integrity — see <a href="%E4%B8%8D%E4%BC%9A%E5%85%B3%E9%97%AD%E5%86%85%E5%AD%98%E5%AE%8C%E6%95%B4%E6%80%A7%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">Turning off Memory integrity</a>.</li>
+</ol>
+<ol>
+<li>Use Huorong's malware removal tool (not Huorong antivirus). If it is blocked, use the unsigned build. (Get it from the Huorong forum yourself, or from this extension and update it manually.)</li>
+</ol>
+<ol>
+<li>Try installing antivirus software (Kaspersky Free here; activation code <code>A23B5-44EXM-85MVF-KM2GQ</code>). If it installs, update the database and run a full scan.</li>
+</ol>
+<p>4-1. If Kaspersky fails to install or will not open, and you judge that the trojan is blocking it, download the standalone 360 Rescue Box. Unpack it and run <code>360急救箱运行不了请点我-加强版.bat</code>, tick “strong mode” and run a full scan. When it has finished, try installing Kaspersky again; if it installs, update the database and run a full scan.</p>
+<p>4-2. If Kaspersky failed to install for another reason, find the matching fix yourself:</p>
+<p>    i. Clean the registry, with CCleaner or Revo Registry Cleaner for example.</p>
+<p>    ii. Uninstall other antivirus products, such as Huorong, 360 or McAfee. Chinese antivirus can be installed over the top and then uninstalled from Settings → Apps → Installed apps; foreign antivirus is uninstalled from the same place. If you need a removal tool, they are in <code>常用工具集合，使用前先看Readme.txt和引导简介/卸载工具/杀毒软件专用卸载工具</code>.</p>
+<p>    iii. If VMware is installed, Kaspersky cannot install. Uninstall VMware, install Kaspersky, then reinstall VMware and turn off “hardware virtualisation” in Kaspersky's settings.</p>
+<p>    iv. For error 27300, run CMD as administrator and enter <code>reg delete HKEY_CLASSES_ROOT\CLSID\{3d09c1ca-2bcc-40b7-b9bb-3f3ec143a87b} /f</code>. That removes the VMware Bridge notifier object key. If it still fails, see <a href="%E6%97%A0%E6%B3%95%E5%AE%89%E8%A3%85%E5%8D%A1%E5%B7%B4%E6%96%AF%E5%9F%BA%E5%85%8D%E8%B4%B9%E7%89%88%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">Kaspersky Free will not install</a>.</p>
+<p>    v. If a WDAC policy is blocking it, delete the policy file, restart, then run the removal tool again — see <a href="%E4%B8%8D%E4%BC%9A%E5%A4%84%E7%90%86Windows%20Defender%E5%BA%94%E7%94%A8%E7%A8%8B%E5%BA%8F%E6%8E%A7%E5%88%B6%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">Dealing with Windows Defender Application Control</a>.</p>
+<ol>
+<li>Turn Memory integrity back on and keep up the protection. In everyday use, trust your antivirus first.</li>
+</ol>
+<hr>
+<p>Our cleaning procedure:</p>
+<p>Warning! This is a <strong>no-holds-barred</strong> procedure. Its first goal is to remove as much malware as possible; it <strong>takes longer and demands more hands-on skill</strong>, and it <strong>may damage system components or personal data</strong>!</p>
+<ol>
+<li>From a clean computer, open the cloud-drive page and download Ventoy. Also download Kaspersky Rescue Disk, Dr.Web LiveDisk, FirPE, 360 Rescue Box (standalone + WinPE builds), Huorong's malware removal tool, QiAnXin's stubborn-virus removal tool, KVRT, Dr.Web CureIt!, ESET Online Scanner, F-Secure Online Scanner and HitmanPro. Take a 32 GB USB drive, build a Ventoy multi-boot drive on the clean computer, and copy all of those tools onto it.</li>
+</ol>
+<ol>
+<li>Prepare a network cable in advance (or a networking data cable: connect the PC to a phone over USB and enable USB tethering, so the PC uses the phone's connection). Turn off device encryption — see <a href="%E4%B8%8D%E4%BC%9A%E5%85%B3%E9%97%AD%E8%AE%BE%E5%A4%87%E5%8A%A0%E5%AF%86%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">Turning off device encryption</a>. [Device encryption takes several hours to turn off.] Then <strong>shut down</strong> the infected computer. Power it on while tapping the setup key repeatedly (look up the key for your motherboard; ASUS boards use F2) to enter BIOS/UEFI. Turn off Secure Boot (Ventoy supports it, but off is always safer), change the boot order so the USB drive comes first, and boot from it.</li>
+</ol>
+<p>1-1. Make the motherboard trust the Ventoy certificate — see <a href="Ventoy%E6%96%87%E6%A1%A3.en.html">Making the motherboard trust the Ventoy certificate</a>.</p>
+<ol>
+<li>First-aid pass: choose <code>krd.iso</code> and scan with Kaspersky Rescue Disk. This is a mini-Linux environment. Tick the full-disk scan, and choose “shut down” when it has finished. If you want to be extra sure, reboot and choose <code>drweb-livedisk-900-cd.iso</code> for a second, complementary pass with Dr.Web LiveDisk, then “shut down”. Cross-scanning takes time but works well.</li>
+</ol>
+<ol>
+<li>Second-aid pass: do not unplug the USB drive; keep the boot order and the wired connection, reboot and choose <code>FirPE-V2.1.1.iso</code> to enter WinPE. Run Huorong's malware removal tool, Kingsoft's stubborn-virus tool and 360 Rescue Box for WinPE, each with a full scan; you can also try QiAnXin's stubborn-virus tool. Note: Huorong's tool “bundles and installs Huorong antivirus by default” when the scan ends — remember to untick it.</li>
+</ol>
+<p>3-1. Things that need permissions you do not have in normal Windows (editing hosts, deleting Silver Fox folders and policy files, cleaning the registry) can be done from WinPE. Choose “shut down” when finished.</p>
+<p>    i. Edit hosts. If normal Windows refuses (“you may not have appropriate permissions”), do it in WinPE — see <a href="%E4%B8%8D%E4%BC%9A%E4%BF%AE%E6%94%B9hosts%E6%96%87%E4%BB%B6%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">Editing the hosts file</a>.</p>
+<p>    ii. Delete the Silver Fox folders and policy file. If normal Windows will not let you delete <code>C:/Users/Public/xhr53Jv</code> (or wherever the trojan lives), try from WinPE. On the original system drive go to Users → Public, find the <code>xhr53Jv</code> folder and right-click “Delete”. It may contain hidden <code>.dat</code>/<code>.tb</code> files that need Administrator rights in normal Windows; a file shredder can wipe them. The same applies to <code>C:/Windows/System32/CodeIntegrity/SiPolicy.p7b</code>. 360 Rescue Box usually removes them automatically — see <a href="%E4%B8%8D%E4%BC%9A%E5%A4%84%E7%90%86Windows%20Defender%E5%BA%94%E7%94%A8%E7%A8%8B%E5%BA%8F%E6%8E%A7%E5%88%B6%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">Dealing with Windows Defender Application Control</a>.</p>
+<p>    iii. Clean the registry — see <a href="%E4%B8%8D%E4%BC%9A%E4%BF%AE%E6%94%B9%E6%B3%A8%E5%86%8C%E8%A1%A8%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">Editing the registry</a>.</p>
+<ol>
+<li>Third-aid pass: unplug the USB drive, enter BIOS/UEFI the same way, turn Secure Boot back on, make sure the boot order points at the hard disk again, and boot into normal Windows. If the network works, cross-scan with KVRT, Dr.Web CureIt!, ESET Online Scanner, F-Secure Online Scanner and HitmanPro; otherwise fix the network first, then scan.</li>
+</ol>
+<ol>
+<li>Turn device encryption back on, install antivirus software and finish up. Check WMI event subscriptions with <code>Get-WmiObject -Class __EventFilter</code> and make sure nothing suspicious is there (no output at all, or no unfamiliar output). This method steps outside the limits of the running Windows system, bypassing “turn off Memory integrity” and “edit hosts”, so in theory it cleans more thoroughly — but it needs a USB drive and a network cable (or data cable), and it takes longer. Follow the document.</li>
+</ol>
+<hr>
+<p>Unconventional options we do not recommend:</p>
+<ol>
+<li>Use a System Restore point to roll the system back to before the infection. You lose the last few days of data and files, and Silver Fox usually damages the restore mechanism anyway, so it is not reliable.</li>
+</ol>
+<p>1-1. Use AOMEI Backupper to image the system into a full backup on an external drive, then roll back from that image. This requires off-site storage (if the image is on the infected machine it is untrustworthy) and a habit of regular backups (most people do not have one). Not recommended as a primary measure.</p>
+<ol>
+<li>Rename <code>360safe.exe</code> to get around Silver Fox's file-name block. Skip the desktop shortcut and double-click the program in its folder; 360 may start. Not reliable.</li>
+</ol>
+<ol>
+<li>Hand it to an AI agent and tell it “my device is infected with the Silver Fox trojan and antivirus will not run”, asking the agent to clean it autonomously. Success is inconsistent and it can cause new problems; not recommended.</li>
+</ol>
+<hr>
+<p>The last resort:</p>
+<p>If, after reading this document (yourself or with an AI's guidance), you still cannot do it — or you follow it and the malware is still not fully gone — reinstall the system.</p>
+<ol>
+<li>Vendors preinstall their own software. You can try reinstalling through it. On ASUS, for example, “MyASUS → ASUS Cloud Recovery” pulls a fresh system from ASUS's cloud servers. This wipes the system drive (C:) but keeps the data drive (D:). Back up your data first, to be safe. Other vendors have their own tools. Keeping D: may leave malware behind; judge the risk yourself.</li>
+</ol>
+<ol>
+<li>If recovery does not work, get the latest image from Microsoft's download page (Windows 11: <a href="https://www.microsoft.com/zh-cn/software-download/windows11" target="_blank" rel="noreferrer">https://www.microsoft.com/zh-cn/software-download/windows11</a> ; Windows 10: <a href="https://www.microsoft.com/zh-cn/software-download/windows10" target="_blank" rel="noreferrer">https://www.microsoft.com/zh-cn/software-download/windows10</a>). Put the <code>.iso</code> on the Ventoy drive: boot into Ventoy, choose <code>Win11_25H2_Chinese_Simplified_x64_v2.iso</code> (or a similar name) and follow the installer, or use WinNTSetup from the cloud drive, at <code>常用工具按需取用/工具在这里/常用工具集合，使用前先看Readme.txt和引导简介/其他工具/重装系统工具WinNTSetup (配合.iso镜像使用)/WinNTSetup.zip</code>. Note: this loses the vendor's preinstalled software and may leave Windows unactivated.</li>
+</ol>
+<p>2-1. Check the current edition under Settings → System → System information and download a matching image. Microsoft's official Media Creation Tool, also available at <a href="https://www.microsoft.com/zh-cn/software-download/windows11" target="_blank" rel="noreferrer">https://www.microsoft.com/zh-cn/software-download/windows11</a>, picks the right edition automatically.</p>
+<p>2-2. On a brand-name PC you can reactivate with the OEM key stored in BIOS/UEFI:</p>
+<p>    i. Open Windows Terminal or PowerShell as administrator.</p>
+<p>    ii. Run: <code>Get-CimInstance -ClassName SoftwareLicensingService | Select-Object OA3xOriginalProductKey</code> and copy the 25-character key it returns.</p>
+<p>    iii. Open Settings → System → Activation → Change product key, paste the key and click Next.</p>
+<p>    iv. Once the system has verified it with Microsoft's servers, it shows “Activated”.</p>
+<p>2-3. If you are feeling very brave, you can try KMS activation, a key circulating online, or turning off antivirus and running PowerShell (Administrator) with <code>irm <a href="https://get.activated.win" target="_blank" rel="noreferrer">https://get.activated.win</a> | iex</code>. [Careful: every one of those can in theory enable a fileless attack. Judge them carefully.]</p>
+  </article>
+  <footer class="doc-foot">SilverFoxBlocker · Emergency playbooks · Generated from the documents bundled with the extension — do not edit by hand</footer>
+</main>
+</body>
+</html>

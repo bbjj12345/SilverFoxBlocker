@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser homepage keeps getting hijacked: causes and fixes · Emergency playbooks</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
+  --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
+  --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
+}
+/* 2026-12-11：这一页原来跟的是「系统深色 / 浅色」（@media prefers-color-scheme），
+   而扩展自己有独立的 colorMode 设置 —— 结果扩展选暗黑、这一页却跟着系统亮着。
+   现在明暗只由 html.theme-light 决定：theme.js 按扩展设置上色，页面右上角那枚按钮只改本页。
+   旧写法按「只注释保留」的约定留在下面：
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+    --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+    --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+  }
+}
+*/
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+  --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+  --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.doc { max-width: 820px; margin: 0 auto; padding: 28px 22px 64px; }
+.doc-nav {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 22px;
+  border-bottom: 1px dashed var(--line); font-size: 13px;
+}
+.doc-nav a { color: var(--accent); text-decoration: none; }
+.doc-nav a:hover { text-decoration: underline; }
+/* 中英对照入口（2026-12-05）：每一页右上角一枚小胶囊，点了换语种。
+   这是静态页，不能靠脚本切语言 —— 英文版是生成期产出的另一份 html。 */
+.doc-nav .doc-lang {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 12px; text-decoration: none;
+}
+.doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+/* 本页明暗开关（2026-12-11）：与语言胶囊同一副长相；只改这一页的 html.theme-light，
+   点了也不会去动扩展设置（逻辑在 theme.js，写的是 localStorage 的 sfPlansTheme）。 */
+.doc-theme {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  line-height: 1.7; cursor: pointer; white-space: nowrap;
+}
+.doc-theme:hover { color: var(--text); border-color: var(--accent); }
+.doc-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doc-body h1 {
+  font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
+}
+.doc-body h2 {
+  font-size: 19px; margin: 30px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.doc-body h3 { font-size: 16px; margin: 22px 0 8px; }
+.doc-body h4, .doc-body h5, .doc-body h6 { font-size: 15px; margin: 18px 0 6px; }
+.doc-body p { margin: 10px 0; white-space: pre-wrap; }
+/* 代码 / 命令块：连续代码行单独成块，等宽 + 横向滚动，Tab 已按 4 空格展开 */
+.doc-body .doc-pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--code-bg); border-left: 3px solid var(--line);
+  overflow-x: auto; white-space: pre;
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65;
+}
+/* 分栏 / 表格：txt 里用 Tab、空格对齐的「方法 / 原理 / 特点」这类内容。
+   直接当正文会因比例字体而参差，转成真表格后列由浏览器对齐，长文在单元格内折行。 */
+.doc-body .doc-table-wrap { overflow-x: auto; }
+.doc-body .doc-table {
+  width: 100%; margin: 14px 0; border-collapse: collapse;
+  font-size: 13.5px; line-height: 1.65;
+}
+.doc-body .doc-table th, .doc-body .doc-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.doc-body .doc-table th { background: var(--code-bg); font-weight: 700; white-space: nowrap; }
+/* 第一列多是名字 / 键名（TrojanDownloader、ADDITIONAL_ INFORMATION），
+   折行会把标识符切两半；给足宽度让它整段显示。 */
+.doc-body .doc-table td:first-child { white-space: nowrap; }
+.doc-body .doc-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body ul, .doc-body ol { margin: 10px 0; padding-left: 24px; }
+.doc-body li { margin: 5px 0; }
+.doc-body li::marker { color: var(--accent); }
+.doc-body blockquote {
+  margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--warn);
+  background: var(--code-bg); border-radius: 0 10px 10px 0; color: var(--text);
+}
+.doc-body blockquote p { margin: 0; }
+.doc-body code {
+  padding: 1px 6px; border-radius: 6px; background: var(--code-bg);
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: .92em;
+}
+.doc-body hr { border: 0; border-top: 1px dashed var(--line); margin: 24px 0; }
+.doc-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(143,182,255,.35); }
+.doc-body a:hover { border-bottom-color: currentColor; }
+.doc-body a[target="_blank"]::after { content: " ↗"; font-size: .85em; opacity: .7; }
+.doc-foot {
+  margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--muted);
+}
+/* 目录页 */
+.doc-index h1 { margin-bottom: 6px; }
+.doc-index .doc-lead { color: var(--muted); font-size: 13.5px; margin: 0 0 22px; }
+.plan-list { display: grid; gap: 12px; }
+.plan-card {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  text-decoration: none; color: inherit;
+  transition: transform .15s, border-color .18s;
+}
+.plan-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.plan-idx {
+  flex: 0 0 auto; min-width: 30px; text-align: center; font-weight: 800;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.plan-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-t { font-weight: 800; font-size: 15.5px; }
+.plan-d { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.doc-empty {
+  padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px;
+  color: var(--muted); text-align: center; background: var(--panel);
+}
+@media print {
+  /* 打印一律白底：这里必须连 .theme-light 一起写，否则它的优先级比 :root 高、压不住 */
+  :root, :root.theme-light { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  .doc { max-width: none; padding: 0; }
+  .doc-nav, .doc-foot { display: none; }
+  .doc-body a { color: #000; }
+}
+</style>
+<script src="theme.js"></script>
+</head>
+<body>
+<main class="doc">
+  <nav class="doc-nav">
+    <a href="index.en.html">← All playbooks</a>
+    <a class="doc-lang" href="%E9%A6%96%E9%A1%B5%E8%A2%AB%E7%AF%A1%E6%94%B9%E8%AF%B7%E7%9C%8B%E6%88%91.html">中文</a>
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ Light" data-label-dark="☾ Dark" data-title-light="This page: light · click for dark (this page only; the extension setting is untouched)" data-title-dark="This page: dark · click for light (this page only; the extension setting is untouched)" aria-pressed="false">☾ Dark</button>
+    <a class="doc-back-settings" href="../options.html#sec=tools">Back to Settings · Rescue &amp; Tools</a>
+  </nav>
+  <article class="doc-body">
+<h1>Browser homepage keeps getting hijacked: causes and fixes</h1>
+<p>A hijacked browser homepage is usually caused by one of the following:</p>
+<ol>
+<li>Adware or unwanted utilities (such as Ludashi, JianYong Toolbox and similar programs) hijack the browser by appending their own URL to the shortcut, so their site opens automatically every time the browser starts.</li>
+</ol>
+<ol>
+<li>Some domestic security suites (such as 360 Total Security, Tencent PC Manager and similar programs) turn on a "browser protection" feature and lock the homepage to their own page.</li>
+</ol>
+<ol>
+<li>Adware installs a browser extension and uses it to hijack the browser.</li>
+</ol>
+<ol>
+<li>Other causes such as registry changes.</li>
+</ol>
+<hr>
+<p>How to prevent it:</p>
+<ol>
+<li>Insist on the official website. If you cannot connect a domain name with its product, it is most likely a fake. This is not always accurate, but it filters out the vast majority of landing pages pushed by traffic hijackers.</li>
+</ol>
+<p>0-1. Do not habitually click the first search result. Browsers serve ads based on who is looking; the less able a user is to tell ads apart, the more ads they see, while tech-savvy users often see none at all.</p>
+<ol>
+<li>If you downloaded the installer from a download site, check its digital signature to make sure the package has not been tampered with.</li>
+</ol>
+<ol>
+<li>Install a browser extension such as AdGuard. It blocks most traffic-hijack landing pages so they no longer appear in your search results.</li>
+</ol>
+<hr>
+<p>If your browser has already been hijacked, try these fixes:</p>
+<ol>
+<li>First run a full scan with SoftcnKiller and remove the unwanted software. Then open the program's folder, find uninst.exe and run it as administrator to uninstall it. If you are not sure, run AdwCleaner as a cross-check. Restart the computer afterwards.</li>
+</ol>
+<p>0-1. Some unwanted programs keep resident background processes; open Task Manager, search for the process by name and end it before deleting the folder. [Please note: deleting the folder is the last resort. Do not make it your normal way of removing unwanted software.]<br>0-2. For a program such as TabFlow, which deliberately breaks its uninstaller so that uninst.exe throws an error, exit it from the system tray first, end its processes in Task Manager, then delete the whole folder and clean up leftover registry entries with a registry cleaner. It is a classic example of domestic adware behaving badly.</p>
+<ol>
+<li>Right-click the Microsoft Edge shortcut on the desktop and open "Properties". By default the target shows "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --source-shortcut-location=desktop. If any website address appears after desktop, delete it. Unpin Edge from the taskbar, open Edge from the desktop shortcut you just fixed, and pin the new Edge window to the taskbar.</li>
+</ol>
+<p>1-1. This step alone often does not remove the hijack completely. Install Everything and search for Edge across all drives; you will usually find several "Microsoft Edge.lnk" files. Open the file location for each one and repeat step 1.</p>
+<ol>
+<li>Check whether 360 Total Security, Tencent PC Manager, Lenovo PC Manager or similar software is installed. If so, open it, find features such as "Homepage Protection", "Browser Protection" or "Internet Protection", and turn off "Lock homepage". These vendors do offer protection, but their products themselves are intrusive (360 Total Security displays a large number of ads by default, and Tencent PC Manager may bundle unwanted programs such as Pro compression tools).</li>
+</ol>
+<ol>
+<li>Open Edge, click "…" in the top-right corner and choose Settings. On the left, select "Start, home, and new tabs". Under "When Edge starts", choose "Open the new tab page" (the Edge start page). If "Open these pages" is selected instead, delete the website addresses listed there.</li>
+</ol>
+<ol>
+<li>If the homepage changes back after a restart, try Settings → "Reset settings" → "Restore settings to their default values" → Reset. This does not delete your favorites or passwords, but it disables all extensions. Close Edge and open it again, then check whether the homepage is normal.</li>
+</ol>
+<ol>
+<li>If the search engine has also been hijacked, go to Edge Settings → "Privacy, search, and services" → "Search and connected experiences" → "Address bar and search". Under "Search engine used in the address bar", select the search engine you normally use. If you see an unfamiliar search engine, click "…" next to it and choose "Delete".</li>
+</ol>
+<p>5-1. Edge protects the default search engine and the new tab page. If third-party software changes them unexpectedly, Edge restores them automatically and shows a notification in the top-right corner. Seeing that notification means some program on your computer really is modifying your browser settings.</p>
+  </article>
+  <footer class="doc-foot">SilverFoxBlocker · Emergency playbooks · Generated from the documents bundled with the extension — do not edit by hand</footer>
+</main>
+</body>
+</html>

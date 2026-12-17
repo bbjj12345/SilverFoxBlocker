@@ -1,0 +1,35 @@
+# Dealing with Windows Defender Application Control (WDAC)
+
+Windows Defender Application Control (WDAC) is a security mechanism built into Windows that limits which programs and drivers may run. In corporate environments it is often used to enforce an application whitelist: unknown software is not allowed to start, and only programs it permits can run.
+
+After the Silver Fox trojan runs, it drops a hidden file named `SiPolicy.p7b` under `C:\Windows\System32\CodeIntegrity\` and marks it as a protected operating-system file. That is the WDAC policy file, which decides which programs are allowed to run. The trojan edits this policy and writes the paths of common security tools into it — 360, Huorong, Kaspersky and others. Once the policy takes effect, the system blocks those tools and their signed components at a low level. The symptoms:
+
+Antivirus software cannot be installed: the installer does nothing or closes instantly. Already-installed antivirus cannot start: double-clicking does nothing. When you run a security tool, a dialog appears saying “This app has been blocked by your administrator for security reasons” or “Blocked by an application control policy for your organisation”.
+
+According to 360's security team, the `SiPolicy.p7b` dropped by the Silver Fox trojan is carefully crafted: it builds a channel through the system pipe protocol and creates a service over RPC for persistent control. In plain terms, the trojan abuses a legitimate WDAC feature to put antivirus paths on the “do not run” list. When the system boots or a program starts, WDAC checks the path against that list, blocks the program, and the user sees a “blocked by policy” message. All of this is the trojan pulling strings behind the scenes, not the administrator's intent.
+
+To deal with it, remove the malicious WDAC policy by hand: hold Shift and restart the computer, choose Troubleshoot → Advanced options → Startup Settings → Restart, then press 5 or F5 for “Safe Mode with Networking” (wired connections only). In Safe Mode the trojan does not start automatically, which makes the work easier. Find and delete the abnormal `.p7b` file under `C:\Windows\System32\CodeIntegrity\` (especially `SiPolicy.p7b`).
+
+Try deleting it by hand first. If you are told you have no permission, run Windows PowerShell as administrator and enter `Remove-Item -Path "%WinDir%\System32\CodeIntegrity\SiPolicy.p7b" -Force`. If the file is not there but the folder's modification time matches the infection time, the original file may have been deleted after being loaded. `citool` can remove it directly:
+
+`citool -rp {GUID} -j`
+
+(Replace `{GUID}` with the policy's GUID.) Note that `citool` is not available on every Windows version.
+
+You can also delete the matching `.cip` file under `C:\Windows\System32\CodeIntegrity\CiPolicies\Active` — usually the one with the newest modification time.
+
+After deleting the policy file, create a **folder** (not a file) named `SiPolicy.p7b` under `C:\Windows\System32\CodeIntegrity\`, and optionally set its attributes to “System, Hidden, Read-only” (optional). This stops the trojan from creating a policy file with the same name again. Then restart the computer and check whether antivirus software can be installed and started normally.
+
+If that does not work, run a full scan with 360 Rescue Box or Huorong's Silver Fox removal tool. If they still will not run, boot into WinPE and clean the remaining malware from there.
+
+=====================================================================================================================
+
+Removing the malicious WDAC policy from WinPE (FirPE here):
+
+1. Open “This PC”/“Computer” at the bottom left of the PE desktop and find the original system drive. (In PE the drive letter may change — C: may become D: or E: — so identify it by capacity.)
+
+2. Go to Windows → System32 → CodeIntegrity.
+
+3. Find `SiPolicy.p7b`, right-click “Delete” (or select it and press Shift+Delete).
+
+4. Create a folder named `SiPolicy.p7b` in the same directory as a placeholder, so that the Silver Fox trojan cannot create a new policy file.

@@ -1,0 +1,13 @@
+# Suspected or confirmed remote-control trojan
+
+Common signs:
+
+- The mouse and keyboard act on their own and open the taskbar to launch messaging tools (WeChat, QQ and others), deliberately open a chat (often picking a large group) and send luring messages (suspicious files or QR codes).
+- Unknown chat windows pop up on the computer out of nowhere, and someone unknown can chat with you in them.
+- After ruling out external input devices (unplug or disable the mouse, keyboard and barcode scanner to confirm), the pointer moves by itself and performs clearly purposeful actions; the behaviour stops when the network is disconnected.
+- Upload traffic rises abnormally, the connection is very slow, the computer stutters badly, or a specific unknown program uses a lot of resources (CPU usage spikes).
+- Antivirus software cannot be installed or started.
+- Antivirus software reports that the computer is attacking others or connecting to a botnet, or finds files you never downloaded.
+- Antivirus software finds suspicious executables under sensitive or unusual folders such as `%Public%` (`C:\Users\Public`) or `%ProgramData%` (`C:\ProgramData`), and you have no idea what they are.
+
+For the detailed procedure see [Suspected or confirmed Silver Fox trojan](必读-疑似或已经遭遇银狐木马请看我.html).

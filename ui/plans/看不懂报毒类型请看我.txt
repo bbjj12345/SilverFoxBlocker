@@ -1,0 +1,73 @@
+通用报毒名（类型/家族名）
+●Virus（感染式恶意代码）：一种通过将自身代码注入宿主载体（如程序或数据）并随宿主一起传播的恶意代码。由于历史原因，某些在现代操作系统中无法自我传播的恶意代码也可能被称为Virus。
+●Worm（蠕虫）：无需宿主，自行通过网络或可移动设备传播。与Virus不同，Worm不依赖用户操作便能复制和传播。部分同时具有Worm和Virus特性的病毒，防病毒软件厂商会更倾向于将其标记为Worm。
+●Trojan（木马）：一种具有隐蔽性和破坏性的恶意代码，通常用于远程监控、盗取数据或其他恶意活动。Trojan一般不具备自我复制能力。
+●Backdoor（后门）：Backdoor其实是木马的一种特例，它们之间的区别在于Backdoor可以对被感染的系统进行远程控制。
+○RAT（远程控制木马）：具有访问屏幕、远程控制等功能的成熟Backdoor。
+○Bot/Botnet（僵尸网络）：严格来说这个也是Backdoor。Botnet会在同意的情况下，利用设备欺诈他人或发动网络攻击。
+●Hacktool（黑客工具）：通常是黑客用于攻击的工具，被恶意利用后对系统有危害。
+●RiskWare（风险软件）：是一种可以被攻击者利用的工具，一般是一些商用、免费或开源的工具，这类工具设计的初衷原则上不是为了妨碍系统的安全，但可以被攻击者作为病毒的功能模块使用或者作为后门遗留。
+●AdWare/Rogue（广告软件/流氓程序）：广告类灰色软件，会多次或大量弹出广告弹窗使用户不堪其扰或存在欺诈等风险的程序，或通过篡改、劫持、捆绑等手段操纵用户数据流量以达到非法获利的目的程序。
+●CoinMiner/BitCoinMiner（矿工）：会利用计算机的CPU和显卡资源进行数字货币挖矿，导致系统运行缓慢、卡顿甚至崩溃。
+●Ransom/Ransomware（勒索软件）：一类加密用户的文件或系统，进行勒索赎金行为的恶意软件。此类恶意软件通常通过对用户计算机中的数据文件进行加密、强行修改用户计算机密码、锁定用户计算机屏幕等手段来勒索用户钱财。虽然理论上存在所谓“守信誉”的黑客，但不建议相信黑客的信誉。毕竟有些勒索软件在一开始就没有留下恢复手段。
+●Rootkit（内核后门病毒）：对操作系统内核进行劫持，通过隐藏其他病毒进程、注册表、文件相关操作等方式与安全软件进行对抗的恶意代码。在Windows操作系统下，Rootkit通常是内核驱动程序（因其具有Ring0权限），原始拓展名通常为.sys；偶有用户态Ring3的Rootkit（但不多见），例如R77 Rootkit。
+●Bootkit（引导后门病毒）：在操作系统启动前或启动时对操作系统内核进行劫持，通过隐藏其他病毒进程、注册表、文件相关操作等方式与安全软件进行对抗。
+●Stealer（窃取者）：专门窃取用户信息（如账号密码）的病毒。
+○Banker（银行窃密）：专偷银行账户密码信息的。
+●Downloader/Dropper（木马下载/释放器）:顾名思义，投放其他木马的。
+●Spy/Spyware（间谍程序）：跟Stealer偷完就走不一样，这个是监视用户的操作。
+●PUA/PUT/PUP（潜在的不受欢迎软件）：Adware、CoinMiner/BitCoinMiner、Riskware三合一。
+○PUA：Potentially Unwanted Applications——潜在的不受欢迎软件
+○PUT：Potentially Unwanted Technologies——潜在的不受欢迎技术
+○PUP：Potentially Unwanted Programs——潜在的不受欢迎程序
+●Grayware（灰色软件）：等同于PUA/PUT/PUP。
+●Exploit（漏洞利用程序）：利用本地或远程计算机上运行的软件中的一个或多个漏洞，以明显恶意的目的进行攻击。
+●OMacro/DOC（宏病毒/恶意文档）：部分宏病毒会感染您计算机上的OFFICE系列软件保存的文档，并且通过OFFICE通用模板进行传播；文档中携带恶意代码；或文档结构有潜在被溢出攻击的可能。
+●Joke/BadJoke（玩笑程序）：通过特效、声音、图像等方式惊吓用户的程序，通常对计算机无害（但不是绝对）。被标记为BadJoke的类别会导致计算机在修复玩笑程序造成的破坏前无法正常启动使用。
+●Crack（破解软件）：顾名思义，通过技术手段对软件的付费机制进行破解的程序。
+●Keygen（密钥生成器）：通过技术手段对付费软件注册码进行计算的程序。
+●FlyStudio（易语言）：一种编程语言。由于易语言滥用情况太多了，有些杀毒软件会看见易语言就报。
+●AutoKMS/KMSAuto（自动KMS）：自动对Windows系统进行KMS激活的工具。
+●____Shell/Shellcode/ShellcodeRunner（Shellcode执行器）：用于在系统内存中执行 shellcode，无文件攻击。
+●Injector/Inject（代码注入）：将恶意代码注入到系统进程或其他合法的应用程序中，通过利用这些受信任的程序掩盖自身活动。某些变种还可以用于释放其他病毒。
+●Fake___/___Fake（模仿合法软件）：通过模仿合法软件诱导用户运行。
+●Obfus/Obfuscator（混淆）：通过代码混淆使其难以被分析。通过代码变形、反跟踪、反虚拟机等技术手段，专门被病毒用来与安全软件进行技术对抗的恶意代码类型。用于隐藏恶意行为、增加研究人员对相关恶意软件分析难度。
+●Hijacker/Hijacking（劫持）：通过劫持正常功能，重定向或操控它们以执行恶意操作。常见的劫持为dll劫持。
+●PSW/PWS（密码/密码窃取）：前者为Password（密码）的缩写，后者为密码窃取者的缩写。
+●Agent/Generic：通用报法。
+●Malware（恶意软件）：懒得分类的产物。是个病毒都能用这个。
+●Program（程序）：目前就看见微软有这个类型。这个和Grayware属于同一类。
+●Logger（记录器）：和Spy/Spyware属于同一类。
+●打包/混淆类：Kryptik、Krypt、Cryptik、Crypt、Packed
+●加壳类：upx、vmp、MOleBox、ASPack、PECompact、RLPack、Armadillo、EXECryptor、Themida、VMProtect、NSPack
+●针对某些机制类：Anti___（如：AntiAV——阻止防病毒软件运行；AntiVM——拒绝在虚拟机中运行）
+●被修改后可疑的文件：Patched
+●EngineTest（扫描引擎测试文件）：该名称根据各安全厂商起名的不同而不同，此类文件不包含恶意代码，仅用来检验反病毒引擎是否正常工作。
+
+运行环境
+●Win32/Win64：Windows平台的可执行文件。其中Win32指Windows x86平台的程序，Win64指Windows x64平台的程序。
+●MSIL：一种跨平台的中间语言，常用于 C# / .NET 平台的软件开发，在 .NET 运行时环境中执行。
+●PowerShell：PowerShell脚本。
+●BAT/Batch：批处理脚本。
+●Python：Python脚本（需要Python环境，即Python脚本解释器）。
+●Autoit：Autoit脚本（需要Autoit脚本解释器）——自动化执行某些操作的脚本，可能被恶意软件滥用。
+
+通用判断准则
+根据类型/家族名的不同，有着不同的风险级别。
+●【非常危险】需要立即关注。
+●【中度危险】本身不是病毒，但经常作为病毒被滥用。
+●【轻度危险】会干扰计算机的正常工作，导致性能过度占用/系统暂时无法正常使用/系统无法启动，其危险性不如上两个级别。
+●【影响使用】会影响计算机的使用体验或造成隐私泄露。
+●【通常安全】大多数情况下没有太大风险。
+非常危险：
+Stealer、Virus、Worm、Ransom、PWS、Banker、Backdoor、RAT、Rootkit、Trojan、Spy/Spyware、Downloader/Dropper、Fake___、___Fake、Anti___、Bot/Botnet、Exploit、Malware、____Shell____/Shellcode/ShellcodeRunner、Injector、Inject、Hijacker/Hijacking
+中度危险：
+Autoit、FlyStudio、Patched、Packed、Kryptik、Krypt、Cryptik、Crypt、Obfus、Obfuscator、upx、vmp、MOleBox、ASPack、PECompact、RLPack、Armadillo、EXECryptor、Themida、VMProtect、NSPack、AutoIt、AutoHotKey
+轻度危险：
+BadJoke、Joke、CoinMiner/BitCoinMiner
+影响使用：
+AdWare、Rogue、PUA/PUT/PUP、Grayware、Program
+通常安全：
+HackTool、RiskWare、Crack、Keygen、EngineTest
+
+此外，如果看到自己的文档、文件、程序正在被大量报深红色底色的类别，基本可以判定为感染性病毒（Virus），需要立即处理。

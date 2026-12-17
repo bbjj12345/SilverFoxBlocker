@@ -1,0 +1,16 @@
+# Dealing with IP-Guard
+
+IP-guard is general-purpose intranet security software from TeleSoft (溢信科技). It is legitimate software for internal network management, but because it can control a machine remotely without the controlled user's consent, attackers abuse it to break into computers. And because it is legitimate software, security vendors usually place no restrictions on anything it does — so when a victim runs antivirus software in an emergency, IP-guard simply cannot be pulled out by the roots. In short: legitimate software being used maliciously.
+
+Common signs:
+
+- A “Remote Controlling” message appears on screen.
+- Huorong reports something like `...winrdlv3...` as a threat, or reports the virus name `Exploit/Winrdlv3`.
+- A process named `winrdlv3.exe` appears in Task Manager.
+- `winrdlv3.exe` exists under `C:\Program Files\Common Files\System`.
+
+What to do:
+
+First install antivirus software and run a full scan, or scan the system with one of the scanners in the cloud-drive folder.
+
+Then run “DowithWinhlpsvr” or “清除受利用的ipguard” (clean up the abused IP-guard). They live in the shared toolkit folder `常用工具集合，使用前先看Readme.txt和引导简介/病毒吧实用工具/病毒吧实用工具`.

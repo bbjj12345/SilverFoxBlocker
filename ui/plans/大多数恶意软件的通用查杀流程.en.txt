@@ -1,0 +1,39 @@
+# General malware cleaning procedure
+
+Warning! This is a **no-holds-barred** cleaning procedure. Its first goal is to remove as much malware as possible, and it may **damage system components or your personal data** in the process!
+
+Warning! This is a **no-holds-barred** cleaning procedure. Its first goal is to remove as much malware as possible, and it may **damage system components or your personal data** in the process!
+
+Warning! This is a **no-holds-barred** cleaning procedure. Its first goal is to remove as much malware as possible, and it may **damage system components or your personal data** in the process!
+
+===================================================================================================================
+
+This document is aimed mainly at emergency handling of the Silver Fox trojan, but in theory it works against most malware (it may not cover ransomware, account stealers, data wipers and similar).
+
+The method steps outside the limits of the running Windows system, which in theory makes the clean-up more thorough. It requires a USB drive and a network cable (or a data cable), and it takes longer. The steps are fiddly, so follow the document.
+
+===================================================================================================================
+
+Our cleaning procedure:
+
+0. From a clean computer, open the cloud-drive page and download Ventoy. Also download Kaspersky Rescue Disk, Dr.Web LiveDisk, FirPE, 360 Rescue Box (standalone + WinPE builds), Huorong's malware removal tool, QiAnXin's stubborn-virus removal tool, KVRT, Dr.Web CureIt!, ESET Online Scanner, F-Secure Online Scanner and HitmanPro. Take a 32 GB USB drive, build a Ventoy multi-boot drive on the clean computer, and copy all of those tools onto it.
+
+1. Prepare a network cable in advance (or a data cable that supports networking: connect the computer to a phone over USB and enable USB tethering, so the computer uses the phone's connection). Turn off device encryption — see [Turning off device encryption](不会关闭设备加密请看我.html). **Shut down** the infected computer. Power it on while tapping the setup key repeatedly (look up the key for your motherboard; ASUS boards use F2) to enter BIOS/UEFI. Turn off Secure Boot (Ventoy supports Secure Boot, but turning it off is always the safer choice), change the boot order so that the USB drive comes first, and boot from it.
+
+1-1. Make the motherboard trust the Ventoy certificate — see [Making the motherboard trust the Ventoy certificate](Ventoy文档.html).
+
+2. First-aid pass: choose `krd.iso` and scan with Kaspersky Rescue Disk. This is a mini-Linux environment. Tick the full-disk scan, and choose “shut down” when it has finished cleaning. If you want to be extra sure, after rebooting choose `drweb-livedisk-900-cd.iso` and run Dr.Web LiveDisk as a second, complementary pass, then “shut down”. Cross-scanning takes time but works well.
+
+3. Second-aid pass: do not unplug the USB drive; keep the boot order and the wired connection, reboot and choose `FirPE-V2.1.1.iso` to enter WinPE. Run Huorong's malware removal tool and then 360 Rescue Box for WinPE, each with a full scan; you can also try QiAnXin's stubborn-virus tool. Note: Huorong's tool “bundles and installs Huorong antivirus by default” when the scan ends — remember to untick it.
+
+3-1. Things that need permissions you do not have in normal Windows (editing hosts, deleting Silver Fox folders and policy files, cleaning the registry) can be done from WinPE. Choose “shut down” when finished.
+
+	i. Edit hosts. If normal Windows refuses to let you edit the hosts file (“you may not have appropriate permissions”), do it in WinPE — see [Editing the hosts file](不会修改hosts文件请看我.html).
+
+	ii. Delete the Silver Fox folders and policy file. If normal Windows will not let you delete `C:/Users/Public/xhr53Jv` (or wherever the trojan lives), try from WinPE. On the original system drive go to Users → Public, find the `xhr53Jv` folder and right-click “Delete”. It may contain hidden `.dat`/`.tb` files that need Administrator rights in normal Windows; a file shredder can wipe them. The same applies to `C:/Windows/System32/CodeIntegrity/SiPolicy.p7b`. 360 Rescue Box usually removes them automatically. See [[不会处理Windows Defender应用程序控制请看我|Dealing with Windows Defender Application Control]].
+
+	iii. Clean the registry — see [Editing the registry](不会修改注册表请看我.html).
+
+4. Third-aid pass: unplug the USB drive, enter BIOS/UEFI the same way, turn Secure Boot back on, make sure the boot order points at the hard disk again, and boot into normal Windows. If the network works, cross-scan with KVRT, Dr.Web CureIt!, ESET Online Scanner, F-Secure Online Scanner and HitmanPro; otherwise fix the network first, then scan.
+
+5. Turn device encryption back on, install antivirus software and finish up. Check WMI event subscriptions with `Get-WmiObject -Class __EventFilter` and make sure nothing suspicious is there (no output at all, or no unfamiliar output). If you do not understand a WMI event, ask an AI.

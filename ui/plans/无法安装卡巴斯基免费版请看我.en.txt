@@ -1,0 +1,5 @@
+# Kaspersky Free will not install
+
+We keep a more detailed solution in the GitHub/Gitee repository — go there and open the document with the same name.
+
+Assess the risk before you start; inexperienced users should not attempt these steps. If you get stuck, ask an AI assistant.

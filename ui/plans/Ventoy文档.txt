@@ -1,0 +1,15 @@
+让主板信任Ventoy证书的办法：
+
+1.首次从Ventoy盘启动会报错Error: Verification failed.
+
+2.点击OK，选择Enroll keys from disk
+
+3.选择VTOYEFI，再选择一个文件名很长的.cer选项
+
+4.依次选择Continue、Yes、Reboot
+
+5.重启，进入Ventoy
+
+关于分区：
+优先GPT：新电脑（2015年后）、支持UEFI、需要大容量（>2TB）或安全启动（Secure Boot） 
+优先MBR：老旧主板、不确定启动模式、需要最大兼容性

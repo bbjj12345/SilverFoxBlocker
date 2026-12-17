@@ -1,0 +1,40 @@
+# Editing the hosts file
+
+The hosts file lives in `C:\Windows\System32\drivers\etc`. There are usually `hosts` (file type “File”) and `hosts.ics` (“ICS file”). Only `hosts`, the one whose type is “File”, is the one to edit.
+
+C:\WINDOWS\SYSTEM32\DRIVERS\ETC
+    hosts (this is the one to edit)
+    hosts.ics
+    lmhosts.sam
+    networks
+    protocol
+    services
+
+Copy `hosts` to the desktop, open it in Notepad, and you may well see lines such as “127.0.0.1 weishi.360.cn”, which means weishi.360.cn is being sent to 127.0.0.1. Delete those lines or comment them out with `#`. Copy the edited file back over `C:\Windows\System32\drivers\etc`. You may be told “you do not have permission”; elevate as needed.
+
+DNS uses the hosts rules to resolve names to IP addresses. 127.0.0.1 is the local machine's address. Following hosts, the system tries to send the packets to the local machine (127.0.0.1), but because the resolution was tampered with and nothing is serving there (no web service), the connection fails — which shows up as “cannot access”.
+
+This is a fairly simple way of blocking access to antivirus vendors' websites, at the application layer. But the Silver Fox trojan may edit hosts again and point weishi.360.cn back at 127.0.0.1. If the problem keeps coming back, do not waste too much time fighting the malware over “who gets to write the hosts file”.
+
+===================================================================================================================
+
+Editing hosts from WinPE (FirPE here):
+
+The steps are exactly the same as above. Note, however, that drive letters may change in WinPE; judge by size which drive is the real C:.
+
+===================================================================================================================
+
+More sophisticated ways of blocking access to antivirus vendors' websites are listed below; they are hard for beginners to handle.
+
+Method	Principle	Traits
+Hijacking DNS settings	Malware edits the system's network settings and replaces the default DNS servers with malicious ones it controls.	Affects name resolution for the whole system and is very stealthy; Control Panel may look perfectly normal. Application layer.
+Kernel driver / filter	Malicious code installs a kernel-level network driver (an NDIS filter or SPI filter, for example).	Inspects and drops packets at the lowest level; requests to security vendors are simply discarded, and firewalls and ordinary antivirus hardly notice. Link, network and transport layers.
+LSP tampering	Modifies Windows' Layered Service Provider chain and inserts a malicious DLL between the browser and the network.	Can hijack or filter specific requests precisely — blocking only antivirus update connections while everything else looks fine. Between application and transport layers.
+
+===================================================================================================================
+
+Other methods to watch out for.
+
+Method	Principle
+Certificate spoofing	Installs a malicious root certificate, so that visits to secure sites can be intercepted, information stolen or a fake page shown; the address bar may even say “secure”. Presentation layer, arguably application layer.
+GUI disguise and permission control	Complex GUI programs show a normal-looking “update” or “verify” dialog to trick the user into clicking, or change the permissions of the hosts file so that the user cannot easily change it back. Social engineering or OS security policy.

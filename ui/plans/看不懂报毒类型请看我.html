@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>看不懂报毒类型请看我 · 应急处置方案参考</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
+  --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
+  --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
+}
+/* 2026-12-11：这一页原来跟的是「系统深色 / 浅色」（@media prefers-color-scheme），
+   而扩展自己有独立的 colorMode 设置 —— 结果扩展选暗黑、这一页却跟着系统亮着。
+   现在明暗只由 html.theme-light 决定：theme.js 按扩展设置上色，页面右上角那枚按钮只改本页。
+   旧写法按「只注释保留」的约定留在下面：
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+    --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+    --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+  }
+}
+*/
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+  --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+  --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.doc { max-width: 820px; margin: 0 auto; padding: 28px 22px 64px; }
+.doc-nav {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 22px;
+  border-bottom: 1px dashed var(--line); font-size: 13px;
+}
+.doc-nav a { color: var(--accent); text-decoration: none; }
+.doc-nav a:hover { text-decoration: underline; }
+/* 中英对照入口（2026-12-05）：每一页右上角一枚小胶囊，点了换语种。
+   这是静态页，不能靠脚本切语言 —— 英文版是生成期产出的另一份 html。 */
+.doc-nav .doc-lang {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 12px; text-decoration: none;
+}
+.doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+/* 本页明暗开关（2026-12-11）：与语言胶囊同一副长相；只改这一页的 html.theme-light，
+   点了也不会去动扩展设置（逻辑在 theme.js，写的是 localStorage 的 sfPlansTheme）。 */
+.doc-theme {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  line-height: 1.7; cursor: pointer; white-space: nowrap;
+}
+.doc-theme:hover { color: var(--text); border-color: var(--accent); }
+.doc-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doc-body h1 {
+  font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
+}
+.doc-body h2 {
+  font-size: 19px; margin: 30px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.doc-body h3 { font-size: 16px; margin: 22px 0 8px; }
+.doc-body h4, .doc-body h5, .doc-body h6 { font-size: 15px; margin: 18px 0 6px; }
+.doc-body p { margin: 10px 0; white-space: pre-wrap; }
+/* 代码 / 命令块：连续代码行单独成块，等宽 + 横向滚动，Tab 已按 4 空格展开 */
+.doc-body .doc-pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--code-bg); border-left: 3px solid var(--line);
+  overflow-x: auto; white-space: pre;
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65;
+}
+/* 分栏 / 表格：txt 里用 Tab、空格对齐的「方法 / 原理 / 特点」这类内容。
+   直接当正文会因比例字体而参差，转成真表格后列由浏览器对齐，长文在单元格内折行。 */
+.doc-body .doc-table-wrap { overflow-x: auto; }
+.doc-body .doc-table {
+  width: 100%; margin: 14px 0; border-collapse: collapse;
+  font-size: 13.5px; line-height: 1.65;
+}
+.doc-body .doc-table th, .doc-body .doc-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.doc-body .doc-table th { background: var(--code-bg); font-weight: 700; white-space: nowrap; }
+/* 第一列多是名字 / 键名（TrojanDownloader、ADDITIONAL_ INFORMATION），
+   折行会把标识符切两半；给足宽度让它整段显示。 */
+.doc-body .doc-table td:first-child { white-space: nowrap; }
+.doc-body .doc-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body ul, .doc-body ol { margin: 10px 0; padding-left: 24px; }
+.doc-body li { margin: 5px 0; }
+.doc-body li::marker { color: var(--accent); }
+.doc-body blockquote {
+  margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--warn);
+  background: var(--code-bg); border-radius: 0 10px 10px 0; color: var(--text);
+}
+.doc-body blockquote p { margin: 0; }
+.doc-body code {
+  padding: 1px 6px; border-radius: 6px; background: var(--code-bg);
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: .92em;
+}
+.doc-body hr { border: 0; border-top: 1px dashed var(--line); margin: 24px 0; }
+.doc-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(143,182,255,.35); }
+.doc-body a:hover { border-bottom-color: currentColor; }
+.doc-body a[target="_blank"]::after { content: " ↗"; font-size: .85em; opacity: .7; }
+.doc-foot {
+  margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--muted);
+}
+/* 目录页 */
+.doc-index h1 { margin-bottom: 6px; }
+.doc-index .doc-lead { color: var(--muted); font-size: 13.5px; margin: 0 0 22px; }
+.plan-list { display: grid; gap: 12px; }
+.plan-card {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  text-decoration: none; color: inherit;
+  transition: transform .15s, border-color .18s;
+}
+.plan-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.plan-idx {
+  flex: 0 0 auto; min-width: 30px; text-align: center; font-weight: 800;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.plan-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-t { font-weight: 800; font-size: 15.5px; }
+.plan-d { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.doc-empty {
+  padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px;
+  color: var(--muted); text-align: center; background: var(--panel);
+}
+@media print {
+  /* 打印一律白底：这里必须连 .theme-light 一起写，否则它的优先级比 :root 高、压不住 */
+  :root, :root.theme-light { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  .doc { max-width: none; padding: 0; }
+  .doc-nav, .doc-foot { display: none; }
+  .doc-body a { color: #000; }
+}
+</style>
+<script src="theme.js"></script>
+</head>
+<body>
+<main class="doc">
+  <nav class="doc-nav">
+    <a href="index.html">← 全部方案</a>
+    <a class="doc-lang" href="%E7%9C%8B%E4%B8%8D%E6%87%82%E6%8A%A5%E6%AF%92%E7%B1%BB%E5%9E%8B%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">English</a>
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ 明亮" data-label-dark="☾ 暗黑" data-title-light="本页背景：明亮 · 点击切到暗黑（只影响本页，不改扩展设置）" data-title-dark="本页背景：暗黑 · 点击切到明亮（只影响本页，不改扩展设置）" aria-pressed="false">☾ 暗黑</button>
+    <a class="doc-back-settings" href="../options.html#sec=tools">返回设置页「急救与工具」</a>
+  </nav>
+  <article class="doc-body">
+<h1>看不懂报毒类型请看我</h1>
+<p>通用报毒名（类型/家族名）<br>●Virus（感染式恶意代码）：一种通过将自身代码注入宿主载体（如程序或数据）并随宿主一起传播的恶意代码。由于历史原因，某些在现代操作系统中无法自我传播的恶意代码也可能被称为Virus。<br>●Worm（蠕虫）：无需宿主，自行通过网络或可移动设备传播。与Virus不同，Worm不依赖用户操作便能复制和传播。部分同时具有Worm和Virus特性的病毒，防病毒软件厂商会更倾向于将其标记为Worm。<br>●Trojan（木马）：一种具有隐蔽性和破坏性的恶意代码，通常用于远程监控、盗取数据或其他恶意活动。Trojan一般不具备自我复制能力。<br>●Backdoor（后门）：Backdoor其实是木马的一种特例，它们之间的区别在于Backdoor可以对被感染的系统进行远程控制。<br>○RAT（远程控制木马）：具有访问屏幕、远程控制等功能的成熟Backdoor。<br>○Bot/Botnet（僵尸网络）：严格来说这个也是Backdoor。Botnet会在同意的情况下，利用设备欺诈他人或发动网络攻击。<br>●Hacktool（黑客工具）：通常是黑客用于攻击的工具，被恶意利用后对系统有危害。<br>●RiskWare（风险软件）：是一种可以被攻击者利用的工具，一般是一些商用、免费或开源的工具，这类工具设计的初衷原则上不是为了妨碍系统的安全，但可以被攻击者作为病毒的功能模块使用或者作为后门遗留。<br>●AdWare/Rogue（广告软件/流氓程序）：广告类灰色软件，会多次或大量弹出广告弹窗使用户不堪其扰或存在欺诈等风险的程序，或通过篡改、劫持、捆绑等手段操纵用户数据流量以达到非法获利的目的程序。<br>●CoinMiner/BitCoinMiner（矿工）：会利用计算机的CPU和显卡资源进行数字货币挖矿，导致系统运行缓慢、卡顿甚至崩溃。<br>●Ransom/Ransomware（勒索软件）：一类加密用户的文件或系统，进行勒索赎金行为的恶意软件。此类恶意软件通常通过对用户计算机中的数据文件进行加密、强行修改用户计算机密码、锁定用户计算机屏幕等手段来勒索用户钱财。虽然理论上存在所谓“守信誉”的黑客，但不建议相信黑客的信誉。毕竟有些勒索软件在一开始就没有留下恢复手段。<br>●Rootkit（内核后门病毒）：对操作系统内核进行劫持，通过隐藏其他病毒进程、注册表、文件相关操作等方式与安全软件进行对抗的恶意代码。在Windows操作系统下，Rootkit通常是内核驱动程序（因其具有Ring0权限），原始拓展名通常为.sys；偶有用户态Ring3的Rootkit（但不多见），例如R77 Rootkit。<br>●Bootkit（引导后门病毒）：在操作系统启动前或启动时对操作系统内核进行劫持，通过隐藏其他病毒进程、注册表、文件相关操作等方式与安全软件进行对抗。<br>●Stealer（窃取者）：专门窃取用户信息（如账号密码）的病毒。<br>○Banker（银行窃密）：专偷银行账户密码信息的。<br>●Downloader/Dropper（木马下载/释放器）:顾名思义，投放其他木马的。<br>●Spy/Spyware（间谍程序）：跟Stealer偷完就走不一样，这个是监视用户的操作。<br>●PUA/PUT/PUP（潜在的不受欢迎软件）：Adware、CoinMiner/BitCoinMiner、Riskware三合一。<br>○PUA：Potentially Unwanted Applications——潜在的不受欢迎软件<br>○PUT：Potentially Unwanted Technologies——潜在的不受欢迎技术<br>○PUP：Potentially Unwanted Programs——潜在的不受欢迎程序<br>●Grayware（灰色软件）：等同于PUA/PUT/PUP。<br>●Exploit（漏洞利用程序）：利用本地或远程计算机上运行的软件中的一个或多个漏洞，以明显恶意的目的进行攻击。<br>●OMacro/DOC（宏病毒/恶意文档）：部分宏病毒会感染您计算机上的OFFICE系列软件保存的文档，并且通过OFFICE通用模板进行传播；文档中携带恶意代码；或文档结构有潜在被溢出攻击的可能。<br>●Joke/BadJoke（玩笑程序）：通过特效、声音、图像等方式惊吓用户的程序，通常对计算机无害（但不是绝对）。被标记为BadJoke的类别会导致计算机在修复玩笑程序造成的破坏前无法正常启动使用。<br>●Crack（破解软件）：顾名思义，通过技术手段对软件的付费机制进行破解的程序。<br>●Keygen（密钥生成器）：通过技术手段对付费软件注册码进行计算的程序。<br>●FlyStudio（易语言）：一种编程语言。由于易语言滥用情况太多了，有些杀毒软件会看见易语言就报。<br>●AutoKMS/KMSAuto（自动KMS）：自动对Windows系统进行KMS激活的工具。<br>●____Shell/Shellcode/ShellcodeRunner（Shellcode执行器）：用于在系统内存中执行 shellcode，无文件攻击。<br>●Injector/Inject（代码注入）：将恶意代码注入到系统进程或其他合法的应用程序中，通过利用这些受信任的程序掩盖自身活动。某些变种还可以用于释放其他病毒。<br>●Fake___/___Fake（模仿合法软件）：通过模仿合法软件诱导用户运行。<br>●Obfus/Obfuscator（混淆）：通过代码混淆使其难以被分析。通过代码变形、反跟踪、反虚拟机等技术手段，专门被病毒用来与安全软件进行技术对抗的恶意代码类型。用于隐藏恶意行为、增加研究人员对相关恶意软件分析难度。<br>●Hijacker/Hijacking（劫持）：通过劫持正常功能，重定向或操控它们以执行恶意操作。常见的劫持为dll劫持。<br>●PSW/PWS（密码/密码窃取）：前者为Password（密码）的缩写，后者为密码窃取者的缩写。<br>●Agent/Generic：通用报法。<br>●Malware（恶意软件）：懒得分类的产物。是个病毒都能用这个。<br>●Program（程序）：目前就看见微软有这个类型。这个和Grayware属于同一类。<br>●Logger（记录器）：和Spy/Spyware属于同一类。<br>●打包/混淆类：Kryptik、Krypt、Cryptik、Crypt、Packed<br>●加壳类：upx、vmp、MOleBox、ASPack、PECompact、RLPack、Armadillo、EXECryptor、Themida、VMProtect、NSPack<br>●针对某些机制类：Anti___（如：AntiAV——阻止防病毒软件运行；AntiVM——拒绝在虚拟机中运行）<br>●被修改后可疑的文件：Patched<br>●EngineTest（扫描引擎测试文件）：该名称根据各安全厂商起名的不同而不同，此类文件不包含恶意代码，仅用来检验反病毒引擎是否正常工作。</p>
+<p>运行环境<br>●Win32/Win64：Windows平台的可执行文件。其中Win32指Windows x86平台的程序，Win64指Windows x64平台的程序。<br>●MSIL：一种跨平台的中间语言，常用于 C# / .NET 平台的软件开发，在 .NET 运行时环境中执行。<br>●PowerShell：PowerShell脚本。<br>●BAT/Batch：批处理脚本。<br>●Python：Python脚本（需要Python环境，即Python脚本解释器）。<br>●Autoit：Autoit脚本（需要Autoit脚本解释器）——自动化执行某些操作的脚本，可能被恶意软件滥用。</p>
+<p>通用判断准则<br>根据类型/家族名的不同，有着不同的风险级别。<br>●【非常危险】需要立即关注。<br>●【中度危险】本身不是病毒，但经常作为病毒被滥用。<br>●【轻度危险】会干扰计算机的正常工作，导致性能过度占用/系统暂时无法正常使用/系统无法启动，其危险性不如上两个级别。<br>●【影响使用】会影响计算机的使用体验或造成隐私泄露。<br>●【通常安全】大多数情况下没有太大风险。<br>非常危险：<br>Stealer、Virus、Worm、Ransom、PWS、Banker、Backdoor、RAT、Rootkit、Trojan、Spy/Spyware、Downloader/Dropper、Fake___、___Fake、Anti___、Bot/Botnet、Exploit、Malware、____Shell____/Shellcode/ShellcodeRunner、Injector、Inject、Hijacker/Hijacking<br>中度危险：<br>Autoit、FlyStudio、Patched、Packed、Kryptik、Krypt、Cryptik、Crypt、Obfus、Obfuscator、upx、vmp、MOleBox、ASPack、PECompact、RLPack、Armadillo、EXECryptor、Themida、VMProtect、NSPack、AutoIt、AutoHotKey<br>轻度危险：<br>BadJoke、Joke、CoinMiner/BitCoinMiner<br>影响使用：<br>AdWare、Rogue、PUA/PUT/PUP、Grayware、Program<br>通常安全：<br>HackTool、RiskWare、Crack、Keygen、EngineTest</p>
+<p>此外，如果看到自己的文档、文件、程序正在被大量报深红色底色的类别，基本可以判定为感染性病毒（Virus），需要立即处理。</p>
+  </article>
+  <footer class="doc-foot">SilverFoxBlocker · 应急处置方案参考 · 本页由扩展内置文档生成，请勿手工编辑</footer>
+</main>
+</body>
+</html>

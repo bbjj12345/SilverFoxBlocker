@@ -1,0 +1,11 @@
+# Using Windows Quick Assist
+
+This is a **backup** remote-rescue method for emergencies.
+
+Press the Windows key and search for “Quick Assist”, or press Ctrl+Win+Q. You need to sign in with a Microsoft account.
+
+If you are the person who needs help, choose “Help someone” and send the generated code to the person helping you. Once they receive the security code from the assistant, they can control your computer remotely.
+
+If you need to give them full control of the computer, choose “Request control” and wait for them to allow it.
+
+When you are done, simply close the Quick Assist window; the connection drops automatically.

@@ -1,0 +1,9 @@
+# Turning off device encryption
+
+Device encryption exists mainly to protect against a lost or stolen device: the disk is encrypted, so even if someone pulls it out, they cannot read the data. But when the system will not start normally, or hardware is being replaced, you must enter a 48-digit recovery key to unlock the disk. That key is normally stored in your Microsoft account, and you have to sign in from another device to get it. (If you do not need the feature, or have no Microsoft account, you can of course turn it off permanently. This page only covers turning device encryption off **temporarily, so that antivirus tools can scan**.)
+
+Turning it off is simple: Settings → Privacy & security → Device encryption. While encryption or decryption runs, the system keeps reading and writing the disk, so the drive may be slow for a while; the process takes several hours, and you must not cut the power in the middle. Kaspersky Rescue Disk and Dr.Web LiveDisk cannot scan the C: drive while device encryption is on, which may make the scan much less effective.
+
+You may be asked to sign in to your Microsoft account. Go to https://account.microsoft.com/devices/recoverykey to find the recovery key: `OSV` is the operating-system volume (C:), `FDV` is a fixed data volume (other drives). In the Windows Recovery Environment (WinRE) you must enter the recovery key before any low-level operation.
+
+Note: after you turn device encryption off, the recovery key changes — in WinRE you must enter the **new** key, not the old one. So wait until the “enter recovery key” screen appears, then go to https://account.microsoft.com/devices/recoverykey and look up the key.

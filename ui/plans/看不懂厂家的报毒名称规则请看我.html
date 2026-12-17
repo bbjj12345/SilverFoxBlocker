@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>看不懂厂家的报毒名称规则请看我 · 应急处置方案参考</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
+  --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
+  --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
+}
+/* 2026-12-11：这一页原来跟的是「系统深色 / 浅色」（@media prefers-color-scheme），
+   而扩展自己有独立的 colorMode 设置 —— 结果扩展选暗黑、这一页却跟着系统亮着。
+   现在明暗只由 html.theme-light 决定：theme.js 按扩展设置上色，页面右上角那枚按钮只改本页。
+   旧写法按「只注释保留」的约定留在下面：
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+    --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+    --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+  }
+}
+*/
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+  --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+  --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.doc { max-width: 820px; margin: 0 auto; padding: 28px 22px 64px; }
+.doc-nav {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 22px;
+  border-bottom: 1px dashed var(--line); font-size: 13px;
+}
+.doc-nav a { color: var(--accent); text-decoration: none; }
+.doc-nav a:hover { text-decoration: underline; }
+/* 中英对照入口（2026-12-05）：每一页右上角一枚小胶囊，点了换语种。
+   这是静态页，不能靠脚本切语言 —— 英文版是生成期产出的另一份 html。 */
+.doc-nav .doc-lang {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 12px; text-decoration: none;
+}
+.doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+/* 本页明暗开关（2026-12-11）：与语言胶囊同一副长相；只改这一页的 html.theme-light，
+   点了也不会去动扩展设置（逻辑在 theme.js，写的是 localStorage 的 sfPlansTheme）。 */
+.doc-theme {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  line-height: 1.7; cursor: pointer; white-space: nowrap;
+}
+.doc-theme:hover { color: var(--text); border-color: var(--accent); }
+.doc-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doc-body h1 {
+  font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
+}
+.doc-body h2 {
+  font-size: 19px; margin: 30px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.doc-body h3 { font-size: 16px; margin: 22px 0 8px; }
+.doc-body h4, .doc-body h5, .doc-body h6 { font-size: 15px; margin: 18px 0 6px; }
+.doc-body p { margin: 10px 0; white-space: pre-wrap; }
+/* 代码 / 命令块：连续代码行单独成块，等宽 + 横向滚动，Tab 已按 4 空格展开 */
+.doc-body .doc-pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--code-bg); border-left: 3px solid var(--line);
+  overflow-x: auto; white-space: pre;
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65;
+}
+/* 分栏 / 表格：txt 里用 Tab、空格对齐的「方法 / 原理 / 特点」这类内容。
+   直接当正文会因比例字体而参差，转成真表格后列由浏览器对齐，长文在单元格内折行。 */
+.doc-body .doc-table-wrap { overflow-x: auto; }
+.doc-body .doc-table {
+  width: 100%; margin: 14px 0; border-collapse: collapse;
+  font-size: 13.5px; line-height: 1.65;
+}
+.doc-body .doc-table th, .doc-body .doc-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.doc-body .doc-table th { background: var(--code-bg); font-weight: 700; white-space: nowrap; }
+/* 第一列多是名字 / 键名（TrojanDownloader、ADDITIONAL_ INFORMATION），
+   折行会把标识符切两半；给足宽度让它整段显示。 */
+.doc-body .doc-table td:first-child { white-space: nowrap; }
+.doc-body .doc-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body ul, .doc-body ol { margin: 10px 0; padding-left: 24px; }
+.doc-body li { margin: 5px 0; }
+.doc-body li::marker { color: var(--accent); }
+.doc-body blockquote {
+  margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--warn);
+  background: var(--code-bg); border-radius: 0 10px 10px 0; color: var(--text);
+}
+.doc-body blockquote p { margin: 0; }
+.doc-body code {
+  padding: 1px 6px; border-radius: 6px; background: var(--code-bg);
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: .92em;
+}
+.doc-body hr { border: 0; border-top: 1px dashed var(--line); margin: 24px 0; }
+.doc-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(143,182,255,.35); }
+.doc-body a:hover { border-bottom-color: currentColor; }
+.doc-body a[target="_blank"]::after { content: " ↗"; font-size: .85em; opacity: .7; }
+.doc-foot {
+  margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--muted);
+}
+/* 目录页 */
+.doc-index h1 { margin-bottom: 6px; }
+.doc-index .doc-lead { color: var(--muted); font-size: 13.5px; margin: 0 0 22px; }
+.plan-list { display: grid; gap: 12px; }
+.plan-card {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  text-decoration: none; color: inherit;
+  transition: transform .15s, border-color .18s;
+}
+.plan-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.plan-idx {
+  flex: 0 0 auto; min-width: 30px; text-align: center; font-weight: 800;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.plan-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-t { font-weight: 800; font-size: 15.5px; }
+.plan-d { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.doc-empty {
+  padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px;
+  color: var(--muted); text-align: center; background: var(--panel);
+}
+@media print {
+  /* 打印一律白底：这里必须连 .theme-light 一起写，否则它的优先级比 :root 高、压不住 */
+  :root, :root.theme-light { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  .doc { max-width: none; padding: 0; }
+  .doc-nav, .doc-foot { display: none; }
+  .doc-body a { color: #000; }
+}
+</style>
+<script src="theme.js"></script>
+</head>
+<body>
+<main class="doc">
+  <nav class="doc-nav">
+    <a href="index.html">← 全部方案</a>
+    <a class="doc-lang" href="%E7%9C%8B%E4%B8%8D%E6%87%82%E5%8E%82%E5%AE%B6%E7%9A%84%E6%8A%A5%E6%AF%92%E5%90%8D%E7%A7%B0%E8%A7%84%E5%88%99%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">English</a>
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ 明亮" data-label-dark="☾ 暗黑" data-title-light="本页背景：明亮 · 点击切到暗黑（只影响本页，不改扩展设置）" data-title-dark="本页背景：暗黑 · 点击切到明亮（只影响本页，不改扩展设置）" aria-pressed="false">☾ 暗黑</button>
+    <a class="doc-back-settings" href="../options.html#sec=tools">返回设置页「急救与工具」</a>
+  </nav>
+  <article class="doc-body">
+<h1>看不懂厂家的报毒名称规则请看我</h1>
+<p>本文档请配合<a href="%E7%9C%8B%E4%B8%8D%E6%87%82%E6%8A%A5%E6%AF%92%E7%B1%BB%E5%9E%8B%E8%AF%B7%E7%9C%8B%E6%88%91.html" target="_blank" rel="noreferrer">看不懂报毒类型请看我</a>使用。<br>请注意：本文档只针对Microsoft Defender、360和火绒的报毒名称进行讲解。国内的其他杀毒软件对于个人用户基本上不了台面；如果你会用国外的杀毒软件，说明你已经具备一定的知识和技术水平了，不再需要本文档的帮助。</p>
+<hr>
+<p>关于Microsoft Defender：<br>【本节大部分内容引自ANY_LNK，原文链接<a href="https://www.bilibili.com/read/cv17745210/" target="_blank" rel="noreferrer">https://www.bilibili.com/read/cv17745210/</a>；有条件的用户可以访问<a href="https://www.bilibili.com/read/readlist/rl579945" target="_blank" rel="noreferrer">https://www.bilibili.com/read/readlist/rl579945</a> 进一步学习】<br>●带有!MTB、!MSR、!rfn等修饰符或根本不带修饰符说明是纯本地检测。准确率还可以。<br>●带有!plock（上一代云检测）、!cl（下一代云检测）修饰符的是云库。<br>●带有!ml（机器学习）修饰符的是误报重灾区。<br>特别注意：<br>【该内容引自ANY_LNK的<a href="https://www.bilibili.com/read/cv17745210/" target="_blank" rel="noreferrer">https://www.bilibili.com/read/cv17745210/</a>】<br>微软没有完全意义上的云查杀，涉及云的查杀由云端下发的动态安全智能更新完成。这相当于补充的本地病毒库更新，即使此后断网也能保证对此威胁的检测，直至达到此动态安全智能更新失效的条件（如时间，下次主病毒库/间谍软件库的更新，用户手动删除等）<br>关于Win32/Wacatac.B!ml：<br>【该内容引自<a href="https://superuser.com/questions/1829864/trojanwin32-wacatac-bml-found-in-c-extend-deleted" target="_blank" rel="noreferrer">https://superuser.com/questions/1829864/trojanwin32-wacatac-bml-found-in-c-extend-deleted</a>】<br>此类文件的检测基于一套非常松散的规则。例如，规则集可以是 3 条规则中的 2 个匹配项的组合：(1) 通用文件名（例如 SQOTT.exe）、(2) 缺少数字签名和 (3) 被打包的可执行代码。<br>（这个回答说得不太准确，!ml基本上是由云端机器学习检出，亦有可能是BFS模块，即首次发现时阻止响应的）</p>
+<hr>
+<p>关于360<br>●360的QVMⅡ误报率极高，故其实时防护不会默认打开QVMⅡ引擎。（引自病毒吧大佬：只有360杀毒有实时防护模块，360卫士只有定期后台扫描和读取/写入/执行时扫描）</p>
+<hr>
+<p>关于火绒<br>●火绒病毒名命名规范：<br>&lt;TECH:&gt;TYPE/&lt;PLATFORM.&gt;Name&lt;!ADDITIONAL_INFORMATION&gt;</p>
+<div class="doc-table-wrap">
+<table class="doc-table">
+<thead><tr><th>字段</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>TECH</td><td>引擎技术（可选，例如 HVM表示应用火绒行为沙盒检测，SVM表示应用火绒脚本行为沙盒检测）</td></tr>
+<tr><td>TYPE</td><td>恶意代码分类</td></tr>
+<tr><td>PLATFORM</td><td>平台类型，如果是Win32（W32）则为可选</td></tr>
+<tr><td>Name</td><td>病毒名</td></tr>
+<tr><td>ADDITIONAL_ INFORMATION</td><td>附加信息</td></tr>
+</tbody>
+</table>
+</div>
+<p>示例：HVM:TrojanDownloader/W32.Upatre.A!gen</p>
+<p>●火绒恶意代码分类<br>火绒反病毒引擎对恶意代码采用如下分类：</p>
+<div class="doc-table-wrap">
+<table class="doc-table">
+<thead><tr><th>英文名称</th><th>中文名称</th><th>定义</th></tr></thead>
+<tbody>
+<tr><td>Trojan</td><td>木马病毒</td><td>通过网络或者系统漏洞进入您的系统并隐藏，破坏系统或正常软件的安全性，向外泄露用户的隐私信息。</td></tr>
+<tr><td>TrojanDownloader</td><td>下载者木马</td><td>通过下载其他病毒来间接对系统产生安全威胁，此类木马通常体积较小，并辅以诱惑性的名称和图标诱骗用户使用。</td></tr>
+<tr><td>TrojanSpy</td><td>盗号木马</td><td>此类木马会隐匿在系统中，并伺机盗取各类账号密码，对您造成财产损失。</td></tr>
+<tr><td>TrojanDropper</td><td>释放器木马</td><td>通过释放其他病毒来间接对系统产生安全威胁。</td></tr>
+<tr><td>TrojanClicker</td><td>点击器木马</td><td>在后台通过访问特定网址来"刷流量"，为病毒作者获利，并会占用被感染主机的网络带宽。</td></tr>
+<tr><td>TrojanProxy</td><td>代理木马</td><td>在被感染主机上设置代理服务器，黑客可将被感染主机作为网络攻击的跳板，以躲避执法者的网络追踪。</td></tr>
+<tr><td>Backdoor</td><td>后门病毒</td><td>秘密开放用于远程操控的端口和权限，或主动连接黑客的控制端，将被感染主机变为可以被黑客控制的"肉鸡"。</td></tr>
+<tr><td>Worm</td><td>蠕虫病毒</td><td>通过可移动存储设备、网络、漏洞主动进行传播，此类病毒具有很强的扩散性。</td></tr>
+<tr><td>Virus</td><td>感染型病毒</td><td>通过感染以寄生的方式将恶意代码附着于正常程序中，并通过被感染的程序进行传播。</td></tr>
+<tr><td>Rootkit</td><td>内核后门病毒</td><td>对操作系统内核进行劫持，通过隐藏其他病毒进程、注册表、文件相关操作等方式与安全软件进行对抗。</td></tr>
+<tr><td>Bootkit</td><td>引导后门病毒</td><td>在操作系统启动前或启动时对操作系统内核进行劫持，通过隐藏其他病毒进程、注册表、文件相关操作等方式与安全软件进行对抗。</td></tr>
+<tr><td>OMacro</td><td>宏病毒</td><td>会感染您计算机上的OFFICE系列软件保存的文档，并且通过OFFICE通用模板进行传播。</td></tr>
+<tr><td>DOC</td><td>恶意文档</td><td>文档中携带恶意代码，或文档结构有潜在被溢出攻击的可能。</td></tr>
+<tr><td>Adware</td><td>广告程序</td><td>广告类灰色软件，不会直接破坏您的系统和文件，但是会弹出广告或存在欺诈等风险。</td></tr>
+<tr><td>Constructor</td><td>病毒生成器</td><td>病毒 作者可以通过此类程序批量生成新的病毒变种，以躲避安全软件的查杀。</td></tr>
+<tr><td>HackTool</td><td>黑客工具</td><td>可以被黑客利用，用来控制用户计算机或发起网络攻击的工具程序。</td></tr>
+<tr><td>VirTool</td><td>代码混淆器</td><td>通过代码变形、反跟踪、反虚拟机等技术手段，专门被病毒用来与安全软件进行技术对抗的恶意代码类型。</td></tr>
+<tr><td>Exploit</td><td>漏洞攻击程序</td><td>利用软件漏洞进行攻击的恶意代码类型。</td></tr>
+<tr><td>Joke</td><td>玩笑程序</td><td>不存在威胁系统安全的行为，但会通过动作、声音、图像等方式惊吓程序的使用者。</td></tr>
+<tr><td>TEST</td><td>引擎测试程序</td><td>此程序不包含恶意代码，仅用来检验反病毒引擎是否正常工作。</td></tr>
+</tbody>
+</table>
+</div>
+<p>●病毒防护模块区分<br>    在火绒安全软件内，直接隔离原始文件的病毒防护模块有：病毒查杀、文件实时监控、恶意行为监控（简单行为多步）。在隔离区和安全日志中可以查看到防护模块来源。被这三大模块检出的文件可能会被挂起/结束进程，然后隔离并删除等。<br>    其中，通过”病毒查杀”来源处理的文件，通常为手动处理，包括使用快速查杀、全盘查杀、自定义查杀（包括右键上下文菜单中的扫描查杀）时处理的文件。<br>    单步Hips防护模块有：系统加固、应用加固、自定义规则等，操作类型分为：允许、阻止、结束进程。<br>火绒安全软件6.0新增病毒防护模块：<br>●内存防护。处理后会结束恶意进程并将检出的内存块备份至隔离区，来源为“内存防护”。对于位于系统路径下的进程，检出后不做结束处理，会尝试调用sfc进行修复。不会挂起检出后的进程，进程被检出后到进行处理前仍然可以执行行为。<br>同时，火绒的手动扫描功能也集成了内存扫描功能，检出时显示路径为mem://[内存地址]-[进程对应文件路径]，与内存防护检出的“路径”一致。（火绒的内存防护本质上是基于行为触发的自动内存扫描）</p>
+<p>●AMSI扫描。目前仅支持Windows 10及以上系统开启，归属于文件实时监控模块下，默认不开启，只支持扫描wscript.exe cscript.exe powershell.exe三大脚本解释器送来的脚本内容，对于其他类型的AMSI调用不做处理。<br>触发时可根据路径判断，如powershell脚本显示路径即为Powershell_*</p>
+<p>●火绒安全软件6.0新增扫描引擎（不建议日常使用开启）——高级启发式引擎：<br>数据挖掘算法结合火绒虚拟技术对新型未知病毒进行高效查杀。（该功能仅支持Windows 7及以上系统开启。）<br>该引擎仅限病毒查杀模块的自定义查杀启用（当前，其他防护模块，例如文件实时监控模块等，不会启用该引擎；其他查杀方式，例如快速查杀、全盘查杀等，不会启用该引擎）。该引擎检出的文件在病毒查杀模块的自定义查杀中病毒名显示为"ADV:"开头（引擎技术TECH字段为"ADV"）[需要注意的是，对于恶意行为监控（即行为多步）模块中也有以"ADV"字段开头的病毒名，但该"ADV"并不是指该技术]。该引擎当前误报较高，不建议日常使用开启。</p>
+<p>该引擎本质上是机器学习，组件名称为MachineLearnDB，涉及文件为ml.db与libadv.dll.</p>
+<p>扫描引擎文件<br>扫描引擎病毒库文件<br>C:\ProgramData\Huorong\Sysdiag\virdb\hwl.db<br>C:\ProgramData\Huorong\Sysdiag\virdb\prop.db<br>C:\ProgramData\Huorong\Sysdiag\virdb\pset.db<br>C:\ProgramData\Huorong\Sysdiag\virdb\troj.db<br>虚拟沙盒文件<br>libvxf.tdl libvxf.vdl libvxf.dat libvxf.vds<br>高级启发式引擎文件<br>libadv.dll<br>C:\ProgramData\Huorong\Sysdiag\virdb\ml.db<br>数据文件<br>隔离区路径（其中的文件已加密存储）<br>C:\ProgramData\Huorong\Sysdiag\Quarantine<br>安全日志路径（当恶意行为监控模块产生误报时需提供以下文件）<br>C:\ProgramData\Huorong\Sysdiag\log.db<br>C:\ProgramData\Huorong\Sysdiag\log.db-shm<br>C:\ProgramData\Huorong\Sysdiag\log.db-wal<br>弹窗拦截日志路径（当弹窗拦截小工具未能识别软件非功能性广告弹窗需要反馈添加拦截规则时需提供以下文件）<br>C:\ProgramData\Huorong\Sysdiag\PopupSnap<br>C:\ProgramData\Huorong\Sysdiag\popblkuser.db<br>C:\ProgramData\Huorong\Sysdiag\popblkuser.db-shm<br>C:\ProgramData\Huorong\Sysdiag\popblkuser.db-wal<br>●当产生误报时，上报时需提供安全日志（扫描截图）、被检出文件等，恶意行为监控（行为多步）模块产生误报时还需提供log.db、log.db-shm、log.db-wal（除非能够稳定复现），内存防护模块产生误报时还需提供隔离区内检出的内存块备份文件。</p>
+  </article>
+  <footer class="doc-foot">SilverFoxBlocker · 应急处置方案参考 · 本页由扩展内置文档生成，请勿手工编辑</footer>
+</main>
+</body>
+</html>

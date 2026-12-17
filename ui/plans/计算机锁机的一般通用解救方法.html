@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>计算机锁机的一般通用解救方法 · 应急处置方案参考</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
+  --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
+  --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
+}
+/* 2026-12-11：这一页原来跟的是「系统深色 / 浅色」（@media prefers-color-scheme），
+   而扩展自己有独立的 colorMode 设置 —— 结果扩展选暗黑、这一页却跟着系统亮着。
+   现在明暗只由 html.theme-light 决定：theme.js 按扩展设置上色，页面右上角那枚按钮只改本页。
+   旧写法按「只注释保留」的约定留在下面：
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+    --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+    --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+  }
+}
+*/
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+  --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+  --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.doc { max-width: 820px; margin: 0 auto; padding: 28px 22px 64px; }
+.doc-nav {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 22px;
+  border-bottom: 1px dashed var(--line); font-size: 13px;
+}
+.doc-nav a { color: var(--accent); text-decoration: none; }
+.doc-nav a:hover { text-decoration: underline; }
+/* 中英对照入口（2026-12-05）：每一页右上角一枚小胶囊，点了换语种。
+   这是静态页，不能靠脚本切语言 —— 英文版是生成期产出的另一份 html。 */
+.doc-nav .doc-lang {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 12px; text-decoration: none;
+}
+.doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+/* 本页明暗开关（2026-12-11）：与语言胶囊同一副长相；只改这一页的 html.theme-light，
+   点了也不会去动扩展设置（逻辑在 theme.js，写的是 localStorage 的 sfPlansTheme）。 */
+.doc-theme {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  line-height: 1.7; cursor: pointer; white-space: nowrap;
+}
+.doc-theme:hover { color: var(--text); border-color: var(--accent); }
+.doc-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doc-body h1 {
+  font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
+}
+.doc-body h2 {
+  font-size: 19px; margin: 30px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.doc-body h3 { font-size: 16px; margin: 22px 0 8px; }
+.doc-body h4, .doc-body h5, .doc-body h6 { font-size: 15px; margin: 18px 0 6px; }
+.doc-body p { margin: 10px 0; white-space: pre-wrap; }
+/* 代码 / 命令块：连续代码行单独成块，等宽 + 横向滚动，Tab 已按 4 空格展开 */
+.doc-body .doc-pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--code-bg); border-left: 3px solid var(--line);
+  overflow-x: auto; white-space: pre;
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65;
+}
+/* 分栏 / 表格：txt 里用 Tab、空格对齐的「方法 / 原理 / 特点」这类内容。
+   直接当正文会因比例字体而参差，转成真表格后列由浏览器对齐，长文在单元格内折行。 */
+.doc-body .doc-table-wrap { overflow-x: auto; }
+.doc-body .doc-table {
+  width: 100%; margin: 14px 0; border-collapse: collapse;
+  font-size: 13.5px; line-height: 1.65;
+}
+.doc-body .doc-table th, .doc-body .doc-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.doc-body .doc-table th { background: var(--code-bg); font-weight: 700; white-space: nowrap; }
+/* 第一列多是名字 / 键名（TrojanDownloader、ADDITIONAL_ INFORMATION），
+   折行会把标识符切两半；给足宽度让它整段显示。 */
+.doc-body .doc-table td:first-child { white-space: nowrap; }
+.doc-body .doc-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body ul, .doc-body ol { margin: 10px 0; padding-left: 24px; }
+.doc-body li { margin: 5px 0; }
+.doc-body li::marker { color: var(--accent); }
+.doc-body blockquote {
+  margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--warn);
+  background: var(--code-bg); border-radius: 0 10px 10px 0; color: var(--text);
+}
+.doc-body blockquote p { margin: 0; }
+.doc-body code {
+  padding: 1px 6px; border-radius: 6px; background: var(--code-bg);
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: .92em;
+}
+.doc-body hr { border: 0; border-top: 1px dashed var(--line); margin: 24px 0; }
+.doc-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(143,182,255,.35); }
+.doc-body a:hover { border-bottom-color: currentColor; }
+.doc-body a[target="_blank"]::after { content: " ↗"; font-size: .85em; opacity: .7; }
+.doc-foot {
+  margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--muted);
+}
+/* 目录页 */
+.doc-index h1 { margin-bottom: 6px; }
+.doc-index .doc-lead { color: var(--muted); font-size: 13.5px; margin: 0 0 22px; }
+.plan-list { display: grid; gap: 12px; }
+.plan-card {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  text-decoration: none; color: inherit;
+  transition: transform .15s, border-color .18s;
+}
+.plan-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.plan-idx {
+  flex: 0 0 auto; min-width: 30px; text-align: center; font-weight: 800;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.plan-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-t { font-weight: 800; font-size: 15.5px; }
+.plan-d { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.doc-empty {
+  padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px;
+  color: var(--muted); text-align: center; background: var(--panel);
+}
+@media print {
+  /* 打印一律白底：这里必须连 .theme-light 一起写，否则它的优先级比 :root 高、压不住 */
+  :root, :root.theme-light { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  .doc { max-width: none; padding: 0; }
+  .doc-nav, .doc-foot { display: none; }
+  .doc-body a { color: #000; }
+}
+</style>
+<script src="theme.js"></script>
+</head>
+<body>
+<main class="doc">
+  <nav class="doc-nav">
+    <a href="index.html">← 全部方案</a>
+    <a class="doc-lang" href="%E8%AE%A1%E7%AE%97%E6%9C%BA%E9%94%81%E6%9C%BA%E7%9A%84%E4%B8%80%E8%88%AC%E9%80%9A%E7%94%A8%E8%A7%A3%E6%95%91%E6%96%B9%E6%B3%95.en.html">English</a>
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ 明亮" data-label-dark="☾ 暗黑" data-title-light="本页背景：明亮 · 点击切到暗黑（只影响本页，不改扩展设置）" data-title-dark="本页背景：暗黑 · 点击切到明亮（只影响本页，不改扩展设置）" aria-pressed="false">☾ 暗黑</button>
+    <a class="doc-back-settings" href="../options.html#sec=tools">返回设置页「急救与工具」</a>
+  </nav>
+  <article class="doc-body">
+<h1>计算机锁机的一般通用解救方法</h1>
+<p>0x1 屏幕锁的一般通用解决方法<br>程序原理</p>
+<p>屏幕锁机的实质为一个大窗口程序，开机后程序便自动运行，弹出一个大大的窗口，将整个显示屏完全覆盖，而且窗口没有非客户区。同时，程序通过设置消息HOOK、修改注册表或循环进程检测等方式阻止了用户调出任务管理器、命令提示符等程序，让用户无法通过一般手段终止程序运行，造成窗口开机就存在，关也关不掉；如果要将计算机恢复正常则需要键入正确密码。</p>
+<p>解决方法</p>
+<p>屏幕锁机开机启动一般是通过添加开机启动项实现的。Windows7用户可以通过开机时按F8（Windows 10需要通过winRE）进入安全模式，由于安全模式只加载操作系统必要的驱动、服务以及应用程序，所以在安全模式下，病毒程序是不会运行的，用户可以正常使用计算机。进入安全模式后通过排查可疑的启动项（比如通过msconfig排查）并禁用对应启动项，取消病毒的开机运行，再正常开机，计算机就恢复正常了，最后删除病毒文件即可。</p>
+<p>注意！注册表是用于存储系统和应用程序的配置信息，随意更改某些注册项的权限会产生严重的后果。因此建议大家先通过msconfig排查服务项和应用程序启动项，msconfig中无法找出病毒启动项时，先备份注册表，再进入注册表排查。</p>
+<hr>
+<p>0x2 用户账户锁的一般通用解决方法<br>程序原理</p>
+<p>用户账户锁机程序一般是通过“net user”命令强制修改计算机账户密码。</p>
+<p>解决方法</p>
+<p>解决用户账户锁机需要PE启动盘（可自行用正常计算机制作或购买，首选支持UEFI的PE），插入并开机启动进入PE，通过PE自带的密码破解工具消除账户密码即可。密码消除工具在不同的PE是不一样的，具体的密码消除操作步骤在此不做介绍。</p>
+<hr>
+<p>0x3 引导锁的一般通用解决方法<br>程序原理</p>
+<p>引导锁，又称硬盘逻辑锁、MBR锁等，其原理是通过破坏硬盘的主引导扇区数据导致计算机无法找到系统。</p>
+<p>主引导记录（Master Boot Record，缩写：MBR），又叫做主引导扇区，是计算机开机后访问硬盘时所必须要读取的首个扇区，它在硬盘上的三维地址为（柱面，磁头，扇区）＝（0，0，1）。主引导扇区内的信息可以通过任何一种基于某种操作系统的分区工具软件写入，但和某种操作系统没有特定的关系，即只要创建了有效的主引导记录就可以引导任意一种操作系统。主引导扇区记录着硬盘本身的相关信息以及硬盘各个分区的大小及位置信息，是数据信息的重要入口。如果它受到破坏，硬盘上的基本数据结构信息将会丢失。</p>
+<p>病毒具体操作是先将原来正确的引导扇区数据移动至磁盘的其他位置，以备份原来的引导数据；备份后将病毒作者指定的数据写入硬盘引导区位置，包括要显示的信息、密码字符、密码比较代码、恢复代码等。当受害者键入密码之后，比较代码会将用户键入的字符和保存的密码字符比较，如果正确则启动恢复代码；恢复代码将备份至其他位置引导区的数据恢复到原来的位置；引导数据恢复后，计算机又可以重新找到并启动操作系统了。</p>
+<p>解决方法</p>
+<p>解决引导锁机需要PE启动盘（可自行用正常计算机制作或购买，首选支持UEFI的PE）和硬盘分区管理软件（比如DiskGenius）。</p>
+<p>（1）以DiskGenius为例，插入并开机启动进入PE，打开PE中自带或用户手动放入的DiskGenius。DiskGenius要求是4.5版本以上的专业版。</p>
+<p>（2）在DiskGenius中找到被毁了的硬盘（被毁了的硬盘的特征是已经分区完成并可以正常使用，但自逻辑锁后分区丢失的硬盘），执行“搜索已丢失的分区”，搜索到的分区一律保留；搜索完毕后点击“保存更改”。</p>
+<p>（3）如果是MBR格式的分区表，则再对硬盘进行“重建主引导记录（MBR）”操作，最后用引导修复软件（比如bcdautofix）修复BCD文件即可恢复正常。</p>
+<p>（4）如果是GPT格式的分区表，则先删除搜索到的小分区，不要删大分区（大分区指的C盘、D盘这样的）；用5.2以上版本的DiskGenius在空闲扇区位置建立ESP/MSR分区，最后用“BIOSUEFI引导修复工具”建立引导即可恢复正常。</p>
+<p>GPT分区表和MBR分区表有所差别，其中，在UEFI系统上，通常是通过ESP分区中的EFI应用程序文件引导GPT硬盘上的操作系统，而不是活动主分区上的引导程序。</p>
+  </article>
+  <footer class="doc-foot">SilverFoxBlocker · 应急处置方案参考 · 本页由扩展内置文档生成，请勿手工编辑</footer>
+</main>
+</body>
+</html>

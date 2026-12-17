@@ -1,0 +1,23 @@
+# Suspected or confirmed destructive program
+
+This category includes, but is not limited to:
+
+- Screen lockers (user lock)
+- MBR lockers
+- File-encrypting ransomware (usually leaves a ransom note and demands Bitcoin or another cryptocurrency)
+- Destroyers or system killers (Windows Killer) that delete system files or the registry
+- Disablers that disable Command Prompt, Registry Editor, Safe Mode and so on
+
+Common signs:
+
+- The computer is locked: after boot the account password has been changed, or a black screen with red text appears (demanding that you add a given QQ account and pay, for example), or the screen shows something like the Rainbow Cat meme — and the system will not load or start normally.
+- Files are encrypted: files have all been renamed to one unknown extension and will not open; manually renaming an unimportant file back does not help either; ransom notes such as `readme.txt` or `readme.hta` appear in many folders; desktop icons may have been changed.
+- The system is unusable: missing-file errors, the desktop will not start, Task Manager and other system components will not open.
+
+What to do:
+
+For a locked computer see [General ways to rescue a locked computer](计算机锁机的一般通用解救方法.html) (original: https://www.bilibili.com/opus/424369724066473447, by 刘酸, owner of the Virus Bar forum).
+
+If you are unsure about a specific step, see the matching part of https://docs.qq.com/doc/DQXd5UEZacGVsbWFQ?nlc=1.
+
+About ransomware: install antivirus software and remove the malware; the files generally have to be given up, because their contents were modified and cannot be restored. If the data is important, consider asking a professional whether decryption is possible.

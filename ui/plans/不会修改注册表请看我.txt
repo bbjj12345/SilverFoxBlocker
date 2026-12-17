@@ -1,0 +1,30 @@
+修改注册表是收尾工作的一部分。如果木马本体没有清除，就先清除木马，不要贸然动注册表。
+在进行任何删除操作前，建议“文件”->“导出”进行完整的注册表备份，以防误删系统关键项，导致无法开机。
+=====================================================================================================================
+修改注册表的步骤：（需要删除的是银狐木马的隐藏在HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run和HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run的启动项）
+
+1.按组合键Win+R，输入regedit，打开注册表编辑器。
+
+2.在注册表编辑器中选中HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run。
+
+3.在右侧窗口中仔细检查各项的数据值。如果发现指向Temp、AppData、IE、C:/Users/Public/xhr53Jv等目录下的陌生.exe可执行程序，或者名称为随机字母数字组合的项，右键将其删除。这种.exe一般会把自己伪装成正规的软件（比如腾讯电脑管家），不要被注册表项的名字骗了。
+
+4.对HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run如法炮制。
+=====================================================================================================================
+在WinPE环境修改注册表的步骤：（以FirPE为例，需要删除的是银狐木马的隐藏在HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run和HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run的启动项）
+
+1.进入WinPE环境，在命令提示符中输入regedit，打开注册表编辑器。
+
+2.在注册表编辑器中选中HKEY_LOCAL_MACHINE，点击“文件”->“加载配置单元”。为其指定一个临时名称（例如 Temp_Software）。
+
+3.展开HKEY_LOCAL_MACHINE\Temp_Software\Microsoft\Windows\CurrentVersion\Run，在右侧窗口中仔细检查各项的数据值。如果发现指向Temp、AppData、IE、C:/Users/Public/xhr53Jv等目录下的陌生.exe可执行程序，或者名称为随机字母数字组合的项，右键将其删除。这种.exe一般会把自己伪装成正规的软件（比如腾讯电脑管家），不要被注册表项的名字骗了。
+
+4.修改完成后，务必选中Temp_Software，点击“文件”->“卸载配置单元”，以确保更改被保存。
+——————————————————————————————————————————————————————————————————————————————
+HKEY_CURRENT_USER对应的注册表文件是NTUSER.DAT，它位于原系统用户目录下（如 C:\Users\<UserName>\NTUSER.DAT），且通常为隐藏文件。由于PE环境下直接加载该文件可能会遇到权限或占用问题，推荐使用以下替代方案：
+
+1.在注册表编辑器中，选中HKEY_LOCAL_MACHINE。
+
+2.点击顶部菜单栏的“编辑” -> “查找”。在弹出的搜索框中输入CurrentVersion\Run，勾选“值”、“数据”等选项，然后点击“查找下一个”。
+
+3.注册表编辑器会自动遍历所有已加载的单元（包括刚才加载的SOFTWARE以及系统自带的其他单元）。当搜索结果定位到包含银狐木马可疑启动项的键值时，直接右键删除即可。

@@ -1,0 +1,136 @@
+# Understanding detection types
+
+Common detection names (type / family)
+
+●Virus (file infector): malicious code that injects itself into a host (a program or a data file) and spreads with it. For historical reasons, some malicious code that cannot self-replicate on modern systems is still called a Virus.
+
+●Worm: needs no host; spreads by itself over networks or removable media. Unlike a Virus, a Worm replicates and spreads without any user action. For samples with both Worm and Virus traits, vendors tend to label them Worm.
+
+●Trojan: stealthy, destructive malicious code, usually used for remote monitoring, data theft or other malicious activity. A Trojan generally cannot self-replicate.
+
+●Backdoor: a special case of a Trojan; the difference is that a Backdoor can remotely control the infected system.
+
+○RAT (remote-access trojan): a full-featured Backdoor with screen access, remote control and similar functions.
+
+○Bot/Botnet: strictly speaking also a Backdoor. A Botnet uses the devices, with the owners' consent or without it, to defraud others or launch network attacks.
+
+●Hacktool: a tool normally used by attackers; harmful to the system when abused.
+
+●RiskWare: a tool that attackers can abuse — usually commercial, free or open-source software not designed to undermine security, but usable as a malicious module or left behind as a backdoor.
+
+●AdWare/Rogue: grey advertising software that shows many or repeated pop-ups until the user is overwhelmed, or that is fraudulent, or that manipulates user traffic through tampering, hijacking or bundling for illegal profit.
+
+●CoinMiner/BitCoinMiner: uses the CPU and GPU to mine cryptocurrency, making the system slow, stuttery or even crash.
+
+●Ransom/Ransomware: encrypts the user's files or system and demands a ransom. It typically encrypts data files, forcibly changes the account password or locks the screen. Some criminals may claim to honour a payment, but do not trust them — some ransomware never included a recovery method in the first place.
+
+●Rootkit: hijacks the OS kernel and fights security software by hiding other malicious processes, registry keys and file operations. On Windows a Rootkit is usually a kernel driver (Ring 0), originally with a `.sys` extension; user-mode (Ring 3) rootkits exist but are rarer, for example R77 Rootkit.
+
+●Bootkit: hijacks the OS kernel before or during boot, hiding malicious processes, registry keys and file operations to fight security software.
+
+●Stealer: malware that specifically steals user information such as account names and passwords.
+
+○Banker: steals banking credentials specifically.
+
+●Downloader/Dropper: as the name says, drops other malware.
+
+●Spy/Spyware: unlike a Stealer, which takes what it wants and leaves, this monitors what the user does.
+
+●PUA/PUT/PUP (potentially unwanted): Adware, CoinMiner/BitCoinMiner and RiskWare combined.
+
+○PUA: Potentially Unwanted Applications
+
+○PUT: Potentially Unwanted Technologies
+
+○PUP: Potentially Unwanted Programs
+
+●Grayware: the same as PUA/PUT/PUP.
+
+●Exploit: attacks one or more vulnerabilities in software running locally or remotely, for clearly malicious purposes.
+
+●OMacro/DOC (macro virus / malicious document): some macro viruses infect documents saved by Office applications and spread through the Office global template; the document carries malicious code, or its structure could be exploited by an overflow attack.
+
+●Joke/BadJoke: frightens the user with effects, sounds or images; usually harmless (but not always). A BadJoke detection can leave the computer unable to boot until the damage is repaired.
+
+●Crack: software that breaks a paid product's licensing by technical means.
+
+●Keygen: computes registration codes for paid software by technical means.
+
+●FlyStudio (EPL): a programming language. Because EPL is so widely abused, some antivirus products flag anything written in it.
+
+●AutoKMS/KMSAuto: tools that activate Windows through KMS automatically.
+
+●____Shell/Shellcode/ShellcodeRunner: runs shellcode in memory — a fileless attack.
+
+●Injector/Inject: injects malicious code into system processes or legitimate applications, hiding its activity inside trusted programs. Some variants also drop other malware.
+
+●Fake___/___Fake: impersonates legitimate software to trick the user into running it.
+
+●Obfus/Obfuscator: code obfuscation that makes analysis hard. Through code transformation, anti-tracing and anti-VM techniques, this type is built specifically to fight security software, hide malicious behaviour and make research harder.
+
+●Hijacker/Hijacking: hijacks normal functionality and redirects or manipulates it for malicious ends; DLL hijacking is the common case.
+
+●PSW/PWS: short for Password and Password Stealer respectively.
+
+●Agent/Generic: a catch-all name.
+
+●Malware: for samples the vendor could not be bothered to classify. Any virus can get this label.
+
+●Program: so far only Microsoft uses this type; it belongs with Grayware.
+
+●Logger: belongs with Spy/Spyware.
+
+●Packing/obfuscation names: Kryptik, Krypt, Cryptik, Crypt, Packed
+
+●Packers: upx, vmp, MOleBox, ASPack, PECompact, RLPack, Armadillo, EXECryptor, Themida, VMProtect, NSPack
+
+●Mechanism-specific names: Anti___ (for example AntiAV — stops antivirus software from running; AntiVM — refuses to run in a virtual machine)
+
+●Modified and now suspicious files: Patched
+
+●EngineTest (scan-engine test file): the name varies by vendor. Such files contain no malicious code and only test whether the antivirus engine works.
+
+Runtime environment
+
+●Win32/Win64: executables for Windows. Win32 means Windows x86 programs, Win64 means Windows x64 programs.
+
+●MSIL: a cross-platform intermediate language, often used for C#/.NET software and executed by the .NET runtime.
+
+●PowerShell: a PowerShell script.
+
+●BAT/Batch: a batch script.
+
+●Python: a Python script (needs a Python interpreter).
+
+●Autoit: an AutoIt script (needs the AutoIt interpreter) — automates actions and can be abused by malware.
+
+General risk guide
+
+Risk depends on the type/family name.
+
+●[Very dangerous] needs immediate attention.
+
+●[Moderately dangerous] not a virus itself, but often abused as one.
+
+●[Mildly dangerous] disrupts normal operation — excessive resource use, temporary unusability or failure to boot — but is less dangerous than the two levels above.
+
+●[Affects use] degrades the experience or leaks privacy.
+
+●[Usually safe] little risk in most cases.
+
+Very dangerous:
+Stealer, Virus, Worm, Ransom, PWS, Banker, Backdoor, RAT, Rootkit, Trojan, Spy/Spyware, Downloader/Dropper, Fake___, ___Fake, Anti___, Bot/Botnet, Exploit, Malware, ____Shell____/Shellcode/ShellcodeRunner, Injector, Inject, Hijacker/Hijacking
+
+Moderately dangerous:
+Autoit, FlyStudio, Patched, Packed, Kryptik, Krypt, Cryptik, Crypt, Obfus, Obfuscator, upx, vmp, MOleBox, ASPack, PECompact, RLPack, Armadillo, EXECryptor, Themida, VMProtect, NSPack, AutoIt, AutoHotKey
+
+Mildly dangerous:
+BadJoke, Joke, CoinMiner/BitCoinMiner
+
+Affects use:
+AdWare, Rogue, PUA/PUT/PUP, Grayware, Program
+
+Usually safe:
+HackTool, RiskWare, Crack, Keygen, EngineTest
+
+Also: if a lot of your documents, files and programs are being flagged under a dark-red category, it is almost certainly a file infector (Virus) and needs immediate handling.

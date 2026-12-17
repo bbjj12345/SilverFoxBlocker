@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>无法使用PIN登录请看我 · 应急处置方案参考</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
+  --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
+  --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
+}
+/* 2026-12-11：这一页原来跟的是「系统深色 / 浅色」（@media prefers-color-scheme），
+   而扩展自己有独立的 colorMode 设置 —— 结果扩展选暗黑、这一页却跟着系统亮着。
+   现在明暗只由 html.theme-light 决定：theme.js 按扩展设置上色，页面右上角那枚按钮只改本页。
+   旧写法按「只注释保留」的约定留在下面：
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+    --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+    --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+  }
+}
+*/
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+  --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+  --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; padding: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+        "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.doc { max-width: 820px; margin: 0 auto; padding: 28px 22px 64px; }
+.doc-nav {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 22px;
+  border-bottom: 1px dashed var(--line); font-size: 13px;
+}
+.doc-nav a { color: var(--accent); text-decoration: none; }
+.doc-nav a:hover { text-decoration: underline; }
+/* 中英对照入口（2026-12-05）：每一页右上角一枚小胶囊，点了换语种。
+   这是静态页，不能靠脚本切语言 —— 英文版是生成期产出的另一份 html。 */
+.doc-nav .doc-lang {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 12px; text-decoration: none;
+}
+.doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+/* 本页明暗开关（2026-12-11）：与语言胶囊同一副长相；只改这一页的 html.theme-light，
+   点了也不会去动扩展设置（逻辑在 theme.js，写的是 localStorage 的 sfPlansTheme）。 */
+.doc-theme {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  line-height: 1.7; cursor: pointer; white-space: nowrap;
+}
+.doc-theme:hover { color: var(--text); border-color: var(--accent); }
+.doc-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doc-body h1 {
+  font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
+}
+.doc-body h2 {
+  font-size: 19px; margin: 30px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.doc-body h3 { font-size: 16px; margin: 22px 0 8px; }
+.doc-body h4, .doc-body h5, .doc-body h6 { font-size: 15px; margin: 18px 0 6px; }
+.doc-body p { margin: 10px 0; white-space: pre-wrap; }
+/* 代码 / 命令块：连续代码行单独成块，等宽 + 横向滚动，Tab 已按 4 空格展开 */
+.doc-body .doc-pre {
+  margin: 12px 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--code-bg); border-left: 3px solid var(--line);
+  overflow-x: auto; white-space: pre;
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 12.5px; line-height: 1.65;
+}
+/* 分栏 / 表格：txt 里用 Tab、空格对齐的「方法 / 原理 / 特点」这类内容。
+   直接当正文会因比例字体而参差，转成真表格后列由浏览器对齐，长文在单元格内折行。 */
+.doc-body .doc-table-wrap { overflow-x: auto; }
+.doc-body .doc-table {
+  width: 100%; margin: 14px 0; border-collapse: collapse;
+  font-size: 13.5px; line-height: 1.65;
+}
+.doc-body .doc-table th, .doc-body .doc-table td {
+  padding: 7px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.doc-body .doc-table th { background: var(--code-bg); font-weight: 700; white-space: nowrap; }
+/* 第一列多是名字 / 键名（TrojanDownloader、ADDITIONAL_ INFORMATION），
+   折行会把标识符切两半；给足宽度让它整段显示。 */
+.doc-body .doc-table td:first-child { white-space: nowrap; }
+.doc-body .doc-table tbody tr:last-child td { border-bottom: 0; }
+.doc-body ul, .doc-body ol { margin: 10px 0; padding-left: 24px; }
+.doc-body li { margin: 5px 0; }
+.doc-body li::marker { color: var(--accent); }
+.doc-body blockquote {
+  margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--warn);
+  background: var(--code-bg); border-radius: 0 10px 10px 0; color: var(--text);
+}
+.doc-body blockquote p { margin: 0; }
+.doc-body code {
+  padding: 1px 6px; border-radius: 6px; background: var(--code-bg);
+  font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: .92em;
+}
+.doc-body hr { border: 0; border-top: 1px dashed var(--line); margin: 24px 0; }
+.doc-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(143,182,255,.35); }
+.doc-body a:hover { border-bottom-color: currentColor; }
+.doc-body a[target="_blank"]::after { content: " ↗"; font-size: .85em; opacity: .7; }
+.doc-foot {
+  margin-top: 40px; padding-top: 14px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--muted);
+}
+/* 目录页 */
+.doc-index h1 { margin-bottom: 6px; }
+.doc-index .doc-lead { color: var(--muted); font-size: 13.5px; margin: 0 0 22px; }
+.plan-list { display: grid; gap: 12px; }
+.plan-card {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  text-decoration: none; color: inherit;
+  transition: transform .15s, border-color .18s;
+}
+.plan-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.plan-idx {
+  flex: 0 0 auto; min-width: 30px; text-align: center; font-weight: 800;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.plan-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.plan-t { font-weight: 800; font-size: 15.5px; }
+.plan-d { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.doc-empty {
+  padding: 26px 18px; border: 1px dashed var(--line); border-radius: 14px;
+  color: var(--muted); text-align: center; background: var(--panel);
+}
+@media print {
+  /* 打印一律白底：这里必须连 .theme-light 一起写，否则它的优先级比 :root 高、压不住 */
+  :root, :root.theme-light { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  .doc { max-width: none; padding: 0; }
+  .doc-nav, .doc-foot { display: none; }
+  .doc-body a { color: #000; }
+}
+</style>
+<script src="theme.js"></script>
+</head>
+<body>
+<main class="doc">
+  <nav class="doc-nav">
+    <a href="index.html">← 全部方案</a>
+    <a class="doc-lang" href="%E6%97%A0%E6%B3%95%E4%BD%BF%E7%94%A8PIN%E7%99%BB%E5%BD%95%E8%AF%B7%E7%9C%8B%E6%88%91.en.html">English</a>
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ 明亮" data-label-dark="☾ 暗黑" data-title-light="本页背景：明亮 · 点击切到暗黑（只影响本页，不改扩展设置）" data-title-dark="本页背景：暗黑 · 点击切到明亮（只影响本页，不改扩展设置）" aria-pressed="false">☾ 暗黑</button>
+    <a class="doc-back-settings" href="../options.html#sec=tools">返回设置页「急救与工具」</a>
+  </nav>
+  <article class="doc-body">
+<h1>无法使用PIN登录请看我</h1>
+<p>对于使用 Microsoft 账号登录Windows的用户，退出安全模式后可能无法使用 PIN 登录 Windows 系统。这通常是因为安全模式下部分系统服务或驱动未完全加载，导致 PIN 验证组件（如 TPM、Windows Hello 相关服务）未能正常恢复。可以按照以下顺序尝试解决：</p>
+<p>方法一：使用密码登录并重置 PIN（最简单，但要求提前在“设置→帐户→登陆选项”中关闭“为了提高安全性，仅允许对此设备上的 Microsoft 帐户使用 Windows Hello 登录”）<br>在登录界面点击“登录选项”，选择密码图标（通常是一个钥匙形状），使用 Microsoft 账户密码（或本地账户密码，但使用 PIN 的一般是用 Microsoft 账号登录的）登录系统。<br>成功进入系统后，打开“设置”&gt;“账户”&gt;“登录选项”。<br>找到 PIN (Windows Hello)，点击“删除”，然后重启电脑。<br>重启后再次进入“登录选项”，点击“添加”或“设置我的 PIN”，按提示重新创建一个新的 PIN 码即可。</p>
+<p>方法二：删除 NGC 文件夹（修复 PIN 存储文件）<br>如果方法一无效，可能是 PIN 码的存储文件（NGC 文件夹）损坏，需要手动清除：<br>进入安全模式（在登录界面按住 Shift 键 + 点击“重启”，然后选择“疑难解答”&gt;“高级选项”&gt;“启动设置”&gt;“重启”，按 F4 进入安全模式）。<br>用密码登录后，按 Win + E 打开文件资源管理器。<br>在地址栏粘贴以下路径并回车：C:\Windows\ServiceProfiles\LocalService\AppData\Local\Microsoft<br>找到 Ngc 文件夹，右键选择删除。如果提示权限不足，右键该文件夹 &gt; 属性 &gt; 安全 &gt; 高级 &gt; 更改所有者，输入电脑名称或当前用户名，勾选“替换子容器和对象的所有者”，应用后再删除。<br>重启电脑，正常进入系统后重新设置 PIN 码。</p>
+<p>方法三：修改注册表启用密码登录（高级方法）<br>如果登录界面完全无法切换到密码登录，可以通过恢复环境修改注册表：<br>进入 Windows 恢复环境（WinRE）：在登录界面按住 Shift 键 + 点击“重启”，或连续强制重启电脑 2-3 次触发自动修复。<br>选择“疑难解答”&gt;“高级选项”&gt;“命令提示符”。<br>在命令提示符中输入 regedit 并回车，打开注册表编辑器。<br>选中 HKEY_LOCAL_MACHINE，点击左上角“文件”&gt;“加载配置单元”。<br>浏览到 C:\Windows\System32\config\SOFTWARE，打开它，随意输入一个名称（如 Offline）。<br>依次展开路径：HKEY_LOCAL_MACHINE\Offline\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device<br>双击右侧的 DevicePasswordLessBuildVersion，将数值数据从 2 改为 0，点击确定。<br>选中刚才加载的 Offline 配置单元，点击“文件”&gt;“卸载配置单元”，关闭注册表编辑器。<br>退出命令提示符，选择“继续使用 Windows”。重启后登录界面会出现密码选项，用密码登录后再重新设置 PIN。</p>
+<p>方法四：创建新的本地管理员账户<br>如果以上方法都无效，可以创建一个新账户绕过问题：<br>在 WinRE 的命令提示符中，依次输入以下命令（每行输完按回车）：<br>net user 新用户名 密码 /add<br>net localgroup administrators 新用户名 /add<br>（将“新用户名”和“密码”替换为你想要的内容，如 admin 和 123456）<br>重启电脑，选择新建的账户登录。<br>进入系统后，可以将原账户的文件迁移到新账户，或在新账户中重新设置 PIN 后切换回原账户。</p>
+<p>请注意：<br>如果启用了 BitLocker 或“设备加密”，清除 TPM 或修改系统文件前，请务必备份好 48 位恢复密钥，否则可能导致数据无法访问。恢复密钥可以通过<a href="https://account.microsoft.com/devices/recoverykey" target="_blank" rel="noreferrer">https://account.microsoft.com/devices/recoverykey</a> 查询，以最新日期为准； OSV 对应系统盘（C盘）， FDV 对应数据盘（如D盘、E盘）。<br>TPM 问题：如果频繁出现 PIN 不可用，可以尝试在系统中搜索“安全处理器疑难解答”，点击“清除 TPM”后重启（同样需注意恢复密钥的问题）。</p>
+  </article>
+  <footer class="doc-foot">SilverFoxBlocker · 应急处置方案参考 · 本页由扩展内置文档生成，请勿手工编辑</footer>
+</main>
+</body>
+</html>

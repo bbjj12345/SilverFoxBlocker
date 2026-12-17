@@ -1,0 +1,27 @@
+# Suspected or confirmed worm / file-infector (macro) virus
+
+Common signs:
+
+- Folders on a USB drive or other removable media have turned into applications or shortcuts, usually all the same size.
+- A large number of “normal” files are flagged, quarantined or deleted by antivirus software.
+- Task Manager shows `Synaptics.exe` and `._cache_xxx.exe` processes under `%ProgramData%\Synaptics` (`C:\ProgramData\Synaptics`), marked as hidden and protected operating-system files.
+- The icons and descriptions of existing executables have been changed to one uniform icon and description (for example, the description becomes “Synaptics Pointing Device Driver”).
+- Ordinary documents you created yourself now show a macro-security warning, and antivirus software detects them.
+- Your files have been hidden.
+- The computer is extremely slow.
+- Folder options are disabled.
+- Many `.htm`/`.html` files end with a block of unknown code — for example a paragraph containing “VBScript”, “DropFileName”, “WriteData”, “svchost.exe”, “4D5A” (the PE header in hex) and so on.
+- In some cases, when the other signs are present, free disk space suddenly drops sharply. (This is only a description of behaviour, not a diagnostic criterion; a drop in free space alone does not prove infection.)
+
+What to do:
+
+- Install antivirus software and run a full scan; make sure the trust zone is empty. For this kind of malware, start with **Huorong** (works offline; set heuristics to “highest”) or **360 Antivirus** (needs a connection) for a full scan, because they are faster. They try to clean the virus, whereas Kaspersky and similar products tend to quarantine or delete files, which can cost the user data.
+  PS. Once the machine is clean, consider removing Huorong or 360 and switching to one of Kaspersky Free Antivirus, Avast Free Antivirus, Avira Free Antivirus or ESET Home Security Essential.
+- With some worms, after the scan the user finds that all their files have disappeared. Do not panic: the files were merely hidden. Get them back like this: press Win+R, run `rundll32 shell32.dll,Options_RunDLL 7`, open “Folder Options”, go to “View”, enable “Show hidden files, folders and drives”, clear “Hide protected operating system files”, then click “Apply”.
+
+Notes:
+
+- Some worms spread by hiding the original, normal file and then replacing it with a malicious one; the original file is not lost.
+- Some file infectors modify the PE structure of normal files so that they point at malicious code. Antivirus software normally tries to clean and repair infected files.
+  PS. Cleaning, repairing and detection quality differ between products. File infectors also come in many families, and a given product may handle some families better than others.
+- When scanning, always empty the trust zone. These threats spread aggressively: leave one behind and it can infect hundreds or thousands of files again.

@@ -1,0 +1,32 @@
+# Suspected or confirmed adware / PUP
+
+Adware and other unwanted programs.
+
+Common signs:
+
+- Ad pop-ups appear.
+- Software you did not install shows up, and it cannot be uninstalled normally.
+
+What to do:
+
+First switch the computer's antivirus to Kaspersky or ESET; both are very good at handling downloader-style adware.
+
+After that, search for SoftcnKiller (四海一叶秋). Download it, update its database first, then scan, and finally click “处理全部” (fix everything). The cloud-drive folder already contains these tools.
+
+If extra applications have already been installed, uninstall them by hand via Control Panel → Programs and Features → Uninstall a program; on Windows 10 and later use Settings → Apps → Installed apps.
+
+If a legitimate program such as 360 Total Security, Kingsoft Antivirus or WPS will not uninstall, download the latest installer from the vendor's site, install it over the top, then try to uninstall again. Afterwards open `%Temp%` and delete everything in it.
+
+An explanation from 喜羊羊, owner of the Virus Bar forum:
+
+The root cause is a downloader — a malicious program that pulls in PUPs and unwanted software. The unwanted programs hijack the home page and download more software, and that software produces the annoying pop-ups. The “P2P high-speed downloader” on some download sites is a typical downloader of this kind.
+
+Such downloaders and PUPs can only be removed by foreign antivirus products such as Kaspersky or Avast. (Chinese products such as 360 and Huorong could in theory do it, but the results may be poor: the domestic ecosystem is riddled with this behaviour, and a vendor that cleaned it up ruthlessly might be accused of breaking the industry's unwritten rules.)
+
+Prevention is simple: install Kaspersky, Avast or a similar antivirus.
+
+If you are already infected, do this: switch to Kaspersky or Avast, then download SoftcnKiller (from the extension, or from https://free.lanzoux.com/b0cpu1guf), update its database, scan, and fix what it finds. That usually leaves the computer clean. If unwanted software remains, finish the job with Geek Uninstaller.
+
+**Warning! When Kaspersky asks how to handle a detection, always choose “try to disinfect without restarting”; only choose “disinfect and restart” as a last resort!**
+
+If the culprit is a driver-level PUP, its driver privileges are enough to fight antivirus software. In that case run 360 Rescue Box twice with “strong mode + full scan”, or run a full scan with the Kaspersky Rescue Disk.

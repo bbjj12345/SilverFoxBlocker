@@ -1,0 +1,39 @@
+# Editing the registry
+
+Editing the registry is part of the clean-up. If the malware itself has not been removed, remove it first; do not touch the registry on a whim.
+
+Before deleting anything, use “File” → “Export” to make a full registry backup, so that a wrong deletion of a critical key cannot leave the machine unable to boot.
+
+=====================================================================================================================
+
+Steps (the startup entries to delete are the Silver Fox trojan's hidden entries under `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run` and `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`):
+
+1. Press Win+R, type `regedit` and open Registry Editor.
+
+2. Select `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`.
+
+3. In the right-hand pane, check each value's data carefully. If you find an unfamiliar `.exe` pointing to Temp, AppData, IE, `C:/Users/Public/xhr53Jv` or similar, or an entry whose name is a random letters-and-digits string, right-click and delete it. Such an `.exe` often disguises itself as legitimate software (Tencent PC Manager, for example); do not trust the name of the registry entry.
+
+4. Do the same for `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
+
+=====================================================================================================================
+
+Steps in a WinPE environment (FirPE here; the entries to delete are the same two `Run` keys):
+
+1. Boot into WinPE, type `regedit` at the command prompt and open Registry Editor.
+
+2. Select `HKEY_LOCAL_MACHINE`, then “File” → “Load Hive”. Give it a temporary name (for example `Temp_Software`).
+
+3. Expand `HKEY_LOCAL_MACHINE\Temp_Software\Microsoft\Windows\CurrentVersion\Run` and check each value's data carefully. If you find an unfamiliar `.exe` pointing to Temp, AppData, IE, `C:/Users/Public/xhr53Jv` or similar, or an entry whose name is a random letters-and-digits string, right-click and delete it. Such an `.exe` often disguises itself as legitimate software (Tencent PC Manager, for example); do not trust the name of the registry entry.
+
+4. When you are done, select `Temp_Software` and use “File” → “Unload Hive” so that the changes are saved.
+
+——————————————————————————————————————————————————————————————————————————————
+
+`HKEY_CURRENT_USER` corresponds to the file `NTUSER.DAT`, which lives in the original user's profile (for example `C:\Users\<UserName>\NTUSER.DAT`) and is usually hidden. Loading it directly from PE can hit permission or file-in-use problems, so this alternative is recommended:
+
+1. In Registry Editor, select `HKEY_LOCAL_MACHINE`.
+
+2. Use “Edit” → “Find” in the top menu. Type `CurrentVersion\Run`, tick “Values” and “Data”, then click “Find Next”.
+
+3. Registry Editor walks every loaded hive (including the SOFTWARE hive you just loaded). When the search lands on a value containing a suspicious Silver Fox startup entry, right-click and delete it.

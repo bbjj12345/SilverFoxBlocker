@@ -1,0 +1,43 @@
+# Browser homepage keeps getting hijacked: causes and fixes
+
+A hijacked browser homepage is usually caused by one of the following:
+
+1. Adware or unwanted utilities (such as Ludashi, JianYong Toolbox and similar programs) hijack the browser by appending their own URL to the shortcut, so their site opens automatically every time the browser starts.
+
+2. Some domestic security suites (such as 360 Total Security, Tencent PC Manager and similar programs) turn on a "browser protection" feature and lock the homepage to their own page.
+
+3. Adware installs a browser extension and uses it to hijack the browser.
+
+4. Other causes such as registry changes.
+
+=====================================================================================================================
+
+How to prevent it:
+
+0. Insist on the official website. If you cannot connect a domain name with its product, it is most likely a fake. This is not always accurate, but it filters out the vast majority of landing pages pushed by traffic hijackers.
+0-1. Do not habitually click the first search result. Browsers serve ads based on who is looking; the less able a user is to tell ads apart, the more ads they see, while tech-savvy users often see none at all.
+
+1. If you downloaded the installer from a download site, check its digital signature to make sure the package has not been tampered with.
+
+2. Install a browser extension such as AdGuard. It blocks most traffic-hijack landing pages so they no longer appear in your search results.
+
+=====================================================================================================================
+
+If your browser has already been hijacked, try these fixes:
+
+0. First run a full scan with SoftcnKiller and remove the unwanted software. Then open the program's folder, find uninst.exe and run it as administrator to uninstall it. If you are not sure, run AdwCleaner as a cross-check. Restart the computer afterwards.
+0-1. Some unwanted programs keep resident background processes; open Task Manager, search for the process by name and end it before deleting the folder. [Please note: deleting the folder is the last resort. Do not make it your normal way of removing unwanted software.]
+0-2. For a program such as TabFlow, which deliberately breaks its uninstaller so that uninst.exe throws an error, exit it from the system tray first, end its processes in Task Manager, then delete the whole folder and clean up leftover registry entries with a registry cleaner. It is a classic example of domestic adware behaving badly.
+
+1. Right-click the Microsoft Edge shortcut on the desktop and open "Properties". By default the target shows "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --source-shortcut-location=desktop. If any website address appears after desktop, delete it. Unpin Edge from the taskbar, open Edge from the desktop shortcut you just fixed, and pin the new Edge window to the taskbar.
+1-1. This step alone often does not remove the hijack completely. Install Everything and search for Edge across all drives; you will usually find several "Microsoft Edge.lnk" files. Open the file location for each one and repeat step 1.
+
+2. Check whether 360 Total Security, Tencent PC Manager, Lenovo PC Manager or similar software is installed. If so, open it, find features such as "Homepage Protection", "Browser Protection" or "Internet Protection", and turn off "Lock homepage". These vendors do offer protection, but their products themselves are intrusive (360 Total Security displays a large number of ads by default, and Tencent PC Manager may bundle unwanted programs such as Pro compression tools).
+
+3. Open Edge, click "…" in the top-right corner and choose Settings. On the left, select "Start, home, and new tabs". Under "When Edge starts", choose "Open the new tab page" (the Edge start page). If "Open these pages" is selected instead, delete the website addresses listed there.
+
+4. If the homepage changes back after a restart, try Settings → "Reset settings" → "Restore settings to their default values" → Reset. This does not delete your favorites or passwords, but it disables all extensions. Close Edge and open it again, then check whether the homepage is normal.
+
+5. If the search engine has also been hijacked, go to Edge Settings → "Privacy, search, and services" → "Search and connected experiences" → "Address bar and search". Under "Search engine used in the address bar", select the search engine you normally use. If you see an unfamiliar search engine, click "…" next to it and choose "Delete".
+
+5-1. Edge protects the default search engine and the new tab page. If third-party software changes them unexpectedly, Edge restores them automatically and shows a notification in the top-right corner. Seeing that notification means some program on your computer really is modifying your browser settings.

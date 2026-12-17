@@ -1,0 +1,139 @@
+# Understanding vendor detection names
+
+Read this together with [Understanding detection types](看不懂报毒类型请看我.html).
+
+Note: this document only explains detection names from Microsoft Defender, 360 and Huorong. Other Chinese antivirus products are basically not worth considering for personal users; if you can use foreign antivirus software, you already have the knowledge and skill this document offers.
+
+===================================================================================================================
+
+About Microsoft Defender:
+
+[Most of this section is quoted from ANY_LNK; original: https://www.bilibili.com/read/cv17745210/ ; if you can, see https://www.bilibili.com/read/readlist/rl579945 for more]
+
+●A suffix such as `!MTB`, `!MSR`, `!rfn`, or no suffix at all, means a purely local detection. Accuracy is decent.
+
+●A suffix of `!plock` (previous-generation cloud detection) or `!cl` (next-generation cloud detection) means the cloud database was involved.
+
+●A suffix of `!ml` (machine learning) is where false positives concentrate.
+
+Special note:
+
+[Quoted from ANY_LNK, https://www.bilibili.com/read/cv17745210/]
+
+Microsoft has no true cloud scanning. Cloud-related detections are delivered through Dynamic Security Intelligence updates sent from the cloud. This is effectively an extra local signature update: even if you go offline afterwards, the threat is still detected until the update expires (by time, by the next main virus/spyware database update, by manual removal, and so on).
+
+About `Win32/Wacatac.B!ml`:
+
+[Quoted from https://superuser.com/questions/1829864/trojanwin32-wacatac-bml-found-in-c-extend-deleted]
+
+Detection of such files rests on a very loose rule set. For example, the rule set may be “2 of 3 matches”: (1) a generic file name (such as `SQOTT.exe`), (2) no digital signature, and (3) packed executable code.
+
+(That answer is not entirely accurate: `!ml` is mostly detected by cloud machine learning, and may also come from the BFS module — block at first sight.)
+
+—————————————————————————————————————————————————————————————————————————————
+
+About 360
+
+●360's QVM II has a very high false-positive rate, so real-time protection does not enable the QVM II engine by default. (Quoted from a Virus Bar regular: only 360 Antivirus has a real-time protection module; 360 Total Security only does periodic background scans and scans on read/write/execute.)
+
+—————————————————————————————————————————————————————————————————————————————
+
+About Huorong
+
+●Huorong detection-name format:
+
+<TECH:>TYPE/<PLATFORM.>Name<!ADDITIONAL_INFORMATION>
+
+Field	Meaning
+TECH	engine technology (optional; for example HVM means the Huorong behaviour sandbox was used, SVM means the script behaviour sandbox was used)
+TYPE	malware category
+PLATFORM	platform type; optional when it is Win32 (W32)
+Name	detection name
+ADDITIONAL_ INFORMATION	extra information
+
+Example: `HVM:TrojanDownloader/W32.Upatre.A!gen`
+
+●Huorong malware categories
+
+The Huorong antivirus engine classifies malware as follows:
+
+Name	Chinese	Meaning
+Trojan	木马病毒	Enters the system through the network or a vulnerability, hides there, damages the system or the security of legitimate software, and leaks the user's private information.
+TrojanDownloader	下载者木马	Threatens the system indirectly by downloading other malware; usually small, with a tempting name and icon to lure the user.
+TrojanSpy	盗号木马	Hides in the system and waits for a chance to steal account credentials, causing financial loss.
+TrojanDropper	释放器木马	Threatens the system indirectly by dropping other malware.
+TrojanClicker	点击器木马	Visits specific sites in the background to generate fake traffic and revenue for the author, consuming the infected host's bandwidth.
+TrojanProxy	代理木马	Turns the infected host into a proxy so attackers can use it as a stepping stone and avoid tracing.
+Backdoor	后门病毒	Secretly opens ports and privileges for remote control, or connects out to the attacker's server, turning the host into a “zombie”.
+Worm	蠕虫病毒	Spreads actively through removable media, networks and vulnerabilities; highly contagious.
+Virus	感染型病毒	Attaches malicious code to normal programs and spreads through the infected programs.
+Rootkit	内核后门病毒	Hijacks the OS kernel and fights security software by hiding processes, registry keys and file operations.
+Bootkit	引导后门病毒	Hijacks the kernel before or during boot, hiding processes, registry keys and file operations to fight security software.
+OMacro	宏病毒	Infects documents saved by Office applications and spreads through the Office global template.
+DOC	恶意文档	The document carries malicious code, or its structure could be exploited by an overflow attack.
+Adware	广告程序	Grey advertising software that does not directly damage the system or files, but shows ads or carries fraud risk.
+Constructor	病毒生成器	Lets an author mass-generate new variants to evade security products.
+HackTool	黑客工具	A tool that attackers can use to control a computer or launch network attacks.
+VirTool	代码混淆器	Code transformation, anti-tracing and anti-VM techniques used specifically to fight security software.
+Exploit	漏洞攻击程序	Malware that attacks through a software vulnerability.
+Joke	玩笑程序	Does not threaten system security, but frightens the user with actions, sounds or images.
+TEST	引擎测试程序	Contains no malicious code; only tests whether the antivirus engine works.
+
+●Protection modules
+
+Inside Huorong, the modules that directly quarantine the original file are: Virus scan, File real-time monitor and Malicious behaviour monitor (multi-step). The quarantine area and the security log show which module detected a file. Files detected by these three modules may be suspended or terminated, then quarantined and deleted.
+
+Files handled through “Virus scan” are usually manual: quick scan, full scan, custom scan (including scan from the right-click menu).
+
+Single-step HIPS modules are: System hardening, Application hardening and Custom rules. Actions are allow, block and terminate.
+
+New protection modules in Huorong 6.0:
+
+●Memory protection. When it fires, the malicious process is terminated and the detected memory block is backed up to quarantine, with the source “Memory protection”. For processes in system paths, it does not terminate them after detection; it tries to repair them with sfc. It does not suspend the process, so the process can still act between detection and handling.
+
+Huorong's manual scan also includes memory scanning. Detections show a path of the form `mem://[memory address]-[path of the process's file]`, the same “path” that Memory protection reports. (Memory protection is essentially behaviour-triggered automatic memory scanning.)
+
+●AMSI scan. Currently only on Windows 10 and later; it belongs to the File real-time monitor and is off by default. It only scans scripts sent by the three script interpreters `wscript.exe`, `cscript.exe` and `powershell.exe`; other AMSI calls are not handled.
+
+The path tells you the source, e.g. a PowerShell script shows a path beginning with `Powershell_*`.
+
+●New scan engine in Huorong 6.0 (not recommended for everyday use) — Advanced heuristic engine:
+
+Data-mining algorithms plus Huorong's virtualisation technology detect new, unknown malware efficiently. (Windows 7 and later only.)
+
+This engine is only enabled for Custom scan under Virus scan (other modules such as File real-time monitor do not use it; other scan modes such as Quick scan and Full scan do not use it). Detections from this engine in Custom scan show a name beginning with `ADV:` (the TECH field is `ADV`). [Note that the Malicious behaviour monitor (multi-step) can also produce names beginning with `ADV`, but that `ADV` does not refer to this technology.] Its false-positive rate is currently high; do not leave it on for everyday use.
+
+The engine is machine learning; the component is `MachineLearnDB`, with the files `ml.db` and `libadv.dll`.
+
+Scan engine files
+
+Scan engine database files
+C:\ProgramData\Huorong\Sysdiag\virdb\hwl.db
+C:\ProgramData\Huorong\Sysdiag\virdb\prop.db
+C:\ProgramData\Huorong\Sysdiag\virdb\pset.db
+C:\ProgramData\Huorong\Sysdiag\virdb\troj.db
+
+Virtual sandbox files
+libvxf.tdl libvxf.vdl libvxf.dat libvxf.vds
+
+Advanced heuristic engine files
+libadv.dll
+C:\ProgramData\Huorong\Sysdiag\virdb\ml.db
+
+Data files
+
+Quarantine path (files inside are stored encrypted)
+C:\ProgramData\Huorong\Sysdiag\Quarantine
+
+Security log path (provide these files when the Malicious behaviour monitor produces a false positive)
+C:\ProgramData\Huorong\Sysdiag\log.db
+C:\ProgramData\Huorong\Sysdiag\log.db-shm
+C:\ProgramData\Huorong\Sysdiag\log.db-wal
+
+Popup-blocker log path (provide these when the pop-up blocker misses a non-functional ad pop-up and you want a rule added)
+C:\ProgramData\Huorong\Sysdiag\PopupSnap
+C:\ProgramData\Huorong\Sysdiag\popblkuser.db
+C:\ProgramData\Huorong\Sysdiag\popblkuser.db-shm
+C:\ProgramData\Huorong\Sysdiag\popblkuser.db-wal
+
+●When reporting a false positive, provide the security log (and a screenshot of the scan) plus the detected file. If the Malicious behaviour monitor (multi-step) produced it, also provide `log.db`, `log.db-shm` and `log.db-wal` (unless it reproduces reliably). If Memory protection produced it, also provide the backed-up memory block from quarantine.
