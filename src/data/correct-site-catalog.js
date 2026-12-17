@@ -646,6 +646,11 @@ const CORRECT_SITE_CATALOG = [
     ['Aria2', 'aria2 aria2.github', 'aria2.github.io', '项目主页挂在 GitHub Pages；aria2.github.io 与 aria2.github 是同一站'],
     ['Motrix', 'motrix', 'motrix.app', ''],
     ['XDown', 'xdown', 'xdown.org', ''],
+    // 2026-12-09：FluxDown（开源下载器）—— 官网 + GitHub Releases 双入口。
+    ['FluxDown', 'fluxdown', [
+      { url: 'https://fluxdown.com', label: 'FluxDown 官网' },
+      { url: 'https://github.com/zerx-lab/FluxDown/releases', label: 'GitHub 发布页' }
+    ], ''],
     ['PuTTY', 'putty', [
       { url: 'putty.org', label: '常用入口' },
       { url: 'https://www.chiark.greenend.org.uk/~sgtatham/putty/latest.html', label: '开发者官方发布页' }
@@ -697,6 +702,13 @@ const CORRECT_SITE_CATALOG = [
     ['驱动精灵', 'drivergenius', 'drivergenius.com', ''],
     ['驱动人生', '160.com', '160.com', '官网 160.com；避开捆绑下载器页面'],
     ['鲁大师', 'ludashi', 'ludashi.com', ''],
+    // 2026-12-14：用户上报「图吧工具箱」一整族仿冒站（t8tool.cn / tbtools.net / tubapro.com /
+    //   tubaapp.net / tubaw.cn / tubatool.org …），官方只有 tbtool.cn 一个域名。
+    //   品牌词三形态：官网主干 tbtool、全拼 tubagongju、词根 tuba（必须带限定词才算命中，
+    //   见 data/brands.js 的 BRAND_ROOT_QUALIFIERS —— tubatu.com 是土巴兔，不能被指到这儿）。
+    ['图吧工具箱', 'tbtool tubagongju tbgjx tuba', [
+      { url: 'tbtool.cn', label: '图吧工具箱官网' }
+    ], '国产硬件检测工具合集；官网 tbtool.cn（用户 2026-12-14 确认：除它之外的 t8tool / tbtools / tuba* 全是仿冒）'],
     ['CPU-Z', 'cpuid cpuz', 'cpuid.com', 'CPU-Z / HWMonitor 同属 CPUID；cpu-z.com 同页'],
     ['HWMonitor', 'hwmonitor', 'cpuid.com', 'CPUID 出品'],
     ['HWiNFO', 'hwinfo', 'hwinfo.com', ''],
@@ -914,8 +926,10 @@ const CORRECT_SITE_CATALOG = [
       { url: 'aliyun.com', label: '中国站' },
       { url: 'alibabacloud.com', label: '国际站' }
     ], '国际站账号、计费与中国站分开'],
+    // 2026-12-06：cloud.tencent.cn 是被误报的官网（与 cloud.tencent.com 同一站点的国内入口）。
     ['腾讯云', 'tencentcloud cloud.tencent', [
       { url: 'cloud.tencent.com', label: '中国站' },
+      { url: 'cloud.tencent.cn', label: '中国站（备用）' },
       { url: 'tencentcloud.com', label: '国际站' }
     ], 'intl.cloud.tencent.com 301 到 www.tencentcloud.com'],
     ['华为云', 'huaweicloud', 'huaweicloud.com', 'huaweicloud.cn 301 到 huaweicloud.com（同一页，不单列）'],

@@ -197,7 +197,8 @@ const WHITELIST_CATALOG = [
     ['2345好压', 'haozip.2345.cc', ''],
     ['360压缩', 'yasuo.360.cn', ''],
     ['其他压缩', 'winzip.com peazip.com', 'WinZip / PeaZip'],
-    ['其他下载器', 'freedownloadmanager.org qbittorrent.org utorrent.com bittorrent.com transmissionbt.com aria2.github.io motrix.app xdown.org', 'FDM / qBittorrent / uTorrent / Motrix 等'],
+    // 2026-12-09：补 fluxdown.com（FluxDown 官网，此前被误判为未知下载站）。
+    ['其他下载器', 'freedownloadmanager.org qbittorrent.org utorrent.com bittorrent.com transmissionbt.com aria2.github.io motrix.app xdown.org fluxdown.com', 'FDM / qBittorrent / uTorrent / Motrix 等'],
     ['传输工具', 'putty.org winscp.net filezilla-project.org', 'PuTTY / WinSCP / FileZilla'],
     ['下载站', 'pcsoft.com.cn onlinedown.net duote.com crsky.com zol.com.cn skycn.com xiazaiba.com a67.com greenxf.com rj.baidu.com software.qq.com mydown.com znds.com', '太平洋 / 华军 / 多特 / 中关村在线 / 智能电视网等'],
     ['官网表补录', 'bc.36102025.xyz cometbbs.com peazip.github.io ultraiso.com ezbsystems.com', '来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名'],
@@ -207,7 +208,7 @@ const WHITELIST_CATALOG = [
   ['系统工具类', [
     ['卸载工具', 'crystalidea.com iobit.com revouninstaller.com geekuninstaller.com martau.com hibitsoft.ir bcuninstaller.com', 'Uninstall Tool / IObit Uninstaller / Revo Uninstaller / Geek Uninstaller / Total Uninstall / HiBit Uninstaller / Bulk Crap Uninstaller'],
     ['远程控制', 'todesk.com todeskai.com sunlogin.oray.com oray.com teamviewer.com anydesk.com', 'ToDesk / 向日葵 / TeamViewer / AnyDesk'],
-    ['驱动与硬件检测', 'drivergenius.com ludashi.com cpuid.com cpu-z.com hwmonitor.com aida64.com crystaldiskmark.info crystaldiskinfo.info prime95.com geek3d.com memtest86.com techpowerup.com gpuz.com afterburner.com', '驱动精灵 / 鲁大师 / CPU-Z / AIDA64 等（2026-11-12 修正：furmark.com 实为皮草行业站，已换为 FurMark 官网 geek3d.com）'],
+    ['驱动与硬件检测', 'drivergenius.com ludashi.com cpuid.com cpu-z.com hwmonitor.com aida64.com crystaldiskmark.info crystaldiskinfo.info prime95.com geek3d.com memtest86.com techpowerup.com gpuz.com afterburner.com tbtool.cn', '驱动精灵 / 鲁大师 / CPU-Z / AIDA64 / 图吧工具箱 等（2026-11-12 修正：furmark.com 实为皮草行业站，已换为 FurMark 官网 geek3d.com；2026-12-14 补 tbtool.cn＝图吧工具箱官网）'],
     ['整机与主板', 'dell.com hp.com acer.com asus.com xiaomi.com gigabyte.com msi.com asrock.com corsair.com kingston.com logitech.com razer.com coolermaster.com noctua.at nzxt.com seasonic.com antec.com phanteks.com lian-li.com gskill.com teamgroupinc.com adata.com crucial.com micron.com lenovo.com lenovo.com.cn', 'Dell / HP / 华硕 / 微星 / 联想 / 金士顿 等'],
     ['存储与外设', 'samsung.com westerndigital.com seagate.com toshiba.com', '三星 / 西数 / 希捷 / 东芝'],
     ['官网表补录', '160.com hwinfo.com crystalmark.info mersenne.org diskgenius.cn diskgenius.com disktool.cn aomeitech.com rufus.ie ventoy.net voidtools.com ccleaner.com wepe.com.cn asus.com.cn msi.cn gigabyte.cn acer.com.cn logitechg.com razer.com.cn', '来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名'],
@@ -239,7 +240,8 @@ const WHITELIST_CATALOG = [
   // ========== 开发者与云服务类 ==========
   ['开发者与云服务类', [
     ['阿里云', 'aliyun.com aliyuncs.com alibabacloud.com', ''],
-    ['腾讯云', 'cloud.tencent.com tencentcloud.com', ''],
+    // 2026-12-06：cloud.tencent.cn 是被误报的官网（腾讯云国内入口），补进白名单。
+    ['腾讯云', 'cloud.tencent.com cloud.tencent.cn tencentcloud.com', ''],
     ['华为云', 'huaweicloud.com huawei.com', ''],
     ['百度智能云', 'cloud.baidu.com intl.cloud.baidu.com', ''],
     ['代码托管', 'github.com gitee.com gitlab.com github.dev githubcopilot.com githubassets.com githubusercontent.com', 'GitHub / Gitee / GitLab 及资源域'],

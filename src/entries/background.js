@@ -13,6 +13,8 @@
  */
 import {
   createDownloadPolicy, createAnalysisGate, originOfUrl, fileOfUrl,
+  // 2026-12-15：低危静态资源判定（图片/音视频/字体），只服务「非高危不参与无手势判定」这一个出口
+  isLowRiskAsset,
   judgeAutoDownload, judgeMainDownload, judgeSourceStage, AUTO_ACTION, MAIN_ACTION,
   STRONG_MATCH_MS, STRONG_RECENT_MS, STRONG_MAX,
   GESTURE_FRESH_MS, GESTURE_ANALYSIS_MS,
@@ -29,7 +31,11 @@ import {
 } from '../app/background/index.js';
 /* 5.3：自动更新域。领域纯逻辑 + app 编排工厂都从各自 index.js 取（R-11）。
    本入口只做「暴露成 API 表」，装配与事件注册仍由 background.js 完成。 */
-import { normTag, cmpVersion, extractDomains, sameList, normalizeCorrectSites } from '../domain/autoupdate/index.js';
+// 旧：import { normTag, cmpVersion, extractDomains, sameList, normalizeCorrectSites } from '../domain/autoupdate/index.js';
+import {
+  normTag, cmpVersion, extractDomains, sameList, normalizeCorrectSites,
+  cloudDateOf, cloudVersionOf, cloudVersionOlder, cloudStoredVersion
+} from '../domain/autoupdate/index.js';
 import * as AUTO from '../app/autoupdate/index.js';
 /* 5.4：闹钟域（registry / schedule）与通知域（desktop / actions / router），
    同层兄弟彼此零 import，装配全在 background.js。 */
@@ -98,14 +104,14 @@ import * as RESCUE from '../app/rescue/index.js';
    判定在 domain/resolver，编排在 app/resolver；四个观察器由 install() 同步注册。 */
 import * as RESOLVER from '../app/resolver/index.js';
 import { looksLikePayload, isSameSite } from '../domain/resolver/index.js';
-import { parseHrkillVersion, parse360Name, decode360Budata } from '../domain/rescue/index.js';
+import { parseHrkillVersion, parse360Name, decode360Budata, parseMsertUrl } from '../domain/rescue/index.js';
 import { classifyEngines, fmtIntelDate, urlIdOf, vtNormEngine } from '../domain/intel-threat/index.js';
 
 export const API = {
   /* 4.2：下载判定的三个纯策略模型 + 补齐的闸门状态机 */
   createDownloadPolicy: createDownloadPolicy,
   createAnalysisGate: createAnalysisGate,
-  url: { hostOf: hostOf, originOfUrl: originOfUrl, fileOfUrl: fileOfUrl },
+  url: { hostOf: hostOf, originOfUrl: originOfUrl, fileOfUrl: fileOfUrl, isLowRiskAsset: isLowRiskAsset },
   limits: {
     STRONG_MATCH_MS: STRONG_MATCH_MS, STRONG_RECENT_MS: STRONG_RECENT_MS, STRONG_MAX: STRONG_MAX,
     GESTURE_FRESH_MS: GESTURE_FRESH_MS, GESTURE_ANALYSIS_MS: GESTURE_ANALYSIS_MS,
@@ -147,7 +153,8 @@ export const API = {
   RESCUE_PURE: {
     parseHrkillVersion: parseHrkillVersion,
     parse360Name: parse360Name,
-    decode360Budata: decode360Budata
+    decode360Budata: decode360Budata,
+    parseMsertUrl: parseMsertUrl
   },
   /* 5.20：解析器跟随（纯判定 + 编排工厂） */
   RESOLVER: RESOLVER,
@@ -155,7 +162,12 @@ export const API = {
   createDebouncedBroadcast: createDebouncedBroadcast,
   /* 5.3：自动更新域（版本比较 / 名单识别是纯逻辑；其余是 app 编排工厂） */
   AUTO_VERSION: { normTag: normTag, cmpVersion: cmpVersion },
-  AUTO_CLOUD_PURE: { extractDomains: extractDomains, sameList: sameList, normalizeCorrectSites: normalizeCorrectSites },
+  // 旧：AUTO_CLOUD_PURE: { extractDomains: extractDomains, sameList: sameList, normalizeCorrectSites: normalizeCorrectSites },
+  AUTO_CLOUD_PURE: {
+    extractDomains: extractDomains, sameList: sameList, normalizeCorrectSites: normalizeCorrectSites,
+    cloudDateOf: cloudDateOf, cloudVersionOf: cloudVersionOf,
+    cloudVersionOlder: cloudVersionOlder, cloudStoredVersion: cloudStoredVersion
+  },
   AUTO: AUTO,
   /* 5.4：闹钟域 + 通知域 */
   ALARMS: ALARMS,

@@ -975,8 +975,11 @@ import { isEnglish } from '../i18n/lang.js';
   // 核验请求会把本站注册域名发给第三方备案查询接口，因此绝不能对所有站点无脑查询。
   // 仅在以下三种「核验结果确实会改变判定」的场景才发起，其余一律只用页面文本扫描：
   //   ① 页面展示了备案号 → 需要验真伪，才能揪出「盗用他人备案号」的钓鱼站（#3）；
-  //   ② .cn 域名但页面找不到任何备案标识 → 可能只是没在页面展示，查一次避免「缺备案号」误扣 35 分；
-  //   ③ 已判定域名仿冒 → 若权威库确认确有备案，则跳过仿冒判定（#2），根治正规品牌站误伤。
+  //   ② .cn 域名但页面找不到任何备案标识 → 可能只是没在页面展示，查一次避免「缺备案号」误扣；
+  //   ③ .cn **且**已判定域名仿冒 → 若权威库确认确有备案，则跳过仿冒判定（#2），根治境内品牌站误伤。
+  // ★ 2026-12-14：③ 加了「且是 .cn」。境外品牌站的注册域发给国内备案接口必然查无记录，
+  //   等 8–10 秒白跑一趟，还把域名白白发给第三方；而它的判定已不再依赖备案（见 engine 的
+  //   detIcpMissing / _spoofBaseWeight）。
   function needIcpVerify(settings, data) {
     if (!settings || settings.icpApiVerify === false) return false;
     if (lastResult && (lastResult.allowlisted || lastResult.disabled)) return false; // 白名单/停用站不查
@@ -984,7 +987,8 @@ import { isEnglish } from '../i18n/lang.js';
     if (icp.hasIcpNumber) return true;                                   // ① 验真伪
     const isCn = (location.hostname || '').toLowerCase().endsWith('.cn');
     if (isCn && !icp.hasGovIcp) return true;                             // ② 防误扣
-    if (lastResult && lastResult.spoof) return true;                     // ③ 防误伤品牌站
+    /* ③ 防误伤品牌站 —— 只对 .cn 有意义（旧：if (lastResult && lastResult.spoof) return true;） */
+    if (isCn && lastResult && lastResult.spoof) return true;
     return false;
   }
 

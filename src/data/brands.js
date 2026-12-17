@@ -34,8 +34,57 @@ const BRAND_KEYWORDS = [
   // 银狐木马化投递物品牌（来自用户提交样本静态分析：bzy.exe=A Great VPN/NextVPN LLC；shanlian_VPN_64.exe=闪连VPN）
   '闪连','shanlian','闪连vpn','nextvpn','agreatvpn','a great vpn','nextvpn llc',
   // 全球高危钓鱼品牌（非中国区官方域，但为银狐/钓鱼高发仿冒目标，显式补入）
-  'paypal','facebook','whatsapp','instagram','netflix','linkedin','twitter','tiktok'
+  'paypal','facebook','whatsapp','instagram','netflix','linkedin','twitter','tiktok',
+  // ★ 2026-12-14：国产硬件检测工具「图吧工具箱」（官网 tbtool.cn，用户上报一整族仿冒站）。
+  //   中文词只参与页面文本匹配（域名里不可能出现中文），英文片段才参与域名仿冒判定。
+  //   · tbtool     —— 官网主域主干，也是 t8tool（8↔b 形近）/ tbtools（加 s）两条漏检的锚点；
+  //   · tubagongju —— 「图吧工具」全拼，仿冒站最常见的长写法；
+  //   · tuba       —— 只做**词根**：必须与限定词拼接才算仿冒，见 BRAND_QUALIFIER_RULES
+  //                   （裸 tuba 是乐器词，tubatu.com 是土巴兔的官网，一律不能命中）。
+  'tbtool','tubagongju','tbgjx','图吧工具箱','tuba'
 ];
+
+// ============ 品牌词的「限定词规则」（2026-12-14）============
+// 一条数据，两种语义，由 bare 字段区分：
+//   bare:'none'  —— **词根**：单独出现不构成「这是该品牌」的证据（裸 tuba.com 是乐器站，
+//                   tubatu.com 是土巴兔官网，tubemate.net 是 TubeMate），
+//                   只有「词根 + 限定词」才算仿冒（tubapro / tubaapp / tubatool / tubaw）。
+//                   段精确匹配 / 编辑距离 / 数字形近三条分支一律不使用这些词。
+//   bare:'spoof' —— **完整品牌词**：裸用本身就是抢注（tbtool.com 是仿冒），
+//                   本表只额外放行「品牌 + 限定词」这一种拼接形态，用来补上
+//                   「去掉品牌词后剩下的既不是数字、也不在通用词缀表里」的漏检
+//                   （tbtoolbox / tbtoolxz / tbtool-download）。
+// 拼接判定：标签以品牌词开头（或 -/_ 分隔）→ 去掉品牌词与数字后，剩余必须能被本表限定词
+//   完整切分（最长优先，可叠加：gongjuxiang = gongju + xiang；toolbox = tool + box）。
+//   切不动的剩余（tubatu 的 tu、tubemate 的 mate）一律放过 —— 宁可漏，不误伤。
+// 维护：新增条目只改这里；判定逻辑在 src/domain/engine/index.js（_rootQualifiedOK / _kwSubstrOK）。
+const BRAND_QUALIFIER_COMMON = [
+  'tool', 'tools', 'toolbox', 'box',                    // 工具 / 工具箱
+  'gj', 'gongju', 'gongjuxiang',                        // 拼音缩写与全拼
+  'app', 'pro', 'plus', 'soft', 'pc', 'portable',       // 软件形态
+  'down', 'download', 'dl', 'xz', 'setup', 'install',   // 下载 / 安装
+  'az', 'anzhuang', 'crack', 'pojie', 'mianfei', 'free', 'green', 'lvse', // 破解 / 免费 / 绿色
+  'guanwang', 'xiazai', 'ruanjian', 'zhan',              // 官网 / 下载 / 软件 / 站
+  'w', 'wang', 'wz', 'wangzhan',                         // 网 / 网站
+  'cn', 'com', 'net', 'org', 'site', 'web', 'online', 'official', 'vip' // 站别后缀
+];
+const BRAND_QUALIFIER_RULES = {
+  // 完整品牌词：裸用照常判仿冒，这里只补拼接形态
+  'tbtool': { bare: 'spoof', quals: BRAND_QUALIFIER_COMMON },
+  // 词根：必须带限定词才算仿冒（裸用放过）
+  'tuba': { bare: 'none', quals: BRAND_QUALIFIER_COMMON }
+};
+
+// ============ 「单一官网」品牌：不要用「同 SLD」当所有权证据（2026-12-14）============
+// analyzer 的 _brandSelfVerdict 默认认定「注册域主干恰好等于品牌词」＝品牌方自有站点
+// （adguard.info / kaspersky.io 确实如此，那是防止把品牌方的备用域判成仿冒）。
+// 但这条前提对小厂/国产工具不成立：tbtool.com / tbtool.net / tbtool.org 全是抢注，
+// 官方只有 tbtool.cn 一个域名（用户 2026-12-14 确认）。
+// 列进本表的品牌：同 SLD 的其它后缀**不再**自动豁免，照常走品牌仿冒判定
+// （官方域名本身仍由白名单 OFFICIAL_DOMAINS 豁免，不受影响）。
+// 收录门槛：必须核实「官方只持有一个域名」。不确定就别写进来 —— 写错会把品牌方的
+//   真实地区站/备用域判成仿冒（这正是该豁免当初存在的理由）。
+const BRAND_SOLE_DOMAINS = ['tbtool', 'tubagongju', 'tbgjx'];
 
 // ============ 通用词 / 非品牌词（域名仿冒判定专用）============
 // ⚠️ 2026-10-29 实测误报（btsow.live 被判「域名仿冒官方品牌」，STRONG +60）：
@@ -99,4 +148,4 @@ const FRIENDLY_LINK_BRANDS = [
 
 // 与"下载 / 安装"相关的上下文词
 
-export { BRAND_KEYWORDS, BRAND_GENERIC_WORDS, FRIENDLY_LINK_BRANDS };
+export { BRAND_KEYWORDS, BRAND_GENERIC_WORDS, BRAND_QUALIFIER_RULES, BRAND_SOLE_DOMAINS, FRIENDLY_LINK_BRANDS };
