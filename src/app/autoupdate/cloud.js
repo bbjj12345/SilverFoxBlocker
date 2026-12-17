@@ -51,6 +51,32 @@ export function createCloudSync(port) {
     return cloudVersionOlder(a, b) ? b : a;
   }
 
+  /* 2026-12-17（改进2）：内容指纹（与 ui/options/rules/cloud-list.js 同算法）。 */
+  function contentSig(parts) {
+    const rows = [];
+    (parts || []).forEach(function (p) {
+      if (!p) return;
+      if (Array.isArray(p)) {
+        p.map(function (x) { return typeof x === 'string' ? x : JSON.stringify(x); })
+          .sort().forEach(function (x) { rows.push(x); });
+      } else {
+        rows.push(String(p));
+      }
+    });
+    rows.sort();
+    const str = rows.join('\n');
+    let h1 = 0x811c9dc5 >>> 0, h2 = 0x9e3779b9 >>> 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      h1 ^= c; h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 = (Math.imul(h2 ^ c, 0x85ebca6b) + i) >>> 0;
+    }
+    return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
+  }
+  function sameVersion(a, b) {
+    return !!a && !!b && !cloudVersionOlder(a, b) && !cloudVersionOlder(b, a);
+  }
+
   async function pull(type) {
     const isWhite = type === 'white';
     const name = isWhite ? '白名单' : '黑名单';
@@ -131,6 +157,23 @@ export function createCloudSync(port) {
         warn('[SilverFoxBlocker][自动更新] ' + tooOld);
         return { ok: false, error: tooOld, rejected: 'older' };
       }
+      /* 2026-12-17（改进2）：同时间戳必须同内容；不同则疑似旧快照/冲突，整轮拒绝写入。 */
+      const whiteHash = contentSig([white.list, white.exceptions, white.correct]);
+      const blackHash = contentSig([black.list]);
+      const prevWhiteHash = prevMeta.white && prevMeta.white.hash;
+      const prevBlackHash = prevMeta.black && prevMeta.black.hash;
+      const conflict = function (label, candHash, prevHash, candVer, prevVer) {
+        if (prevHash && candHash !== prevHash && sameVersion(candVer, prevVer)) {
+          return label + '：同一时间戳 ' + candVer + ' 但内容与上次同步不同，疑似旧快照或冲突，已拒绝写入';
+        }
+        return '';
+      };
+      const conflictMsg = conflict('白名单', whiteHash, prevWhiteHash, white.version, prevWhiteVer) ||
+        conflict('黑名单', blackHash, prevBlackHash, black.version, prevBlackVer);
+      if (conflictMsg) {
+        warn('[SilverFoxBlocker][自动更新] ' + conflictMsg);
+        return { ok: false, error: conflictMsg, rejected: 'conflict' };
+      }
       const diff = function (prev, next) {
         const ps = new Set(prev || []), ns = new Set(next);
         return {
@@ -155,6 +198,8 @@ export function createCloudSync(port) {
         source: white.source || '云端接口',
         // 2026-12-16：记录本次写入所依据的名单分发日期（YYYY-MM-DD）
         version: white.version || '',
+        // 2026-12-17：内容指纹（同时间戳防覆盖）
+        hash: whiteHash,
         auto: true
       };
       meta.black = {
@@ -164,6 +209,8 @@ export function createCloudSync(port) {
         source: black.source || '云端接口',
         // 2026-12-16：同上
         version: black.version || '',
+        // 2026-12-17：同上
+        hash: blackHash,
         auto: true
       };
       // 2026-12-16：顶层记「最近一次同步的名单分发日期」（两份取较新者），供展示/排查
