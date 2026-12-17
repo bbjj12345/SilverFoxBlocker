@@ -556,7 +556,15 @@ function runSites() {
 }
 
 // 云端补录：读私有仓库里的 whitelist.json（不在本仓库内时跳过这一组）
-const WL = path.join(__dirname, '..', '..', 'SilverFoxBlocker-Cloud', 'List', 'whitelist.json');
+// ★ 2026-12-14：原来只找 `New/SilverFoxBlocker-Cloud/List/whitelist.json` —— 云端仓库实际在
+//   **仓库根目录**（`<repo>/SilverFoxBlocker-Cloud/List/`），于是这一段长期静默跳过，
+//   云端 correct_sites 改错也不会有人发现（本轮改云端条目时才发现的）。
+//   现在按「两个候选路径」探测：命中哪个用哪个，都不在才跳过。
+const WL_CANDIDATES = [
+  path.join(__dirname, '..', '..', 'SilverFoxBlocker-Cloud', 'List', 'whitelist.json'),   // 旧路径（New/ 下）
+  path.join(__dirname, '..', '..', '..', 'SilverFoxBlocker-Cloud', 'List', 'whitelist.json') // 现行：仓库根目录
+];
+const WL = WL_CANDIDATES.filter(function (p) { return fs.existsSync(p); })[0] || WL_CANDIDATES[0];
 if (fs.existsSync(WL)) {
   try {
     const j = JSON.parse(fs.readFileSync(WL, 'utf8'));

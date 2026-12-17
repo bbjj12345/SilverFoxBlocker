@@ -64,10 +64,10 @@ function makeUpstream() {
       return { ok: true, status: 200, text: async () => JSON.stringify({ domains: ['slow-a.com'] }) };
     }
     if (host === 'api.github.com') {
-      return { ok: true, status: 200, text: async () => JSON.stringify({ domains: ['gh-a.com', 'gh-b.com'] }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ version: '2026-12-16', domains: ['gh-a.com', 'gh-b.com'] }) };
     }
     if (host === 'gitee.com') {
-      return { ok: true, status: 200, text: async () => JSON.stringify({ domains: ['gt-a.com'] }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ version: '2026-12-15', domains: ['gt-a.com'] }) };
     }
     return { ok: false, status: 404, text: async () => 'nope' };
   };
@@ -121,6 +121,13 @@ async function main() {
   t('① 冷启动：真的打了上游一次', up.count('api.github.com') === 1, up.calls);
   t('① 冷启动：返回的是 GitHub 的正文', r1.body.indexOf('gh-a.com') > -1, r1.body);
   t('① 冷启动：标明数据来源', r1.h.get('X-Data-Source') === 'GitHub', r1.h.get('X-Data-Source'));
+  // 2026-12-16：名单顶层 version → X-List-Version；CORS 暴露给扩展读取
+  t('① 冷启动：响应头带名单日期 X-List-Version', r1.h.get('X-List-Version') === '2026-12-16', r1.h.get('X-List-Version'));
+  t('① 冷启动：CORS 暴露版本/旧数据/缓存头',
+    /X-List-Version/.test(r1.h.get('Access-Control-Expose-Headers') || '') &&
+    /X-Data-Stale/.test(r1.h.get('Access-Control-Expose-Headers') || '') &&
+    /X-Cache-Age/.test(r1.h.get('Access-Control-Expose-Headers') || ''),
+    r1.h.get('Access-Control-Expose-Headers'));
   t('① 冷启动：不许浏览器再缓存一层', r1.h.get('Cache-Control') === 'no-store', r1.h.get('Cache-Control'));
 
   // ------------------------------------------------------------ ② 命中 → 零上游
@@ -211,6 +218,7 @@ async function main() {
   t('⑥ force=gitee：跳过 GitHub', up.count('api.github.com') === 0, up.calls);
   t('⑥ force=gitee：打了 Gitee', up.count('gitee.com') === 1, up.calls);
   t('⑥ force=gitee：数据源标 Gitee', r6c.h.get('X-Data-Source') === 'Gitee', r6c.h.get('X-Data-Source'));
+  t('⑥ force=gitee：版本头随源切换', r6c.h.get('X-List-Version') === '2026-12-15', r6c.h.get('X-List-Version'));
   // force 的结果不能污染正常缓存（回到默认请求仍应命中 GitHub 缓存）
   up.reset();
   const r6d = await call('');

@@ -121,7 +121,11 @@ try {
 } catch (e) { t('rules/iocs.js 可在裸沙箱执行', false, e && e.message); }
 
 t('rules/iocs.js 挂出了 window.SF_IOCS', !!(sandbox.SF_IOCS && typeof sandbox.SF_IOCS === 'object'));
-t('SF_IOCS 键数 = 37', sandbox.SF_IOCS && Object.keys(sandbox.SF_IOCS).length === 37,
+// 2026-12-14：37 → 39（新增 BRAND_QUALIFIER_RULES / BRAND_SOLE_DOMAINS 两个数据出口）。
+//   键数断言的意义是「装配没漏项」：加一个导出就必须来这里签一次字，避免壳与源漂移。
+// 旧：t('SF_IOCS 键数 = 37', sandbox.SF_IOCS && Object.keys(sandbox.SF_IOCS).length === 37,
+//   sandbox.SF_IOCS ? Object.keys(sandbox.SF_IOCS).length : 'n/a');
+t('SF_IOCS 键数 = 39', sandbox.SF_IOCS && Object.keys(sandbox.SF_IOCS).length === 39,
   sandbox.SF_IOCS ? Object.keys(sandbox.SF_IOCS).length : 'n/a');
 t('SF_IOCS 的数据是数组而非空壳', !!(sandbox.SF_IOCS && Array.isArray(sandbox.SF_IOCS.OFFICIAL_DOMAINS) && sandbox.SF_IOCS.OFFICIAL_DOMAINS.length > 500),
   sandbox.SF_IOCS ? (sandbox.SF_IOCS.OFFICIAL_DOMAINS || []).length : 'n/a');

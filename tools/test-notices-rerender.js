@@ -69,6 +69,7 @@ function makeClock() {
 
 function makeNotices(langRef) {
   const clock = makeClock();
+  const sent = [];
   const api = NOTES.createNotices({
     doc: doc,
     native: {},
@@ -81,12 +82,13 @@ function makeNotices(langRef) {
     setInterval: clock.setInterval,
     clearInterval: clock.clearInterval,
     now: clock.now,
-    send: function () {},
+    // 2026-12-14：记录发出的消息 —— 确认条到点必须发 sf-exe-timeout（后台据此真取消）
+    send: function (m) { sent.push(m); },
     origin: function () { return 'https://evil.test'; },
     allowNextAction: function () {},
     noticeOn: function () { return true }
   });
-  return { api: api, clock: clock };
+  return { api: api, clock: clock, sent: sent };
 }
 
 function txt(id) {
@@ -185,8 +187,11 @@ function resetDom() {
   let en = false;
   const o = makeNotices(() => ({ en: en }));
   o.api.exeConfirm({ host: 'x.test', filename: 'y.exe' });
+  t('[4] 到点之前不发超时消息', o.sent.length === 0, JSON.stringify(o.sent));
   o.clock.advance(30000);
   t('[4] 30 秒到点后确认条已移除', !doc.getElementById('sf-exe-confirm'));
+  t('[4] 30 秒到点发出 sf-exe-timeout（后台据此真的取消）',
+    o.sent.length === 1 && o.sent[0].type === 'sf-exe-timeout', JSON.stringify(o.sent));
   en = true;
   t('[4] 到点后重画返回 0', o.api.rerender() === 0);
 }

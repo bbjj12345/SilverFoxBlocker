@@ -116,12 +116,17 @@ function commonArgs(env, sc) {
     /* 5.30：background.js 的端口定时器改成了包装函数（PORT_TIMEOUT / PORT_CLEAR_TIMEOUT）。
        切片里直接引用了这两个标识符 —— 沙箱必须提供，否则整段装配 ReferenceError。 */
     function (fn, ms) { return fakeSetTimeout(fn, ms); },
-    function (id) {}
+    function (id) {},
+    /* 2026-12-14：暂停待确认的 30 秒期限。装配段里被 confirm 注入、被 expireDue 读取；
+       本测试只验「拦截动作的调用序列」，期限本身用替身即可（真实行为另有单测）。 */
+    { arm: function () {}, disarm: function () { return false; }, due: function () { return []; },
+      prune: function () {}, clear: function () {}, hydrate: function () { return Promise.resolve(); },
+      list: function () { return []; }, count: function () { return 0; }, syncAlarm: function () {} }
   ];
 }
 const ARG_NAMES = ['DLACT', 'PF', 'setTimeout', 'parseHost', '_fileOfUrl', '_dlUiTab', '_A', '_authPersist',
   '_originOfUrl', 'lastTopUrl', '_siteKeyOfItem', 'NOTIFY', '_dlLearn', 'console', 'Promise', 'Date',
-  'PORT_TIMEOUT', 'PORT_CLEAR_TIMEOUT'];
+  'PORT_TIMEOUT', 'PORT_CLEAR_TIMEOUT', '_dlHold'];
 
 function buildOld(env, sc) {
   return new Function(...ARG_NAMES,
@@ -228,12 +233,14 @@ function buildNew(env, sc) {
 
   console.log('6) 非空护栏');
   (async function () {
-    // 装配块必须真的产出 9 个入口（薄壳 9 处转发一一对应），而不是空对象
+    // 装配块必须真的产出 12 个入口（薄壳 12 处转发一一对应），而不是空对象
+    //   2026-12-14：新增 hold / expireHeld / expireDue（暂停待确认的 30 秒期限）。
     const e = makeEnv({});
     const api = buildNew(e, {});
-    eq('装配块暴露 9 个入口（与薄壳转发一一对应）', Object.keys(api).sort(), [
+    eq('装配块暴露 12 个入口（与薄壳转发一一对应）', Object.keys(api).sort(), [
       'blockAutoDownload', 'bumpBlockStatOnce', 'cancelAndErase', 'cancelDownload',
-      'confirmHighRiskDownload', 'notifyAuthAllow', 'pause', 'resume', 'tabMsg'
+      'confirmHighRiskDownload', 'notifyAuthAllow', 'pause', 'resume', 'tabMsg',
+      'hold', 'expireHeld', 'expireDue'
     ].sort());
     // 每种消息 type 都必须在真实代码里出现过至少一次（不是只在我手写的替身里）
     const seen = new Set();

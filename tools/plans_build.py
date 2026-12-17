@@ -9,8 +9,10 @@
 设计约束（与项目其它生成器一致）：
   · 单一来源是 .txt，.html 一律是**产物**；不要手改 html，下次生成会被覆盖。
   · 每个 .txt 生成**同目录、同名**的 .html；另生成 index.html 目录页。
-  · 生成页必须自包含（内嵌 CSS、零外链、零脚本）——它要能在扩展页里、
+  · 生成页必须自包含（内嵌 CSS、零第三方资源）——它要能在扩展页里、
     离线打开、以及被打印时都正常显示。
+    2026-12-11 起多了唯一的脚本：同目录的 theme.js（外链、非内联，扩展页 CSP 也只允许外链），
+    负责按扩展设置给这些页定明暗 + 页面自己那枚开关。
   · 方案之间靠普通超链接互跳：[[其它方案]] 或 [文字](其它方案.html)。
 
 语法（也写在 ui/plans/README.md 里，给写方案的人看）：
@@ -65,17 +67,28 @@ SCHEME = re.compile(r'^[a-zA-Z][a-zA-Z0-9+.-]*:')
 
 DOC_CSS = """
 :root {
-  color-scheme: dark light;
+  color-scheme: dark;
   --bg: #0a0d14; --panel: #111624; --text: #e6ebf5; --muted: #9aa7bd;
   --line: rgba(255,255,255,.12); --accent: #8fb6ff; --accent-2: #b49cff;
   --code-bg: rgba(255,255,255,.07); --warn: #ffb86b;
 }
+/* 2026-12-11：这一页原来跟的是「系统深色 / 浅色」（@media prefers-color-scheme），
+   而扩展自己有独立的 colorMode 设置 —— 结果扩展选暗黑、这一页却跟着系统亮着。
+   现在明暗只由 html.theme-light 决定：theme.js 按扩展设置上色，页面右上角那枚按钮只改本页。
+   旧写法按「只注释保留」的约定留在下面：
 @media (prefers-color-scheme: light) {
   :root {
     --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
     --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
     --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
   }
+}
+*/
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f4f6fb; --panel: #ffffff; --text: #17203a; --muted: #5b6880;
+  --line: rgba(20,34,64,.16); --accent: #2f6fed; --accent-2: #6b4ce0;
+  --code-bg: rgba(20,34,64,.06); --warn: #9a5b00;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -99,6 +112,15 @@ body {
   font-size: 12px; text-decoration: none;
 }
 .doc-nav .doc-back-settings { margin-left: auto; color: var(--muted); }
+/* 本页明暗开关（2026-12-11）：与语言胶囊同一副长相；只改这一页的 html.theme-light，
+   点了也不会去动扩展设置（逻辑在 theme.js，写的是 localStorage 的 sfPlansTheme）。 */
+.doc-theme {
+  padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px;
+  line-height: 1.7; cursor: pointer; white-space: nowrap;
+}
+.doc-theme:hover { color: var(--text); border-color: var(--accent); }
+.doc-theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .doc-body h1 {
   font-size: 27px; line-height: 1.35; margin: 0 0 18px; letter-spacing: .2px;
 }
@@ -176,7 +198,8 @@ body {
   color: var(--muted); text-align: center; background: var(--panel);
 }
 @media print {
-  :root { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
+  /* 打印一律白底：这里必须连 .theme-light 一起写，否则它的优先级比 :root 高、压不住 */
+  :root, :root.theme-light { --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --line: #bbb; --code-bg: #f2f2f2; }
   .doc { max-width: none; padding: 0; }
   .doc-nav, .doc-foot { display: none; }
   .doc-body a { color: #000; }
@@ -190,12 +213,14 @@ DOC_SHELL = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · 应急处置方案参考</title>
 <style>{css}</style>
+<script src="theme.js"></script>
 </head>
 <body>
 <main class="doc">
   <nav class="doc-nav">
     <a href="index.html">← 全部方案</a>
     {lang_switch}
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ 明亮" data-label-dark="☾ 暗黑" data-title-light="本页背景：明亮 · 点击切到暗黑（只影响本页，不改扩展设置）" data-title-dark="本页背景：暗黑 · 点击切到明亮（只影响本页，不改扩展设置）" aria-pressed="false">☾ 暗黑</button>
     <a class="doc-back-settings" href="../options.html#sec=tools">返回设置页「急救与工具」</a>
   </nav>
   <article class="doc-body">
@@ -214,11 +239,13 @@ INDEX_SHELL = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>应急处置方案参考</title>
 <style>{css}</style>
+<script src="theme.js"></script>
 </head>
 <body>
 <main class="doc doc-index">
   <nav class="doc-nav">
     {lang_switch}
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ 明亮" data-label-dark="☾ 暗黑" data-title-light="本页背景：明亮 · 点击切到暗黑（只影响本页，不改扩展设置）" data-title-dark="本页背景：暗黑 · 点击切到明亮（只影响本页，不改扩展设置）" aria-pressed="false">☾ 暗黑</button>
     <a class="doc-back-settings" href="../options.html#sec=tools">← 返回设置页「急救与工具」</a>
   </nav>
   <h1>应急处置方案参考</h1>
@@ -241,12 +268,14 @@ DOC_SHELL_EN = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Emergency playbooks</title>
 <style>{css}</style>
+<script src="theme.js"></script>
 </head>
 <body>
 <main class="doc">
   <nav class="doc-nav">
     <a href="index.en.html">← All playbooks</a>
     {lang_switch}
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ Light" data-label-dark="☾ Dark" data-title-light="This page: light · click for dark (this page only; the extension setting is untouched)" data-title-dark="This page: dark · click for light (this page only; the extension setting is untouched)" aria-pressed="false">☾ Dark</button>
     <a class="doc-back-settings" href="../options.html#sec=tools">Back to Settings · Rescue &amp; Tools</a>
   </nav>
   <article class="doc-body">
@@ -265,11 +294,13 @@ INDEX_SHELL_EN = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Emergency playbooks</title>
 <style>{css}</style>
+<script src="theme.js"></script>
 </head>
 <body>
 <main class="doc doc-index">
   <nav class="doc-nav">
     {lang_switch}
+    <button class="doc-theme" type="button" data-plans-theme data-label-light="☀ Light" data-label-dark="☾ Dark" data-title-light="This page: light · click for dark (this page only; the extension setting is untouched)" data-title-dark="This page: dark · click for light (this page only; the extension setting is untouched)" aria-pressed="false">☾ Dark</button>
     <a class="doc-back-settings" href="../options.html#sec=tools">← Back to Settings · Rescue &amp; Tools</a>
   </nav>
   <h1>Emergency playbooks</h1>
@@ -897,7 +928,9 @@ def index_rows(plans, paths, suffix):
         desc = first_paragraph(text)
         num = re.match(r'^(\d+)\s*[._、．]', stem)
         if num:
-            idx = num.group(1)
+            # 2026-12-06：自带序号补齐两位 —— 「0.网盘」在目录里显示为 00，与 01/02… 对齐；
+            #   三位及以上的序号保持原样，不截断。
+            idx = num.group(1).zfill(2)
         else:
             seq += 1
             idx = '%02d' % seq

@@ -76,7 +76,7 @@ function buildCard(doc) {
     '<h2 class="sf-title">检测到高风险站点</h2>' +
     '<p class="sf-sub">当前站点 <b>bad.example</b> 命中 2 项风险特征（风险分 90 / 阈值 72）。</p>' +
     '<ul class="sf-reasons">' +
-    '<li><span class="sf-dot"></span><span><b>缺备案号(ICP)</b><br>该站点疑似面向国内用户，但页面未找到 ICP 备案号（仿冒站典型特征）</span></li>' +
+    '<li><span class="sf-dot"></span><span><b>缺备案号(ICP)</b><br>域名以 .cn 结尾（境内注册域名依法需要备案），但页面未找到 ICP 备案号；备案信息也可能由 JS 异步渲染或放在子页</span></li>' +
     '<li><span class="sf-dot"></span><span><b>代码工程化低</b><br>DOM 极简(61)且无主流框架</span></li>' +
     '</ul>' +
     '<div class="sf-actions"><button class="sf-btn sf-btn-leave">离开此网站</button>' +

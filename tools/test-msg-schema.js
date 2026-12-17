@@ -67,8 +67,8 @@ function ok(name, cond, extra) {
 
 /* ---------------------------------------------------------------- 1. Schema 自身 */
 const M = BG.MSG;
-ok('入站消息 37 条', M.INBOUND_TYPES.length === 37, String(M.INBOUND_TYPES.length));
-ok('出站消息 21 条', M.OUTBOUND_TYPES.length === 21, String(M.OUTBOUND_TYPES.length));
+ok('入站消息 38 条', M.INBOUND_TYPES.length === 38, String(M.INBOUND_TYPES.length));
+ok('出站消息 22 条', M.OUTBOUND_TYPES.length === 22, String(M.OUTBOUND_TYPES.length));
 ok('入站无重复', new Set(M.INBOUND_TYPES).size === M.INBOUND_TYPES.length);
 ok('出站无重复', new Set(M.OUTBOUND_TYPES).size === M.OUTBOUND_TYPES.length);
 ok('INBOUND 全部 async 字段已登记', M.INBOUND.every(function (e) { return typeof e.async === 'boolean' && !!e.domain; }));

@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const GEN = path.join(ROOT, 'tools', 'plans_build.py');
@@ -146,8 +147,114 @@ t('Tab 对齐的多行转成三列表格（表头 + 两行数据，无空列）'
 })());
 t('表格里的文字不会被当成段落重复输出', !/甲方案\t/.test(A) && A.indexOf('甲方案') > A.indexOf('<table class="doc-table">'));
 t('原文里的 <script> 被转义（不产生可执行标签）',
-  A.includes('&lt;script&gt;alert(1)&lt;/script&gt;') && !/<script/i.test(A));
-t('生成页自包含：无脚本、无外链样式表', !/<script/i.test(A) && !/<link/i.test(A));
+  A.includes('&lt;script&gt;alert(1)&lt;/script&gt;') &&
+  (A.match(/<script\b(?![^>]*\bsrc=)/gi) || []).length === 0);
+/* 2026-12-11：这一页多了明暗主题，所以允许**唯一**一个外链脚本 theme.js；
+   内联脚本仍然一个都不许（扩展页 CSP 本来也禁），外链样式表照旧不许。 */
+t('生成页只挂一个 theme.js 外链脚本，无内联脚本、无外链样式表', (() => {
+  const tags = A.match(/<script\b[^>]*>/gi) || [];
+  return tags.length === 1 && /src="theme\.js"/.test(tags[0]) && !/<link/i.test(A);
+})());
+t('每页导航里都有一枚「本页明暗」开关（读了两个语言标签）',
+  /<button class="doc-theme"[^>]*data-plans-theme/.test(A) &&
+  /data-label-light="/.test(A) && /data-label-dark="/.test(A));
+t('theme.js 只写 localStorage 覆盖，绝不写扩展的 colorMode', (() => {
+  const p = path.join(ROOT, 'ui/plans/theme.js');
+  if (!fs.existsSync(p)) return false;
+  const s = fs.readFileSync(p, 'utf8');
+  return s.indexOf('sfPlansTheme') > 0 && s.indexOf('colorMode') > 0 &&
+    !/storage\s*(\.|\[)\s*sync\s*\.\s*set/.test(s) && !/\bsync\.set\s*\(/.test(s);
+})());
+
+/* 2026-12-16：方案页必须跟随扩展主页面「实际生效」的颜色。
+   旧实现只读 sfColorMode 镜像、且把本页覆盖写进 localStorage（一旦点过暗黑就永久粘住）。
+   这里用最小 window/document 桩真跑 theme.js，验证：
+     · 主页面明亮（sfColorResolved=light）时首帧就是浅色，不再默认深色；
+     · 旧版遗留的 localStorage['sfPlansTheme'] 被清掉，不能把页面锁死成暗黑；
+     · 本页开关只写 sessionStorage，不写 localStorage；
+     · 主页面颜色变了（storage 事件 / 切回标签页）立刻跟随，临时覆盖作废。 */
+function runPlansTheme(init) {
+  const ls = Object.assign({}, init && init.ls);
+  const ss = Object.assign({}, init && init.ss);
+  const store = (obj) => ({
+    getItem: (k) => (k in obj ? obj[k] : null),
+    setItem: (k, v) => { obj[k] = String(v); },
+    removeItem: (k) => { delete obj[k]; }
+  });
+  const classes = new Set();
+  const attrs = {};
+  const docListeners = {};
+  const winListeners = {};
+  const btn = {
+    textContent: '☾ Dark',
+    title: '',
+    _attrs: { 'data-label-light': '☀ Light', 'data-label-dark': '☾ Dark', 'data-title-light': 'lt', 'data-title-dark': 'dt' },
+    getAttribute(k) { return k in this._attrs ? this._attrs[k] : null; },
+    setAttribute(k, v) { this._attrs[k] = String(v); },
+    addEventListener(t, fn) { this['on' + t] = fn; }
+  };
+  const documentElement = {
+    classList: {
+      toggle(c, on) { if (on) classes.add(c); else classes.delete(c); },
+      contains(c) { return classes.has(c); }
+    },
+    setAttribute(k, v) { attrs[k] = String(v); }
+  };
+  const doc = {
+    readyState: 'complete',
+    hidden: false,
+    documentElement,
+    querySelector(sel) { return sel === '[data-plans-theme]' ? btn : null; },
+    addEventListener(t, fn) { docListeners[t] = fn; }
+  };
+  const win = {
+    document: doc,
+    matchMedia: () => ({ matches: true, addEventListener: () => {} }),
+    addEventListener(t, fn) { winListeners[t] = fn; }
+  };
+  const ctx = {
+    window: win, document: doc,
+    localStorage: store(ls), sessionStorage: store(ss),
+    console
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ui/plans/theme.js'), 'utf8'), ctx);
+  return {
+    ls, ss, btn, classes,
+    lightNow: () => classes.has('theme-light'),
+    click: () => btn.onclick({ preventDefault: () => {} }),
+    fireStorage: (key) => winListeners.storage && winListeners.storage({ key }),
+    fireVisible: () => docListeners.visibilitychange && docListeners.visibilitychange()
+  };
+}
+
+t('首帧跟随主页面：sfColorResolved=light 时直接是浅色（即使旧覆盖还在 localStorage 里）', (() => {
+  const p = runPlansTheme({ ls: { sfColorResolved: 'light', sfColorMode: 'light', sfPlansTheme: 'dark' } });
+  return p.lightNow() === true && !('sfPlansTheme' in p.ls) && p.btn.textContent === '☀ Light';
+})());
+t('兼容旧镜像：只有 sfColorMode=light（无 sfColorResolved）时也是浅色', (() => {
+  const p = runPlansTheme({ ls: { sfColorMode: 'light' } });
+  return p.lightNow() === true;
+})());
+t('主页面实际解析结果优先于原始模式：sfColorResolved=light + sfColorMode=dark → 浅色', (() => {
+  const p = runPlansTheme({ ls: { sfColorResolved: 'light', sfColorMode: 'dark' } });
+  return p.lightNow() === true;
+})());
+t('本页开关只写 sessionStorage，不写 localStorage', (() => {
+  const p = runPlansTheme({ ls: { sfColorResolved: 'light' } });
+  p.click();
+  return p.lightNow() === false && p.ss.sfPlansTheme === 'dark' && !('sfPlansTheme' in p.ls);
+})());
+t('主页面颜色变了立刻跟随，本页临时覆盖作废（storage 事件）', (() => {
+  const p = runPlansTheme({ ls: { sfColorResolved: 'light' } });
+  p.click();                                   // 本页临时切到暗色
+  if (p.lightNow() !== false) return false;
+  p.ls.sfColorResolved = 'dark'; p.ls.sfColorMode = 'dark';
+  p.fireStorage('sfColorResolved');
+  if (p.lightNow() !== false || 'sfPlansTheme' in p.ss) return false; // 跟随暗色，覆盖已清
+  p.ls.sfColorResolved = 'light'; p.ls.sfColorMode = 'light';
+  p.fireVisible();                             // 切回标签页补同步
+  return p.lightNow() === true && p.btn.textContent === '☀ Light';
+})());
 
 console.log('\n3) 交叉链接');
 const A_LINK = '02_%E6%96%AD%E7%BD%91.html';
@@ -181,8 +288,8 @@ const titles = [...IDX.matchAll(/class="plan-t">([^<]+)</g)].map((m) => m[1]);
 t('目录按文件名自然排序（0 → 01 → 02 → 03 → 10）',
   titles.join('|') === '前言|钓鱼邮件处置|断网处置|03_符号标题|缺链示例', titles.join('|'));
 t('目录登记篇数', IDX.includes('共 5 篇'));
-t('文件名自带序号：0_前言 显示编号 0，且不占用后面的顺序号',
-  /<span class="plan-idx">0<\/span>\s*<span class="plan-body"><span class="plan-t">前言</.test(IDX) &&
+t('文件名自带序号：0_前言 显示编号 00（补齐两位），且不占用后面的顺序号',
+  /<span class="plan-idx">00<\/span>\s*<span class="plan-body"><span class="plan-t">前言</.test(IDX) &&
   /<span class="plan-idx">01<\/span>\s*<span class="plan-body"><span class="plan-t">钓鱼邮件处置/.test(IDX));
 t('假标题（# ====）回落到文件名，不变成一串等号',
   IDX.includes('>03_符号标题<') && !IDX.includes('>====<'));

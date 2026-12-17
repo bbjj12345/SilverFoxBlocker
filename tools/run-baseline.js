@@ -62,7 +62,14 @@ function hashFiles(dir, relPrefix, acc) {
 const GATES = [
   { file: 'tools/check-imports.js', why: '拆分后模块不得漏 import（漏了只在运行期 ReferenceError）' },
   { file: 'tools/diff-analyzer.js', why: '拆分前后判定逐字节一致（依赖 .bak 基线，P4 后可退休）' },
-  { file: 'tools/diff-iocs.js', why: '数据下沉前后内置特征库逐项一致（38 项：键集合 + 数据递归 + 3 个函数行为探针）' },
+  // 2026-12-06：diff-iocs 退役（比的是 12-01 下沉前原件，任何合法数据增补都会红，且分不清手改产物）。
+  //   取而代之的是「产物 == 从 src 重新构建」的同源检查：逻辑在 build/build.mjs --check，
+  //   门禁本体是 tools/test-build-sync.js（test- 前缀，listTests 自动收录，这里只挂说明）。
+  { file: 'tools/test-brand-tuba.js', why: '图吧工具箱（tbtool.cn）仿冒域覆盖（2026-12-14）：tbtool/tubagongju/tbgjx 三写法 + tuba 词根限定词规则、裸 tuba 与土巴兔不误伤、同 SLD 抢注不再豁免、被拦后引导到官网' },
+  { file: 'tools/test-exception-scope.js', why: '云端例外的粒度（2026-12-14）：显式 www 只放行该主机（不派生主域/子域），黑名单 *.x.com 拦整族与逐台放行可同时成立；另锁 isKnownBad 认例外（旧实现 analyze 100/danger 与页面级放行互相矛盾）' },
+  { file: 'tools/test-download-asset.js', why: '低危静态资源豁免 + 非高危诊断（2026-12-15）：isLowRiskAsset 文件名优先/exe 伪装 mime 不放过、assetSave 先于分析期、高危不受影响、save-probe 跳过高危+同 URL 60s 节流+上限 20' },
+  { file: 'tools/test-cloud-version.js', why: '云端名单版本/拒旧（2026-12-16）：分发日期识别（version/at/响应头）、加密镜像旧日期拒绝、X-Data-Stale 拒绝、设置页与后台 meta 记录与显示名单日期' },
+  { file: 'tools/test-build-sync.js', why: '产物与源码同源（12 个 esbuild 产物逐字节 == build(src)；抓手改产物与「改了源码忘重建」，并验证检查本身只读 + 反向用例）' },
   { file: 'tools/diff-resolver.js', why: '下载发现层迁移前后资源图逐字段一致（13 项：图 / fetch 序列 / 短标签 / 预算边界 / API 探针）' },
   { file: 'tools/diff-liststore.js', why: '名单存储迁移前后行为一致（13 项：返回值 + 存储调用序列，覆盖回落/迁移/镜像/超限/失败回滚）' },
   { file: 'tools/diff-collect.js', why: '采集层迁移前后三份输出逐字段一致（19 项：PageFacts / 指标 / ICP + SPA 残留框架时序）' },
@@ -77,6 +84,7 @@ const GATES = [
   { file: 'tools/diff-notify.js', why: '通知域迁移前后逐项一致（32 项：旧创建/按钮块从 .bak 原文抽，同一组用例比对 id、全字段与副作用序列）' },
   { file: 'tools/diff-intel-sources.js', why: '5.5 情报源域迁移前后逐项一致（40 项：旧实现整段从 .bak 原文执行，比对返回值/落盘/位图逐字节/广播/命中）' },
   { file: 'tools/diff-dl-learn.js', why: '5.8 自动学习下载黑名单迁移前后逐项一致（119 项：旧实现整段从 .bak 执行，比纯函数/学习分支/嗅探/查询/设置页操作，含 prune 与日志序列）' },
+  { file: 'tools/test-hold-expire.js', why: '暂停待确认 30 秒到期自动取消（40 项：期限记录 / 复查三分支 / 计数 / 暂停成功才记期限 / 页面到点发消息 / 闹钟兜底 / schema 登记）' },
   { file: 'tools/test-dl-actions-e2e.js', why: '5.7 拦截动作端到端（81 项：两侧都用真实代码 —— 新侧直接抽 background.js 的 _dlActions 装配块，比真实消息形状/宿主调用，补掉差分里 notify 用替身的盲区）' },
   { file: 'tools/diff-download-actions.js', why: '5.7 拦截动作迁移前后逐项一致（166 项：原语比宿主调用序列，出口比编排序列；旧实现从 .bak 原文按行号切出）' },
   { file: 'tools/diff-download-guard.js', why: '5.6 拦截决策迁移前后逐项一致（85 项：旧 checkAutoDownload 与主链判定段从 .bak 原文抽取，喂同一组事实桩比对「返回值 + 动作序列 + 参数」，另含非空护栏）' },
@@ -103,6 +111,7 @@ const GATES = [
   { file: 'tools/diff-rescue.js', why: '5.20 急救工具直链域搬迁（22 项：旧 215 行从 .bak 切出执行，360 文件名三写法 / bu-data 分段解包 / 64 位选最新 / 火绒二分 / 兜底下载参数逐字段比）' },
   { file: 'tools/shell-map.js', args: ['--check'], label: 'tools/shell-map.js [--check]', why: '5.19 薄壳守护（4 项：函数体只有一条 return / 后装配对象不得提成顶层别名（TDZ）/ 无壳转发壳 / docs/shell-map.md 与代码同步）' },
   { file: 'tools/diff-intel-threat.js', why: '5.18 威胁情报 provider 域搬迁（46 项：旧 690 行整段从 .bak 原文切出执行，四源 × 十几个早退分支逐字段比对返回对象，中英双语各跑一遍）' },
+  { file: 'tools/test-score-semantics.js', why: '分数/等级/理由三者一致（2026-12-14）：组合升级同步抬到危险线、结论回退时升级理由随等级一起撤掉并补「等级保持稳定」、权重的唯一语义是「上限」按比例缩放、假冒官方话术文案写明 1 处 +4 最多 +16' },
   { file: 'tools/test-ui-esm.js', why: '5.16 UI 层 ESM 迁移守护（44 项：三个页面脚本按真实模块图打包一遍，锁 import/导出/副作用导入，并用最小假 DOM 验明暗控制器**自启动行为**：默认项点亮、点击切换、点语言按钮不误伤）' },
   { file: 'tools/diff-lockdown.js', why: '5.28 判危后「页面总闸」外移（29 项：旧 113 行从 .bak 原文切出进 vm，比 engage 端口调用序列/四条拦截监听与 capture/window.open 两判据/a.click 七条分支（放行·刚点过·非导航·判危弹窗·已有浮层不重弹·分析中·safe 放行）/表单 submit 两条/观察器注入节点与放行后不动/重复 engage 只装一个/判定调用时求值/发现器四次补扫与 2500·6000 定时器）' },
   { file: 'tools/diff-foxapi.js', why: '5.28 银狐云端名单（FoxAPI）查询编排外移（48 项：旧 84 行从 .bak 原文切出进 vm，12 组响应比返回值 + 请求序列；开关/Key/密文解密/无加密能力、缓存命中与 TTL、失败不缓存、500 条上限淘汰、串行限流 1000ms 到点前不发、领域层 domain 归一六组边界、实现里无裸 fetch/Date.now）' },

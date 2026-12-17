@@ -14,6 +14,8 @@ function run(d, o) {
 }
 function variant(r) { return r.reasons.find(x => /拼写变体/.test(x.label)); }
 function spoof60(r) { return r.reasons.find(x => x.label === '域名仿冒官方品牌'); }
+/* 2026-12-14：非 .cn 的 basic 仿冒按 78 计（原本另计的 18 分「缺备案」并入）；.cn 仍 60，备案那 18 分单独计。 */
+function baseWeight(h) { return /\.cn$/i.test(h) ? 60 : 78; }
 
 // ---------- 1. 目标样本：重排 / 插字 ----------
 let r = run({ hostname: 'ai.deekseep-e.com.cn' });
@@ -28,7 +30,7 @@ t('变体只给分不给 STRONG（features.domainImpersonation=false）', run({ 
 
 // ---------- 2. basic 结果必须原样保留 ----------
 r = run({ hostname: 'deepseak.test' });
-t('basic 仍按 typo 命中并给 60 分', !!spoof60(r) && spoof60(r).weight === 60, r.score + '/' + r.level);
+t('basic 仍按 typo 命中并给 78 分（60 仿冒 + 18 备案佐证并入）', !!spoof60(r) && spoof60(r).weight === 78, r.score + '/' + r.level);
 t('basic 命中时不叠加变体分支（只出现一条理由）', run({ hostname: 'deepseak.test' }).reasons.filter(x => /域名仿冒/.test(x.label)).length === 1);
 t('官方域名仍判安全（www.deepseek.com）', run({ hostname: 'www.deepseek.com' }).score === 0);
 t('官方子域仍判安全（chat.deepseek.com）', run({ hostname: 'chat.deepseek.com' }).score === 0);
@@ -55,7 +57,7 @@ t('同页仍不把变体计为组合升级因子', r.features.domainImpersonatio
 // ---------- 7. token 切分 / 窗口拼接 / 子串包含（2026-11-24 第二轮升级）----------
 // 目标样本：382web.cnds-deepseek-harness.com.cn。basic 的段匹配已能命中（hyphen 段 = 品牌词）。
 r = run({ hostname: '382web.cnds-deepseek-harness.com.cn', title: 'DeepSeek 官方下载', html: '<a href="/x.exe">下载</a>' });
-t('目标域名 basic 段匹配命中（60 分）', !!spoof60(r) && spoof60(r).weight === 60, r.score + '/' + r.level);
+t('目标域名 basic 段匹配命中（.com.cn 仍 60 分）', !!spoof60(r) && spoof60(r).weight === baseWeight('382web.cnds-deepseek-harness.com.cn'), r.score + '/' + r.level);
 t('目标域名整页判危', r.level === 'danger', r.score + '/' + r.level);
 
 // 同一族的分片写法：品牌词被连字符拆成 deep + seek，全局拼接后长度差 >3 会被旧实现丢弃
@@ -90,8 +92,8 @@ for (const h of ['chrome.com', 'android.com', 'safari.com', 'firefox.com']) {
 for (const h of ['www.moonshot.cn', 'kimi.moonshot.cn', 'wechat-tips.github.io', 'wps-guide.vercel.app']) {
   t('统一闸门：官方/UGC 不判仿冒 ' + h, run({ hostname: h }).score === 0, run({ hostname: h }).score + '/' + run({ hostname: h }).level);
 }
-// 信号分级：basic 60 > variant 45 > embed 30，且任一域名只产出一条「域名仿冒」理由
-const tierCases = [['deepseak.test', 60], ['deekseep.test', 45], ['cndsdeepseekharness.com', 30]];
+// 信号分级：basic 78（非 .cn）/ 60（.cn）> variant 45 > embed 30，且任一域名只产出一条「域名仿冒」理由
+const tierCases = [['deepseak.test', 78], ['deekseep.test', 45], ['cndsdeepseekharness.com', 30]];
 for (const [h, w] of tierCases) {
   const rr = run({ hostname: h });
   const hits = rr.reasons.filter(x => /域名仿冒/.test(x.label));
@@ -110,7 +112,7 @@ t('同一域名不会同时计「分片拼接」与「子串包含」',
 //    修复方式：原始标签与折叠标签各扫一遍，数字保留时仍走 B 类子串（60 分）。
 for (const h of ['deepseek10.com', 'deepseek2026.com', 'deepseek365.com']) {
   const rr = run({ hostname: h });
-  t('数字后缀仍按「品牌词+数字」命中 60：' + h, !!spoof60(rr) && spoof60(rr).weight === 60, rr.score + '/' + rr.level);
+  t('数字后缀仍按「品牌词+数字」命中 78：' + h, !!spoof60(rr) && spoof60(rr).weight === 78, rr.score + '/' + rr.level);
 }
 // 形近替换本身不能因此失效（这两例靠折叠标签命中）
 for (const [h, b] of [['g00gle.com', 'google'], ['taoba0.com', 'taobao'], ['g00g1e.com', 'google']]) {
@@ -120,7 +122,7 @@ for (const [h, b] of [['g00gle.com', 'google'], ['taoba0.com', 'taobao'], ['g00g
 // ② 品牌词 + **等长**词缀（旧实现 `rem.length > a.length` 永远剥不掉，只剩 45 分变体分）
 for (const h of ['deepseekcn.com', 'deepseekapp.com', 'deepseekvip.com', 'deepseekcom.com', 'taobaocn.com', 'wechatapp.com']) {
   const rr = run({ hostname: h });
-  t('品牌词+完整词缀命中 60：' + h, !!spoof60(rr) && spoof60(rr).weight === 60, rr.score + '/' + rr.level);
+  t('品牌词+完整词缀命中 78：' + h, !!spoof60(rr) && spoof60(rr).weight === 78, rr.score + '/' + rr.level);
 }
 // ③ 官方域 / 白名单不受这两项改动影响
 for (const h of ['office365.com', 'wechatpay.com', 'www.deepseek.com', 'chat.deepseek.com', 'qq.com']) {
@@ -140,7 +142,7 @@ for (const h of ['webchat.com', 'discard.com', 'black.com', 'small.com', 'skill.
 for (const [h, b] of [['deepseak.com', 'deepseek'], ['deepsek.com', 'deepseek'], ['telegrm.com', 'telegram'],
   ['whatsap.com', 'whatsapp'], ['wwechat.com', 'wechat'], ['wechatt.com', 'wechat'], ['xdeepseek.com', 'deepseek']]) {
   const rr = run({ hostname: h });
-  t('真 typo 仍命中 60：' + h, !!spoof60(rr) && spoof60(rr).weight === 60 && rr.spoof.brand === b, rr.score + '/' + rr.level);
+  t('真 typo 仍命中 78：' + h, !!spoof60(rr) && spoof60(rr).weight === 78 && rr.spoof.brand === b, rr.score + '/' + rr.level);
 }
 
 // ---------- 11. 分片拼接：品牌词之外只剩站点性质词 → 30 分弱信号 ----------
@@ -197,7 +199,7 @@ if (fs.existsSync(dictPath)) {
 for (const [h, b] of [['ba1du.com', 'baidu'], ['b41du.com', 'baidu'], ['ba1du.com.cn', 'baidu'],
   ['al1pay.com', 'alipay'], ['x1aomi.com', 'xiaomi']]) {
   const rr = run({ hostname: h });
-  t('数字形近命中 60：' + h, !!spoof60(rr) && spoof60(rr).weight === 60 && rr.spoof.brand === b, rr.score + '/' + rr.level);
+  t('数字形近命中：' + h, !!spoof60(rr) && spoof60(rr).weight === baseWeight(h) && rr.spoof.brand === b, rr.score + '/' + rr.level);
   t('数字形近文案说明「写成数字」：' + h, /写成数字/.test((spoof60(rr) || {}).detail || ''), (spoof60(rr) || {}).detail);
 }
 // 反向不认：品牌词自己的数字位、以及含数字的普通域名都不该被这条规则带走
@@ -237,10 +239,10 @@ for (const h of ['erp.com', 'www.erp.com', 'erp.com.cn']) {
 t('erp.cn 只剩缺备案 18（不再叠加仿冒 60）', run({ hostname: 'erp.cn' }).score === 18, run({ hostname: 'erp.cn' }).score);
 for (const h of ['erp-login.xxx.top', 'erp.evil.com', 'erp-login.com']) {
   const rr = run({ hostname: h });
-  t('缩写 + 词缀/子域仍判仿冒 60：' + h, !!spoof60(rr) && spoof60(rr).weight === 60, rr.score + '/' + rr.level);
+  t('缩写 + 词缀/子域仍判仿冒 78：' + h, !!spoof60(rr) && spoof60(rr).weight === 78, rr.score + '/' + rr.level);
 }
 // 反向：真实品牌名即使同样短，不受影响（msi 是品牌，未进通用缩写表）
-t('短品牌词不受波及（msi.net 仍 60）', !!spoof60(run({ hostname: 'msi.net' })) && spoof60(run({ hostname: 'msi.net' })).weight === 60);
+t('短品牌词不受波及（msi.net 仍 78）', !!spoof60(run({ hostname: 'msi.net' })) && spoof60(run({ hostname: 'msi.net' })).weight === 78);
 // 反向：通用词早就整体出表，不受本次改动影响
 t('通用词 pdf.com 仍为 0 分', run({ hostname: 'pdf.com' }).score === 0);
 
@@ -308,7 +310,7 @@ const _icpPage = {
     t('官方软件域名不判仿冒：' + h, !variant(r2) && !spoof60(r2), r2.score + ' ' + r2.reasons.map(x => x.label).join(','));
   }
   // 只挡弱分支：真仿冒仍走段匹配 / 编辑距离
-  t('office 段匹配仍生效（office-login.xxx.top）', (spoof60(run({ hostname: 'office-login.xxx.top' })) || {}).weight === 60);
+  t('office 段匹配仍生效（office-login.xxx.top，78 分）', (spoof60(run({ hostname: 'office-login.xxx.top' })) || {}).weight === 78);
   t('office 编辑距离仍生效（offlce.com）', (variant(run({ hostname: 'offlce.com' })) || {}).weight === 45);
   // ② .msi 扩展名不是微星
   const pkg = (href, text) => [{ href: href, text: text }];

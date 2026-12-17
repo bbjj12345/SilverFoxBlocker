@@ -320,5 +320,48 @@ const cssSrc = fs.readFileSync(path.join(ROOT, 'ui', 'popup.css'), 'utf8');
 t('弹窗样式：徽章有宽度上限（防长文本撑爆整行）', /\.site-badge \{[^}]*max-width/.test(cssSrc));
 t('弹窗样式：等级文字可断行', /\.site-level \{[^}]*overflow-wrap/.test(cssSrc));
 
+// =====================================================================
+// ⑤ 判据名称/说明（LBL_* / DSC_*）与词典必须逐条对齐（2026-12-16）
+// ---------------------------------------------------------------------
+// 背景：设置页「检测与拦截」的判据列表由 analyzer 运行时生成，界面英文层靠
+//   ui/i18n-en.js 按「中文整串」查表。原先把 analyzer 判据文案的译文另存一份在
+//   tools/i18n_analyzer.json（手工维护），改 facts.js 里的 DSC_* 中文后那份副本
+//   没跟着改：旧键变成死键、新中文查不到，英文界面上就留下几条中文说明。
+// 现在直接拿 facts.js 的 zh_CN → en_US 当唯一真源校验词典，缺一条就红。
+// =====================================================================
+console.log('\n⑤ 判据词条单一真源（facts.js ↔ ui/i18n-en.js）');
+const { spawnSync } = require('child_process');
+const parityScript = [
+  "import { FACTS } from './src/i18n/catalog/facts.js';",
+  "import { SF_I18N_EN } from './ui/i18n-en.js';",
+  "const bad=[];let n=0;const byZh={};",
+  "for (const [k,v] of Object.entries(FACTS)) {",
+  "  if (!v || typeof v.zh_CN!=='string' || typeof v.en_US!=='string') continue;",
+  "  if (v.zh_CN.length<2 || /^[，。；、：,.;:\\s]+$/.test(v.zh_CN)) continue;",
+  "  (byZh[v.zh_CN] = byZh[v.zh_CN] || []).push({ k, en: v.en_US });",
+  "}",
+  "for (const [zh, arr] of Object.entries(byZh)) {",
+  "  const vals = new Set(arr.map((x) => x.en));",
+  "  if (vals.size > 1) continue;",  // 同一中文在词条表里有大小写不同的两处（标签 / 片段），跳过歧义项
+  "  n++;",
+  "  if (SF_I18N_EN[zh] !== arr[0].en) bad.push(arr[0].k+' :: '+zh.slice(0,30)+' => '+(SF_I18N_EN[zh]||'<missing>'));",
+  "}",
+  "console.log(JSON.stringify({n,bad}));"
+].join('');
+const pr = spawnSync(process.execPath, ['--input-type=module', '-e', parityScript], { cwd: ROOT, encoding: 'utf8' });
+let parity = { n: 0, bad: [] };
+try { parity = JSON.parse((pr.stdout || '{}').trim().split('\n').pop()); } catch (e) {}
+t('facts.js 的静态中文词条全部在 ui/i18n-en.js 里且译文一致', parity.n > 100 && parity.bad.length === 0,
+  '共 ' + parity.n + ' 条，缺/不一致 ' + (parity.bad || []).length + '：' + (parity.bad || []).slice(0, 4).join(' | '));
+/* 5 条本轮修复的判据说明必须真在词典里（按各自独特前缀查） */
+const AN_EN = fs.readFileSync(path.join(ROOT, 'ui', 'i18n-en.js'), 'utf8');
+t('本轮 5 条判据说明的中文原文都已收进英文词典', [
+  '域名含品牌词/编辑距离近似，命中任意一个品牌词即加 60 分；',
+  '仅对 .cn 域名判断：.cn 属境内注册',
+  '按「下载入口占比」与「外链分散度」合成',
+  '下载/可执行链接指向与页面不同的域名：每条 +10 分',
+  '非官方域名却使用「官方下载/安全下载」等话术：按出现处数累加'
+].every((s) => AN_EN.includes(JSON.stringify(s).slice(1, -1).slice(0, 24))));
+
 console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

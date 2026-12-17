@@ -122,9 +122,11 @@ console.log('\n3) 结构护栏（防「加了闹钟忘了接」「名字又分�
 
   // 名字只允许出现在 ALARM_NAMES 一处
   const names = ['sfOpenPhishDaily', 'sfOpenPhishManual', 'sfPhishDestroyDaily', 'sfPhishDestroyManual',
-    'sfHaGeZiDaily', 'sfHaGeZiManual', 'sfAdlDaily', 'sfAdlManual_'];
+    'sfHaGeZiDaily', 'sfHaGeZiManual', 'sfAdlDaily', 'sfAdlManual_',
+    // 2026-12-14：暂停待确认的兜底闹钟
+    'sfDlHoldExpire'];
   const dup = names.filter(function (n) { return SRC.split("'" + n + "'").length - 1 !== 1; });
-  t('8 个名字字面量各只出现一次（统一真源 ALARM_NAMES）', dup.length === 0, dup);
+  t('9 个名字字面量各只出现一次（统一真源 ALARM_NAMES）', dup.length === 0, dup);
 
   // 每个每日闹钟都必须「既建又接」；每个手动闹钟必须「可建可接」
   const daily = ['opDaily', 'pdDaily', 'hgDaily', 'adlDaily'];
@@ -151,7 +153,7 @@ console.log('\n3) 结构护栏（防「加了闹钟忘了接」「名字又分�
   // 兜底：runtime 层面表里不能有重复登记（装配时会抛错，这里静态再核一次）
   const defs = (SRC.match(/ALARM_REG\.define\(/g) || []).length;
   const prefixes = (SRC.match(/ALARM_REG\.definePrefix\(/g) || []).length;
-  t('登记点数量与预期一致（4 每日 + 3 手动 + 2 自动更新 = 9 个精确，1 个前缀）', defs === 9 && prefixes === 1, { defs: defs, prefixes: prefixes });
+  t('登记点数量与预期一致（4 每日 + 3 手动 + 2 自动更新 + 1 下载期限 = 10 个精确，1 个前缀）', defs === 10 && prefixes === 1, { defs: defs, prefixes: prefixes });
 })();
 
 console.log('\n通过 ' + pass + ' / ' + (pass + fail) + (fail ? '，失败 ' + fail : ''));
