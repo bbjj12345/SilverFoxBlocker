@@ -1,14 +1,16 @@
 {
   "blacklist.json": {
-    "sha256": "a5e08899c71d9c85ccfdf227c19068c7c34548a89364f99d85ae07a59a8dc5f4",
-    "count": 19,
-    "at": "2026-11-23T10:09:54.500Z",
-    "bytes": 6207
+    "sha256": "41f95f678fee8f96fe11f984ad21ddbe4869cc77c0d1b2b087c6362b98208fac",
+    "count": 44,
+    "at": "2026-12-17T03:27:13.343Z",
+    "version": "2026-12-17T11:27:13+08:00",
+    "bytes": 7917
   },
   "whitelist.json": {
-    "sha256": "dc18fd4fab1c094a18a9fba7f8899d931f9eb43855414190b185102a4dde2ac7",
-    "count": 3,
-    "at": "2026-11-23T10:09:54.528Z",
-    "bytes": 13175
+    "sha256": "a61b223f2bc80dbe3f17832864a3a39446f8b30f1ea851825c6f2323c6a3204e",
+    "count": 15,
+    "at": "2026-12-17T03:27:13.390Z",
+    "version": "2026-12-17T11:27:13+08:00",
+    "bytes": 18234
   }
 }
