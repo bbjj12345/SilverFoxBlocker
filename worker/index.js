@@ -2084,7 +2084,7 @@ var index_default = {
 
   async email(message, env, ctx) {
     const internalHeader = message.headers.get("x-sfb-internal") || "";
-    const expectedSecret = env.EMAIL_INTERNAL_SECRET || "";
+    const expectedSecret = env.EMAIL_SECRET || "";
 
     if (!expectedSecret || internalHeader !== expectedSecret) {
       console.warn("[email] 丢弃未授权邮件", {
