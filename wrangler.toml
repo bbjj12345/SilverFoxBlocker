@@ -95,3 +95,9 @@ crons = ["0 3 * * *"]
 [[kv_namespaces]]
 binding = "SCRIPT_STORE"
 id = "8293e28fd7ac4676b0022d1e7554714c"
+
+# 邮件路由转发 Email to Worker
+[vars]
+GITEE_OWNER = "bbjj12345"
+GITEE_REPO = "silver-fox-blocker-cloud"
+TURNSTILE_SITE_KEY = "0x4AAAAAAGVz3ovQlQiJuifk"

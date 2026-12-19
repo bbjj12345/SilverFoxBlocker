@@ -1650,6 +1650,9 @@ async function sendHealthMail(env, summary) {
     sender: { name: "SilverFoxBlocker 巡检", email: HEALTH_MAIL_FROM },
     to: [{ email: to }],
     subject: healthMailSubject(summary),
+
+    headers: { "X-SFB-Internal": env.SECRET_DATA },
+
     htmlContent: healthMailHtml(summary),
     textContent: healthMailText(summary)
   };
@@ -2008,6 +2011,9 @@ var index_default = {
           sender: { name: "SilverFoxBlocker 反馈", email: "feedback@silverfoxblocker.dpdns.org" },
           to: [{ email: "feedback@silverfoxblocker.dpdns.org" }],
           subject: "【SilverFoxBlocker】收到一条新的扩展反馈",
+
+          headers: { "X-SFB-Internal": env.SECRET_DATA }, // 用已有的密钥做内部标识
+
           htmlContent: `
             <h3>新反馈</h3>
             <p><strong>联系方式：</strong> ${userContact}</p>
@@ -2074,7 +2080,29 @@ var index_default = {
     }).catch(function (e) {
       console.error("[cron] 巡检异常：" + ((e && e.stack) || e));
     }));
+  },
+
+  async email(message, env, ctx) {
+    const internal = message.headers.get("x-sfb-internal") || "";
+    const expected = env.SECRET_DATA || "";
+    
+    // 校验：必须有正确的内部密钥头，否则直接拒收
+    if (!expected || internal !== expected) {
+      message.setReject("Unauthorized sender");
+      return;
+    }
+
+    // 转发目标从环境变量读取
+    const forwardTo = env.FORWARD_TO;
+    if (!forwardTo) {
+      console.error("[email] 未配置 FORWARD_TO 环境变量，无法转发");
+      message.setReject("Server configuration error");
+      return;
+    }
+
+    await message.forward(forwardTo);
   }
+
 };
 
 export { index_default as default };
