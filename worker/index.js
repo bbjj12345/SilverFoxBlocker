@@ -2083,21 +2083,17 @@ var index_default = {
   },
 
   async email(message, env, ctx) {
+    // 只信任 Worker 服务端通过 Brevo 发出的内部邮件
+    // 校验邮件头中的 X-SFB-Internal 是否等于服务端专属 Secret（扩展端不知道此值）
     const internalHeader = message.headers.get("x-sfb-internal") || "";
     const expectedSecret = env.EMAIL_SECRET || "";
 
     if (!expectedSecret || internalHeader !== expectedSecret) {
       console.warn("[email] 丢弃未授权邮件", {
         from: message.from,
-        to: message.to,
-        hasExpectedSecret: !!expectedSecret,
-        expectedLen: expectedSecret.length,
-        hasInternalHeader: !!internalHeader,
-        internalHeaderLen: internalHeader.length,
-        // 列出所有头名，确认到底有没有 x-sfb-internal
-        headerNames: [...message.headers.keys()]
+        to: message.to
       });
-      return;
+      return; // 静默丢弃，不回 555 退信
     }
 
     const forwardTo = env.FORWARD_TO;
@@ -2105,6 +2101,7 @@ var index_default = {
       console.error("[email] 未配置 FORWARD_TO，无法转发");
       return;
     }
+
     await message.forward(forwardTo);
   }
 
