@@ -1651,7 +1651,7 @@ async function sendHealthMail(env, summary) {
     to: [{ email: to }],
     subject: healthMailSubject(summary),
 
-    headers: { "X-SFB-Internal": env.SECRET_DATA },
+    headers: { "X-SFB-Internal": env.EMAIL_SECRET },
 
     htmlContent: healthMailHtml(summary),
     textContent: healthMailText(summary)
@@ -2012,7 +2012,7 @@ var index_default = {
           to: [{ email: "feedback@silverfoxblocker.dpdns.org" }],
           subject: "【SilverFoxBlocker】收到一条新的扩展反馈",
 
-          headers: { "X-SFB-Internal": env.SECRET_DATA }, // 用已有的密钥做内部标识
+          headers: { "X-SFB-Internal": env.EMAIL_SECRET }, // 用已有的密钥做内部标识
 
           htmlContent: `
             <h3>新反馈</h3>
@@ -2083,50 +2083,25 @@ var index_default = {
   },
 
   async email(message, env, ctx) {
-    // 1. 先检查 Cloudflare 入站认证结果
-    //    Cloudflare MX 会在投递前做 SPF/DKIM/DMARC，并注入 Authentication-Results 头。
-    //    外部伪造的同名头不可信，我们只认 authserv-id 为 mx.cloudflare.net 的那一条。
-    const auth = message.headers.get("authentication-results") || "";
-    const trustAuth =
-      /authserv-id\s*=\s*["']?mx\.cloudflare\.net/i.test(auth) ||
-      /^mx\.cloudflare\.net\b/i.test(auth.trim());
-
-    // 2. 判断是否为合法来源：
-    //    - 合法反馈：由你自己的 Worker 通过 Brevo API 发出，发件域为 silverfoxblocker.dpdns.org
-    //    - Brevo 会做 SPF/DKIM，cloudflare 入站校验应能看到 dmarc=pass 或 dkim=pass
-    const isFromOwnDomain =
-      /header\.from\s*=\s*silverfoxblocker\.dpdns\.org/i.test(auth) ||
-      /header\.d\s*=\s*silverfoxblocker\.dpdns\.org/i.test(auth) ||
-      /header\.i\s*=\s*[^;]*silverfoxblocker\.dpdns\.org/i.test(auth);
-
-    const dmarcPass = /dmarc=pass/i.test(auth);
-    const dkimPass = /dkim=pass/i.test(auth) && /d=.*silverfoxblocker\.dpdns\.org/i.test(auth);
-
-    // 3. 同时保留内部 Header 作为辅助判断（可选，双保险）
+    // 只信任 Worker 服务端通过 Brevo 发出的内部邮件
+    // 校验邮件头中的 X-SFB-Internal 是否等于服务端专属 Secret（扩展端不知道此值）
     const internalHeader = message.headers.get("x-sfb-internal") || "";
-    const expectedSecret = env.SECRET_DATA || "";
-    const internalMatch = !!expectedSecret && internalHeader === expectedSecret;
+    const expectedSecret = env.EMAIL_INTERNAL_SECRET || "";
 
-    // 4. 放行条件：
-    //    要么通过 Cloudflare 认证且对齐自己的域名，要么带正确的内部头。
-    //    其余一律静默丢弃（不 forward、不 setReject，避免退信风暴和地址探测）。
-    const allowed = (trustAuth && (dmarcPass || dkimPass) && isFromOwnDomain) || internalMatch;
-
-    if (!allowed) {
+    if (!expectedSecret || internalHeader !== expectedSecret) {
       console.warn("[email] 丢弃未授权邮件", {
         from: message.from,
-        to: message.to,
-        hasAuth: !!auth,
+        to: message.to
       });
-      return; // 静默丢弃
+      return; // 静默丢弃，不回 555 退信
     }
 
-    // 5. 放行转发到你的 QQ 邮箱（从 Secret 读取，不写死）
     const forwardTo = env.FORWARD_TO;
     if (!forwardTo) {
       console.error("[email] 未配置 FORWARD_TO，无法转发");
       return;
     }
+
     await message.forward(forwardTo);
   }
 
