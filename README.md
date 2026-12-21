@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.20.15**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.20.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 37 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,7 +21,21 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.20.15**，以 `m
 
 ---
 
-## 🆕 本次更新（v2.20.15）：云端名单认日期、拒旧写入 / 方案页跟随主页面明暗 / 新增「其他卸载工具」/ Cloud-list versioning, playbooks follow the app theme, other uninstallers
+## 🆕 本次更新（v2.20.16）：「其他卸载工具」改名「其他清理工具」并新增 4 款工具 / "Other cleanup tools" renamed, four cleanup tools added
+
+**中文**
+
+- **「其他卸载工具」改名为「其他清理工具」**：「流氓软件清除工具」行的第二张卡、下钻子页标题与说明段落同步更新；子页顶部关于杀毒软件残留清理脚本的警告保持不变。
+- **新增 4 款系统清理与维护工具**（接在 HiBit Uninstaller 之后）：Glary Utilities 6 Free、Wise Care 365 Free、LightC、Dism++，每款沿用「说明 / 优点 / 不足 + 前往官网下载」的卡片结构。Glary Utilities 与 LightC 各有两个官网入口，按钮分别指向 `glary-utilities` 主官网与 `lightc.app` 中文官网，两个链接都在卡片下方明文列出；Wise Care 365 与 Dism++ 的按钮直指文档给出的唯一官网链接。整页中英双语文案已补齐（词条随 `tools/i18n_extra.json` 收录并重建词典）。
+- 版本号同步到 **v2.20.16**。**不新增权限、不新增第三方、不新增网络请求、不新增上送字段、不新增本地存储**；仅界面文案与静态外链变化。
+
+**English**
+
+- **"Other uninstall tools" is renamed "Other cleanup tools"**: the second card in the "Adware removal tools" row, the subpage title and the intro paragraph are updated; the warning about antivirus cleanup scripts at the top of the subpage stays unchanged.
+- **Four system cleanup and maintenance tools added** (after HiBit Uninstaller): Glary Utilities 6 Free, Wise Care 365 Free, LightC and Dism++, each reusing the description / pros / cons / "Download from official site" card layout. Glary Utilities and LightC each have two official links: the button points to the main Glary Utilities page and the Chinese LightC site respectively, and both links are listed in plain text under the card; Wise Care 365 and Dism++ have one official link, so their buttons point directly to it. Chinese and English copy is complete for the whole page (entries live in `tools/i18n_extra.json` and the dictionary was rebuilt).
+- Version bumped to **v2.20.16**. **No new permissions, no new third parties, no new network requests, no new uploaded fields, no new local storage.** UI copy and static external links only.
+
+## 🕘 上一版（v2.20.15）：云端名单认日期、拒旧写入 / 方案页跟随主页面明暗 / 新增「其他卸载工具」/ Cloud-list versioning, playbooks follow the app theme, other uninstallers
 
 **中文**
 
@@ -148,7 +162,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 | **威胁情报（可选）** | VirusTotal、URLhaus、NetAPI、Google Safe Browsing 四项，命中后横幅显示依据；VT 可展开逐引擎检出。另有 FoxAPI（银狐防护云端名单）：不显示横幅，仅作评分判据（未收录 +45 分） | 关闭 | 是（开启后） |
 | **社区黑名单（可选）** | OpenPhish、PhishDestroy、HaGeZi TIF、uBlock Origin - Badware risks、Dandelion Sprout 五份，每日自动更新，本地比对；后三份用布隆过滤器位图 | 关闭 | 是（开启后） |
 | **银狐急救** | 360 急救箱 / 火绒专杀 / KVRT / AdwCleaner / SoftcnKiller / **SilverFoxCleaner（自制银狐专杀，试验阶段）** 的官方下载与查杀顺序引导；hosts 修复、关闭内存完整性等分步说明 | 可用 | 是（点击时） |
-| **应急处置方案参考 / 其他急救工具** | 「急救与工具」页的两枚新入口。前者在**新标签页**打开本机生成的方案目录：每篇 `ui/plans/*.txt` 生成同名的**自包含** `.html`（内嵌样式、无脚本、可打印），方案页之间用普通超链接互跳；每篇另配 `xxx.en.txt` 生成 `xxx.en.html`，英文界面下直接打开英文目录，页首可互切中英文。格式与生成命令见 `ui/plans/README.md`。后者复用「银狐急救」的卡片结构与下载 / 复制直链逻辑，现已收录 Ventoy、FirPE、Kaspersky Rescue Disk、Dr.Web LiveDisk、奇安信顽固病毒专杀、Dr.Web CureIt!、ESET / F-Secure Online Scanner、HitmanPro、Emsisoft Emergency Kit、Microsoft Safety Scanner、Trellix Stinger 共 12 件；整页文案（含 ESET 使用步骤）随语言开关切换中英文；另有**在线分析平台**（14 个多引擎扫描 / 沙箱服务）与**反勒索平台**（9 个勒索家族查询与解密工具库）两页，同为卡片结构、按钮只在新标签页打开官网，零脚本 | 可用（方案随扩展内置） | 否（纯本地页面；工具只在点击时下载或打开官网） |
+| **应急处置方案参考 / 其他急救工具** | 「急救与工具」页的两枚新入口。前者在**新标签页**打开本机生成的方案目录：每篇 `ui/plans/*.txt` 生成同名的**自包含** `.html`（内嵌样式、无脚本、可打印），方案页之间用普通超链接互跳；每篇另配 `xxx.en.txt` 生成 `xxx.en.html`，英文界面下直接打开英文目录，页首可互切中英文。格式与生成命令见 `ui/plans/README.md`。后者复用「银狐急救」的卡片结构与下载 / 复制直链逻辑，现已收录 Ventoy、FirPE、Kaspersky Rescue Disk、Dr.Web LiveDisk、奇安信顽固病毒专杀、Dr.Web CureIt!、ESET / F-Secure Online Scanner、HitmanPro、Emsisoft Emergency Kit、Microsoft Safety Scanner、Trellix Stinger、Gridinsoft Trojan Killer 共 13 件；整页文案（含 ESET 使用步骤）随语言开关切换中英文；另有**在线分析平台**（14 个多引擎扫描 / 沙箱服务）与**反勒索平台**（9 个勒索家族查询与解密工具库）两页，同为卡片结构、按钮只在新标签页打开官网，零脚本 | 可用（方案随扩展内置） | 否（纯本地页面；工具只在点击时下载或打开官网） |
 | **统计与界面** | 拦截/告警计数、近期记录、逐站评分；**黑暗 / 明亮 / 跟随系统 / 反转系统**四种明暗模式 + 5 套配色（classic / gold / neon / mist / space，另有隐藏彩蛋）+ 自定义主题导入、自定义背景、字号缩放；规则与名单可导出为 JSON 或导入他人分享的配置 | 开启 | 否 |
 | **反馈与上报** | GitHub / Gitee Issue 预填、邮件反馈（经自建 Worker）、把自定义名单发给作者 | 需手动点击 | 是（点击时） |
 | **版本更新** | 三个查询入口：**从 GitHub 检查更新**（四级接力：直连 GitHub → api.github.com → 公共反代 → Gitee）、**从 Microsoft Edge Add-ons 扩展商店检查更新**、**从 Chrome Web Store 扩展商店检查更新**（后两者走浏览器原生 `runtime.requestUpdateCheck`，不经过第三方、也不新增权限，代价是拿不到版本号、只能报「有没有」）。下方 **本地版** 给 GitHub / Gitee / 蓝奏云三个下载入口，**商店版** 说明商店会自己更新。**三条通道各自带一组开关**（「自动检查更新」+「检查到更新时发送系统通知」，共六枚，**默认全关**）：开启后按装法选通道 —— 商店版问浏览器自己的商店（不发请求）、开发人员模式每 6 小时读一次公开版本号，同一版本只提醒一次。**「检查环境」**读 `manifest.update_url`、扩展 ID 与 UA，回答「商店安装还是开发人员模式」「Chrome 还是 Edge」，并且**只打开与装法匹配的那一枚**「自动检查更新」。**手动检查与自动检查共用同一套判定，任一方查到新版本都会弹「发现新版本」窗**（最新版本 / 当前版本 + 「立即更新」/「稍后」）。非商店版每次打开设置页会先显示约 0.5~2.2 秒的「正在检查更新……」伪横幅（顶部胶囊 + 透明挡板，只挡鼠标、Esc 可撤；商店版拿不到版本号，不挂这条横幅） | 开关默认关闭（开启后：商店版由浏览器查自己的商店、不发请求；开发人员模式每 6 小时查 GitHub，启动时若已过期会补查一次） | 是（开发人员模式且开关打开时） |
@@ -500,7 +514,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.20.15.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.20.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -827,7 +841,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v2.20.15 (`manifest.json` is the source of truth) |
+| Current version | v2.20.16 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 37 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
