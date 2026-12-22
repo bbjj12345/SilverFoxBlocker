@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/iocs.js（+ src/data/**、src/domain/lists/{builtin-catalog,correct-site,link-classify}）
  *    构建：node build/build.mjs
- *    版本：2.20.16
+ *    版本：3.20.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleIocs = (() => {
@@ -2184,6 +2184,27 @@ var SFBundleIocs = (() => {
     "mysql.com",
     "postgresql.org"
   ];
+  var TRUSTED_EXTERNAL_DOMAINS = [
+    // 代码托管
+    "github.com",
+    "github.io",
+    "gist.github.com",
+    "gitee.com",
+    "gitlab.com",
+    "gitcode.com",
+    "coding.net",
+    "bitbucket.org",
+    "sourceforge.net",
+    // 文档 / 标准 / 学术
+    "readthedocs.io",
+    "readthedocs.org",
+    "docs.rs",
+    "mozilla.org",
+    "developer.mozilla.org",
+    "w3.org",
+    "arxiv.org",
+    "doi.org"
+  ];
 
   // src/data/download-signatures.js
   var KNOWN_BAD_FILENAMES = [
@@ -3614,6 +3635,7 @@ var SFBundleIocs = (() => {
     categoryOfDomain,
     TRUSTED_PLATFORMS,
     TRUSTED_DOWNLOAD_HOSTS,
+    TRUSTED_EXTERNAL_DOMAINS,
     KNOWN_BAD_DOMAINS,
     // 2026-11-23：内置「黑名单例外」（可推翻内置黑名单，不能推翻云端黑名单）
     EXCEPTION_DOMAINS,

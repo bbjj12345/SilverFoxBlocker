@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.20.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.20.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 37 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,7 +21,25 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v2.20.16**，以 `m
 
 ---
 
-## 🆕 本次更新（v2.20.16）：「其他卸载工具」改名「其他清理工具」并新增 4 款工具 / "Other cleanup tools" renamed, four cleanup tools added
+## 🆕 本次更新（v3.20.16）：误报治理 P0–P2 与中档阈值重标定 / False-positive reduction P0–P2 and medium-tier recalibration
+
+**中文**
+
+- **P0 拆掉「单条推断型特征即判危」**：域名仿冒改为分层——强形态 **45 分**、弱形态 **10 分**（页面标题未声称品牌时 **5 分**），非 .cn 站点不再把缺备案的 18 分并入仿冒分；`brandedExe` 40 → **20 分**。只有硬证据（双扩展名 / 盗用备案 / Noah 套件 / 已知投递物 / 可疑载荷文件名）允许单条判危，其余推断型强特征需两条或「1 强 + 其他可疑信号」才升级。新增两条组合升级（脚本集中下载 + 占位按钮 + 反调试/官方话术；黑产指纹 + 任意下载分发入口），保住真实诱导页的拦截。
+- **P1 恢复「正常站早退 / 减法」**：`gov.cn` / `edu.cn` / `ac.cn` / `gov.hk` / `gov.tw` 整后缀不参与评分；已取得 ICP 备案佐证（权威库通过，或 .cn 页面有备案号 + 官方核验链接）且域名仿冒未命中时，跳过链接分析、低质量、代码工程化、社工话术、网盘分发等弱内容维度，但仍保留盗用备案、可疑载荷、双扩展名等硬证据；标题未声称品牌且具备老域名 / 备案 / 可信外链或 generator 时，弱维度分值减半且不参与纯弱信号升级；老域名减分门槛改为 365 天，且只被强证据作废、不再被 2 条中风险一票否决。
+- **P2 同类证据合并封顶与风险语境门控**：下载分发链（链接分析 / 跨域下载 / 直链可执行 / 网盘 / 脚本集中下载 / 品牌软件下载站）合计封顶 **40 分**；文案类弱维度（社工 / 假冒官方 / 诱饵主题 / 伪造更新 / 友链 / 品牌官方声称）须有仿冒、跨域分发、备案异常或新域名背景，且合计封顶 **20 分**；代码工程化 + 低质量合计封顶 **20 分**；脚本集中下载需跨域端点 / 仿冒 / 新域名语境，网盘分发觉需要风险语境，链接分析占比分只对跨域 / 网盘 / 可疑命名入口计分；短品牌词（≤3）只在整域名标签相等时作为弱信号，子串 / 编辑距离 / 数字形近只在注册域主干匹配。
+- **中档单档校准与整数化减半**：设置页没有灵敏度切换入口，运行时固定为 `medium`。中档阈值重标定为 **可疑 40 / 危险 80**（low/high 仅保留 API 兼容、不对外暴露），`vmDetection` 35 → **40 分**（单条即可达到可疑线，但不到危险线）；可信档案「分数减半」改为**向上取整**（如 5 → 3、15 → 8），引擎/阈值/界面均按整数分工作，不出现 0.5 分。
+- 版本号同步到 **v3.20.16**。**不新增权限、不新增第三方、不新增网络请求、不新增上送字段、不新增本地存储**；仅本机评分规则、文案说明与测试变化。
+
+**English**
+
+- **P0 removes "one inferred signal = danger"**: domain impersonation is now layered — strong forms **45**, weak forms **10** (**5** when the page title does not claim the brand), and non-.cn sites no longer fold the 18-point missing-ICP score into impersonation; `brandedExe` drops 40 → **20**. Only hard evidence (double extension / stolen ICP / Noah kit / known payload delivery / suspicious payload filename) may trip danger on its own; inferred strong signals need two hits or one strong plus other suspicious signals. Two combination rules were added (central scripted download + placeholder buttons + anti-debug/official wording; grey-market fingerprint + any download distribution entry) so real lure pages are still blocked.
+- **P1 restores "early exit / subtraction for normal sites"**: `gov.cn` / `edu.cn` / `ac.cn` / `gov.hk` / `gov.tw` suffixes skip scoring entirely; a site with verified ICP filing (authoritative lookup passes, or a .cn page with a filing number and official verification link) and no impersonation skips weak content dimensions (link analysis, low quality, code engineering, social-engineering wording, netdisk distribution, etc.) while hard evidence such as stolen ICP, suspicious payloads and double extensions still counts. A page whose title claims no brand and has an old domain / filing / trusted external link or generator gets weak dimensions halved and is excluded from weak-only escalation. The old-domain discount applies beyond 365 days and is voided only by strong evidence, not by two medium signals.
+- **P2 merges same-evidence dimensions and gates by risk context**: the download distribution chain (link analysis / cross-domain download / direct executable / netdisk / central scripted download / branded software download site) is capped at **40** combined; wording-based weak dimensions (social engineering / fake official / lure theme / fake update / friendly links / brand official claim) require impersonation, cross-domain distribution, filing anomaly or a new domain and are capped at **20** combined; code engineering + low quality are capped at **20** combined; central scripted download needs a cross-domain endpoint, impersonation or a new domain, netdisk distribution needs risk context, and the link-analysis ratio score only counts cross-domain / netdisk / suspiciously named entries; short brand words (≤3) count as weak signals only when an entire domain label matches, and substring / edit-distance / digit-homoglyph matching applies only to the registrable-domain stem.
+- **Medium-only calibration and integer halving**: the settings page has no sensitivity switch, and the runtime is always `medium`. The medium thresholds are recalibrated to **suspicious 40 / danger 80** (low/high remain API-compatible but are not exposed), and `vmDetection` moves 35 → **40** (a single hit reaches suspicious, not danger). The trusted-profile score halving now **rounds up** (5 → 3, 15 → 8); engine, thresholds and UI stay integer-only, with no 0.5-point scores.
+- Version bumped to **v3.20.16**. **No new permissions, no new third parties, no new network requests, no new uploaded fields, no new local storage.** Local scoring rules, wording and tests only.
+
+## 🕘 上一版（v2.20.16）：「其他卸载工具」改名「其他清理工具」并新增 4 款工具 / "Other cleanup tools" renamed, four cleanup tools added
 
 **中文**
 
@@ -514,7 +532,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v2.20.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v3.20.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -841,7 +859,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v2.20.16 (`manifest.json` is the source of truth) |
+| Current version | v3.20.16 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 37 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |

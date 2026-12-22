@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：2.20.16
+ *    版本：3.20.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -3490,7 +3490,7 @@
       autoBlockDownloads: true,
       notify: true,
       // 敏感度：设置页已无对应控件（2026-11-11），此值恒为 'medium'；保留 key 是因为
-      // 评分引擎仍读它（阈值 35/70、组合升级 3 项中风险），删掉会退化成同一默认值但失去显式语义。
+      // 评分引擎仍读它（中档阈值 40/80、组合升级 3 项中风险），删掉会退化成同一默认值但失去显式语义。
       sensitivity: "medium",
       enabled: {
         domainImpersonation: true,
@@ -5033,7 +5033,7 @@
       }
     }
     function recomputeLevel(result, sensitivity) {
-      const t = SF.thresholds ? SF.thresholds(sensitivity) : { warn: 35, danger: 70 };
+      const t = SF.thresholds ? SF.thresholds(sensitivity) : { warn: 40, danger: 80 };
       if (result.score >= t.danger) result.level = "danger";
       else if (result.score >= t.warn) result.level = "warn";
       else result.level = "safe";
@@ -5113,7 +5113,7 @@
           official: false,
           reasons: [SF.listReason(_badKey, 100)],
           features: { knownBad: true },
-          threshold: SF.thresholds ? SF.thresholds(settings.sensitivity).danger : 72,
+          threshold: SF.thresholds ? SF.thresholds(settings.sensitivity).danger : 80,
           listKey: _badKey
         };
       } else if (_inh === "danger") {
@@ -5128,7 +5128,7 @@
           inherited: true,
           reasons: [{ label: "域名级联动拦截", detail: "该域名（或其父域）此前已被判定为银狐木马投递站，子域名/子页连坐拦截，不重复记录", weight: 100 }],
           features: {},
-          threshold: 72
+          threshold: SF.thresholds ? SF.thresholds(settings.sensitivity).danger : 80
         };
       } else {
         data.metrics = collectMetrics();
