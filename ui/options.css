@@ -417,7 +417,7 @@ html.theme-light .dlbl-item .dx { border-color: rgba(0,0,0,.16); }
 .rescue-linkcard { margin-top: 16px; padding: 14px 22px; }
 .rescue-url { margin-top: 8px; font-size: calc(12px * var(--sf-scale)); font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; color: #9db8ff; background: rgba(8,12,24,.5); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px 12px; word-break: break-all; cursor: pointer; transition: border-color .18s; }
 .rescue-url:hover { border-color: rgba(125,180,255,.6); }
-/* 2026-12-16：其他卸载工具里「双官网明文链接」直接用 <a class="rescue-url">（可点、可复制） */
+/* 2026-12-16：其他清理工具里「双官网明文链接」直接用 <a class="rescue-url">（可点、可复制） */
 .rescue-linkcard a.rescue-url { display: block; text-decoration: none; }
 .rescue-steps { margin: 6px 0 4px; padding-left: 22px; }
 .rescue-steps li { font-size: calc(13px * var(--sf-scale)); line-height: 2; opacity: .85; }

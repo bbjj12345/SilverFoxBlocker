@@ -83,5 +83,7 @@ export const SF_RESCUE_TOOLS = {
   mtMsert32: { btn: '', url: 'mtMsert32Url', fallback: MSERT_DIRECT_FALLBACK_X86, store: 'mtMsert32Url', direct: true, filename: 'msert.exe' },
   // 2026-12-11：Trellix Stinger —— 官方的 downloadcenter 直链是固定文件名地址，按 direct 处理（点按钮直接下载）。
   mtStinger: { btn: 'mtStingerBtn', url: 'mtStingerUrl', fallback: STINGER_64_URL, store: 'mtStingerUrl', direct: true, filename: 'stinger64.exe' },
-  mtStinger32: { btn: '', url: 'mtStinger32Url', fallback: STINGER_32_URL, store: 'mtStinger32Url', direct: true, filename: 'stinger32.exe' }
+  mtStinger32: { btn: '', url: 'mtStinger32Url', fallback: STINGER_32_URL, store: 'mtStinger32Url', direct: true, filename: 'stinger32.exe' },
+  // 2026-12-20：Gridinsoft Trojan Killer —— 官方固定安装包直链（中文安装包），按钮直接下载，直链明文显示可复制。
+  mtGridinsoft: { btn: 'mtGridinsoftBtn', url: 'mtGridinsoftUrl', fallback: 'https://gridinsoft.com/api/download/GTKSetup-zh.exe', store: 'mtGridinsoftUrl', direct: true, filename: 'GTKSetup-zh.exe' }
 };

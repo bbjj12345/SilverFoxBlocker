@@ -64,7 +64,8 @@ const DEFAULTS = {
   autoCloudUpdate: true,
   autoDownloadGuard: true,   // 增强：拦截「无用户手势」的自动下载（2026-11-23）
   dlManagerNotice: true,     // 拦截/询问下载时，附一行「IDM/迅雷 可能已接管」的静态提示（2026-11-23）
-  resolverFollow: true,      // 运行时取链探测（解析器跟随）：已判危页面上用后台标签页重跑同源跳转端点（2026-11-23）
+  resolverFollow: true,      // 运行时取链探测（解析器跟随）：已判危页面上后台只读 fetch 跟随同源跳转端点（2026-11-23；2026-12-23 不再开标签页）
+  dlLearnHardBlock: false,   // 2026-12-23：自动学习名单的嗅探条目是否直接硬拦（默认关；设置页「拦截行为」有开关）
   notify: true,
   icpApiVerify: true,   // ICP 备案权威核验（只发域名给公开备案接口，且仅在核验有价值时发起）
   // 敏感度：设置页已无对应控件（2026-11-11），固定 'medium'；引擎仍读它做阈值/组合升级分档
@@ -996,7 +997,7 @@ function bindControls(settings) {
   // ===== 灵敏度（low/medium/high）控件已不存在 —— 2026-11-11 注释保留，便于日后恢复 =====
   //   实情：options.html 里已经没有 id="sensitivity" 的控件（防护总览页重构时被删除），
   //   所以 $('sensitivity') 恒为 null，下面整段绑定是死代码：既不执行，也不会把点击写回设置。
-  //   引擎侧不受影响：settings.sensitivity 缺省即 'medium'（阈值 35/70、组合升级 3 项中风险），
+  //   引擎侧不受影响：settings.sensitivity 缺省即 'medium'（中档阈值 40/80、组合升级 3 项中风险），
   //   与本段被注释前后完全一致 —— 注释它只是去掉「永远不成立的分支」，不改变任何判定。
   //   恢复方式：设置页加回 <div id="sensitivity"><button data-v="low|medium|high">…</button></div>，
   //            再取消下面的注释即可。
@@ -1244,7 +1245,7 @@ async function collectSettings() {
     notifyEdge: ($('notifyEdge') ? !!$('notifyEdge').checked : false),
     notifyChrome: ($('notifyChrome') ? !!$('notifyChrome').checked : false),
     autoCloudUpdate: ($('autoCloudUpdate') ? $('autoCloudUpdate').checked : true),
-    // 灵敏度：设置页已无对应控件，固定 medium（引擎阈值 35/70、组合升级 3 项中风险）。
+    // 灵敏度：设置页已无对应控件，固定 medium（中档阈值 40/80、组合升级 3 项中风险）。
     // 若日后恢复控件，把下行改回 `sensBtn ? sensBtn.dataset.v : 'medium'` 即可。
     sensitivity: 'medium',
     fontMode: (activeFont && activeFont.font) || 'system',

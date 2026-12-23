@@ -4,6 +4,7 @@
  * 5.35 从 ui/options.js 搬出两块：
  *   · bindControls 开头的 7 枚开关回填（原 883-889 行）；
  *   · collectSettings 里对应的 7 个键（原 1787-1798 行）。
+ *   ★ 2026-12-23：新增第 8 枚 dlLearnHardBlock（默认关，见 DEVELOP2 第 5 节名单治理）。
  *
  * 这一屏是纯静态 HTML（`#behavior` 里七个 .row + 开关），没有任何动态渲染，
  *   也没有 change 监听 —— 改动只在点「保存设置」时统一收集。所以模块只有 bind / read 两个动作。
@@ -26,7 +27,9 @@ const FIELDS = [
   { id: 'dlManagerNotice', key: 'dlManagerNotice', onMissing: true },
   { id: 'resolverFollow', key: 'resolverFollow', onMissing: true },
   { id: 'notify', key: 'notify', onMissing: false },
-  { id: 'icpApiVerify', key: 'icpApiVerify', onMissing: true }
+  { id: 'icpApiVerify', key: 'icpApiVerify', onMissing: true },
+  // ★ 2026-12-23：默认关（缺键 = 不硬拦 sniff 条目）；开启即恢复「所有学习条目一律硬拦」
+  { id: 'dlLearnHardBlock', key: 'dlLearnHardBlock', onMissing: false }
 ];
 
 export function createBehavior(port) {

@@ -222,7 +222,12 @@ function loadCurrentSite() {
             const detail = (typeof SFI18N !== 'undefined') && /[\u4e00-\u9fa5]/.test(detailRaw)
               ? SFI18N.t(detailRaw)
               : detailRaw;
-            d.textContent = '· ' + label + (detail ? sep + detail : '');
+            // ★ 2026-12-23：把单项权重一起显示出来，低分页也能对账「为什么是这个总分」
+            //   （旧写法只给 label + detail，看不出每项贡献多少分、或哪项是扣分）。
+            // 旧：d.textContent = '· ' + label + (detail ? sep + detail : '');
+            const wVal = (typeof x.weight === 'number') ? x.weight : null;
+            const wTxt = (wVal != null && wVal !== 0) ? ' (' + (wVal > 0 ? '+' : '') + wVal + ')' : '';
+            d.textContent = '· ' + label + wTxt + (detail ? sep + detail : '');
             reasonsEl.appendChild(d);
           });
         }

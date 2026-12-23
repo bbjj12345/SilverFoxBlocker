@@ -132,8 +132,12 @@
             <label class="switch" data-page-node-id="SF_DLMGR_SW"><input type="checkbox" id="dlManagerNotice" data-page-node-id="SF_DLMGR_CB"><span class="slider" data-page-node-id="SF_DLMGR_SL"></span></label>
           </div>
           <div class="row" data-page-node-id="SF_RESOLVER_ROW">
-            <div class="rl" data-page-node-id="SF_RESOLVER_RL"><div class="rt" data-page-node-id="SF_RESOLVER_RT">运行时取链探测（解析器跟随）</div><div class="rd" data-page-node-id="SF_RESOLVER_RD">对<b>已判定危险、下载入口已被禁用</b>的页面，用一个<b>不激活的后台标签页</b>重跑它自己的同源跳转端点（<code>download.php?id=…</code>、<code>/go/…</code> 这类把真实载荷藏在 302 里的地址），看最终落到哪个域名，命中后写入本机「自动学习的下载黑名单」。每页最多 2 个目标、5 秒超时、同一地址 1 分钟内只探一次；<b>只读请求 URL 与最终落点，不阻断、不改写、不注入请求头</b>，探测的是该页自己的地址（与手动点击、触发跳转等价），不新增任何第三方请求、不携带任何本地数据。关闭后该功能完全停止，不再打开任何后台标签页。（代价：「运行时取链」这一路的隐藏分发域学不到）</div></div>
+            <div class="rl" data-page-node-id="SF_RESOLVER_RL"><div class="rt" data-page-node-id="SF_RESOLVER_RT">运行时取链探测（解析器跟随）</div><div class="rd" data-page-node-id="SF_RESOLVER_RD">对<b>已判定危险、下载入口已被禁用</b>的页面，用一个<b>后台只读请求</b>重跑它自己的同源跳转端点（<code>download.php?id=…</code>、<code>/go/…</code> 这类把真实载荷藏在 302 里的地址），看最终落到哪个域名，命中后写入本机「自动学习的下载黑名单」。每页最多 2 个目标、5 秒超时、同一地址 1 分钟内只探一次；<b>只读请求 URL 与最终落点，不阻断、不改写、不注入请求头</b>，探测的是该页自己的地址（与手动点击、触发跳转等价），不新增任何第三方请求、不携带任何本地数据。关闭后该功能完全停止，不再发起任何跟随请求。（代价：「运行时取链」这一路的隐藏分发域学不到）</div></div>
             <label class="switch" data-page-node-id="SF_RESOLVER_SW"><input type="checkbox" id="resolverFollow" data-page-node-id="SF_RESOLVER_CB"><span class="slider" data-page-node-id="SF_RESOLVER_SL"></span></label>
+          </div>
+          <div class="row" data-page-node-id="SF_DLHARD_ROW">
+            <div class="rl" data-page-node-id="SF_DLHARD_RL"><div class="rt" data-page-node-id="SF_DLHARD_RT">自动学习名单：嗅探条目直接硬拦截</div><div class="rd" data-page-node-id="SF_DLHARD_RD">自动学习名单里的「页面嗅探」条目只来自危险页面上静态扫到的下载链接（低置信）。关闭（默认）：这类条目只参与页面评分，不单独硬拦下载；只有真实被拦的下载、解析器/302 确认、或同一地址被多次独立嗅探到的条目才硬拦——好处是危险页引用的正常网盘/对象存储桶不会被误拉黑后直接拦死，代价是首次仅靠嗅探发现的恶意桶，之后直接访问时不会立刻被硬拦。开启：所有学习到的条目一律硬拦（旧行为），拦截更激进，但可能因危险页引用而误伤正常桶。两种方案的取舍请自行判断。</div></div>
+            <label class="switch" data-page-node-id="SF_DLHARD_SW"><input type="checkbox" id="dlLearnHardBlock" data-page-node-id="SF_DLHARD_CB"><span class="slider" data-page-node-id="SF_DLHARD_SL"></span></label>
           </div>
           <div class="row" data-page-node-id="asjUb6kPzi7o1BzJgJElLf">
             <div class="rl" data-page-node-id="94fTv5JrgV6fEUREZLGqwP"><div class="rt" data-page-node-id="btUxFFXfB8yq6Hn0qR5AHY">Windows 系统弹窗提醒</div><div class="rd" data-page-node-id="JzYnRX6mcZZJ13mLwffXXG">命中风险时在 Windows 右下角弹出系统通知（toast），更易引起注意（默认开启）</div></div>
@@ -668,18 +672,18 @@
         </div>
       </section>
 
-      <!-- 其他卸载工具（2026-12-16）：流氓软件清除工具行第二张卡的下钻子页（#uninstaller）。
-           顶部是「其他清理工具.txt」配套的警告原文；8 张卡沿用 .rescue-hero / .mt-h / .mt-list，
+            <!-- 其他清理工具（2026-12-16 新增「其他卸载工具」，2026-12-21 改名并补 4 款）：流氓软件清除工具行第二张卡的下钻子页（#uninstaller）。
+           顶部是杀毒软件残留清理脚本的警告原文；12 张卡沿用 .rescue-hero / .mt-h / .mt-list，
            右侧按钮一律是普通外链「前往官网下载」。只有一条官网的直指该链接；有两条官网的按文档
            指定按钮指向其中一条，并在下方 .rescue-linkcard 里把两条链接都用明文（可点、可复制）列出。
            本段不含任何脚本，删掉它不影响别的子页。 -->
-      <section class="sec" id="uninstaller" data-page-node-id="SF_UNI_SEC">
+<section class="sec" id="uninstaller" data-page-node-id="SF_UNI_SEC">
         <div class="card" data-page-node-id="SF_UNI_WARN_CARD">
           <div class="tip tip-warn" style="margin-top:0" data-page-node-id="SF_UNI_WARN"><strong>警告：</strong>杀毒软件（如360安全卫士、卡巴斯基等）在常规卸载时，卸载程序无法直接删除正在被内核锁定的驱动，因此会释放一个独立的清理脚本（通常是 .cmd 或 .bat 文件），并配置一个开机计划任务。重启后，在杀软驱动尚未加载的极早期阶段，脚本以 SYSTEM 最高权限运行，彻底清除残留。卸载工具可能会误将这个脚本标记为“残留”而删除，反而导致重启后无法真正清除杀毒软件的残留物。对于杀毒软件，建议在“设置/应用/安装的应用”卸载，完成后尽快重启，不要使用第三方卸载工具。</div>
         </div>
 
         <div class="card" data-page-node-id="SF_UNI_INTRO">
-          <p class="sec-desc" data-page-node-id="SF_UNI_INTRO_DESC">这里收录常用的第三方卸载工具：它们会在调用软件自带卸载程序之后，进一步扫描残留文件与注册表项，比 Windows 自带的卸载更彻底。每件工具都沿用「银狐急救」的卡片结构——说明、优点与不足，右侧是「前往官网下载」按钮；有两个官网入口的，按钮按下方说明指向指定链接，两个链接都会在卡片下方明文列出，可点击打开或手动复制。</p>
+          <p class="sec-desc" data-page-node-id="SF_UNI_INTRO_DESC">这里收录常用的第三方卸载与清理工具：卸载工具会在调用软件自带卸载程序之后，进一步扫描残留文件与注册表项，比 Windows 自带的卸载更彻底；清理工具则覆盖注册表清理、磁盘清理与系统优化。每件工具都沿用「银狐急救」的卡片结构——说明、优点与不足，右侧是「前往官网下载」按钮；有两个官网入口的，按钮按下方说明指向指定链接，两个链接都会在卡片下方明文列出，可点击打开或手动复制。</p>
         </div>
 
         <div class="card rescue-hero rescue-hero-mt" data-page-node-id="SF_UNI_GEEK_HERO">
@@ -908,6 +912,120 @@
           </div>
           <a class="btn btn-rescue btn-rescue-mt" id="uniHibitLink" href="https://hibitsoft.ir/Uninstaller.html" target="_blank" rel="noreferrer" title="在新标签页打开 HiBit Uninstaller 官网" data-page-node-id="SF_UNI_HIBIT_BTN">前往官网下载</a>
         </div>
+        <div class="card rescue-hero rescue-hero-mt" data-page-node-id="SF_UNI_GLARY_HERO">
+          <div class="rescue-ico rescue-ico-mt" data-page-node-id="SF_UNI_GLARY_ICO">
+            <svg viewBox="0 0 24 24" fill="none" data-page-node-id="SF_UNI_GLARY_SVG"><path d="M12 3 4 6v6c0 5 3.4 8.5 8 9 4.6-.5 8-4 8-9V6l-8-3Z" stroke="#8ef0c0" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 12.5 11 14.5 15.2 10" stroke="#8ef0c0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="rescue-txt">
+            <h2>Glary Utilities 6 Free</h2>
+            <p>介绍：Glarysoft 出品的综合系统清理与优化套件，涵盖了超过 20 个独立工具，涵盖注册表清理、磁盘清理、启动项管理、文件粉碎、驱动备份等。免费版即可使用绝大多数单项工具，Pro 版解锁自动后台维护等进阶功能。</p>
+            <p class="mt-h">优点</p>
+            <ul class="mt-list">
+              <li>功能密度极高：一个不到 30MB 的包里塞进了 20 多个工具，涵盖清理、优化、隐私、文件管理等多个类别，省去单独安装多个小工具的麻烦。</li>
+              <li>一键维护实用：单次扫描即可同时检查注册表问题、失效快捷方式、磁盘错误、临时文件等。</li>
+              <li>免费版限制相对较少：注册表修复、磁盘清理、启动项管理、右键菜单管理等核心功能在免费版中均可无限制使用，没有试用期倒计时或频繁弹窗干扰。</li>
+              <li>持续维护：Glarysoft 更新频率接近每月一次，不存在“无人维护”的风险。</li>
+            </ul>
+            <p class="mt-h">不足</p>
+            <ul class="mt-list">
+              <li>免费版并非全功能：CHIP 评测明确指出“Freeware 仅能有限使用”，商业用途和部分高级功能需 Pro 版。</li>
+              <li>注册表清理需谨慎：和所有注册表清理工具一样，误删关键项可能导致系统不稳定，建议清理前备份。</li>
+              <li>界面偏传统：没有现代 UI 或花哨动画，观感较为朴素。</li>
+              <li>粗暴更新：提供“Software Updater”功能，但软件更新较为粗暴，可能破坏原有软件“自己维护更新”的环境。实测其粗暴更新曾造成 Epic Games Launcher 无法启动。</li>
+            </ul>
+          </div>
+          <a class="btn btn-rescue btn-rescue-mt" id="uniGlaryLink" href="https://www.glarysoft.com/glary-utilities/" target="_blank" rel="noreferrer" title="在新标签页打开 Glary Utilities 官网" data-page-node-id="SF_UNI_GLARY_BTN">前往官网下载</a>
+        </div>
+        <div class="card rescue-linkcard" data-page-node-id="SF_UNI_GLARY_LINKCARD">
+          <p class="sec-desc" data-page-node-id="SF_UNI_GLARY_LINKDESC">Glary Utilities 两个官网链接（上方“前往官网下载”按钮指向主官网页面；以下链接均为明文，点击可在新标签页打开，也可手动复制）：</p>
+          <p class="sec-desc" data-page-node-id="SF_UNI_GLARY_MAINLBL">主官网页面（按钮指向此链接）：</p>
+          <a class="rescue-url" href="https://www.glarysoft.com/glary-utilities/" target="_blank" rel="noreferrer" data-page-node-id="SF_UNI_GLARY_MAINURL">https://www.glarysoft.com/glary-utilities/</a>
+          <p class="sec-desc" data-page-node-id="SF_UNI_GLARY_DLLBL">官网下载页：</p>
+          <a class="rescue-url" href="https://www.glarysoft.com/glary-utilities/download/" target="_blank" rel="noreferrer" data-page-node-id="SF_UNI_GLARY_DLURL">https://www.glarysoft.com/glary-utilities/download/</a>
+        </div>
+
+        <div class="card rescue-hero rescue-hero-mt" data-page-node-id="SF_UNI_WISE_HERO">
+          <div class="rescue-ico rescue-ico-mt" data-page-node-id="SF_UNI_WISE_ICO">
+            <svg viewBox="0 0 24 24" fill="none" data-page-node-id="SF_UNI_WISE_SVG"><path d="M12 3 4 6v6c0 5 3.4 8.5 8 9 4.6-.5 8-4 8-9V6l-8-3Z" stroke="#ffb86b" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 12.5 11 14.5 15.2 10" stroke="#ffb86b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="rescue-txt">
+            <h2>Wise Care 365 Free</h2>
+            <p>介绍：WiseCleaner 出品的 PC 清理与优化工具，提供一键体检、系统清理、系统优化、隐私保护、启动项管理等模块。免费版覆盖基础清理和优化需求，Pro 版增加实时防护、浏览器加速、多用户注册表清理等。</p>
+            <p class="mt-h">优点</p>
+            <ul class="mt-list">
+              <li>工具集合庞大：CHIP 评价其“工具集合巨大”，涵盖磁盘清理、注册表清理、启动项管理、磁盘碎片整理、密码生成器、文件粉碎机等。</li>
+              <li>一键清理便捷：启动后自动执行完整检查，结果按类别清晰列出，点击“修正”即可一键处理所有问题。</li>
+              <li>备份机制完善：可在系统干预前创建系统还原点和完整注册表备份，出问题可还原。</li>
+              <li>支持便携版：菜单中可生成 USB 便携版本，方便随身携带。</li>
+            </ul>
+            <p class="mt-h">不足</p>
+            <ul class="mt-list">
+              <li>弹窗推广频繁：CHIP 评测明确指出“定期弹出的广告令人烦恼”，不断催促购买 Pro 版和推广其他产品。</li>
+              <li>免费版功能有限：系统保护、大文件管理、启动项管理、右键菜单控制、多用户注册表清理等均为 Pro 版专属。</li>
+              <li>注册表清理需谨慎：MEFMobile 建议将注册表清理视为“可选而非必要”的维护，部分功能可能访问浏览器数据（包括 Chrome 数据）。</li>
+            </ul>
+          </div>
+          <a class="btn btn-rescue btn-rescue-mt" id="uniWiseLink" href="https://www.wisecleaner.com/wise-care-365-review.html" target="_blank" rel="noreferrer" title="在新标签页打开 Wise Care 365 官网" data-page-node-id="SF_UNI_WISE_BTN">前往官网下载</a>
+        </div>
+
+        <div class="card rescue-hero rescue-hero-mt" data-page-node-id="SF_UNI_LIGHTC_HERO">
+          <div class="rescue-ico rescue-ico-mt" data-page-node-id="SF_UNI_LIGHTC_ICO">
+            <svg viewBox="0 0 24 24" fill="none" data-page-node-id="SF_UNI_LIGHTC_SVG"><path d="M12 3 4 6v6c0 5 3.4 8.5 8 9 4.6-.5 8-4 8-9V6l-8-3Z" stroke="#8fb6ff" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 12.5 11 14.5 15.2 10" stroke="#8fb6ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="rescue-txt">
+            <h2>LightC</h2>
+            <p>介绍：一款基于 Rust 和 React/Tauri 构建的 Windows C 盘清理工具，主打轻量、极简和高性能。功能覆盖垃圾清理、大文件查找、社交软件专清（微信/QQ/钉钉/飞书等）、系统瘦身、旧驱动清理、卸载残留、注册表冗余、右键菜单清理、磁盘变化分析，以及针对 AI 工具缓存和本地模型的空间分析。</p>
+            <p class="mt-h">优点</p>
+            <ul class="mt-list">
+              <li>极其轻量：安装包仅约 5.9MB，有免安装绿色版，解压即用。</li>
+              <li>社交软件专清有安全感：对微信、QQ、钉钉、飞书等 9 款软件的缓存自动分类，风险分四级，聊天记录数据库永久锁定，避免误删。</li>
+              <li>AI 工具与模型清理是独有亮点：专门列出 Claude Code、Codex、Cursor、Trae、Windsurf 等 AI 客户端留下的缓存目录，并可分析本机模型、LoRA、Embedding 的占用，选择性删除。</li>
+              <li>磁盘变化分析实用：每次扫描自动存快照，下次对比即可定位“谁在偷偷占用存储空间”。</li>
+              <li>安全边界清晰：明确声明不扫描或删除 Windows Defender 根目录、隔离区、定义更新等受保护数据，Defender 清理仅限可重建的 LocalCopy 和 Support 目录。</li>
+            </ul>
+            <p class="mt-h">不足</p>
+            <ul class="mt-list">
+              <li>授权并非真正开源：官网写“开源免费”，实际条款允许查看和研究源码，但禁止商业分发、禁止散布自编译版本，未经作者书面同意不能打包进商业产品。</li>
+              <li>无代码签名证书：下载时可能触发 Windows SmartScreen 警告，个别杀毒软件可能误报，需认准官方渠道分发。</li>
+              <li>深度清理不可逆：深度清理直接从磁盘永久删除文件，不经过回收站，清理前需备份重要数据。</li>
+              <li>仅限 Windows 10 及以上：不支持更早的 Windows 版本。</li>
+            </ul>
+          </div>
+          <a class="btn btn-rescue btn-rescue-mt" id="uniLightcLink" href="https://lightc.app/zh-CN/" target="_blank" rel="noreferrer" title="在新标签页打开 LightC 官网" data-page-node-id="SF_UNI_LIGHTC_BTN">前往官网下载</a>
+        </div>
+        <div class="card rescue-linkcard" data-page-node-id="SF_UNI_LIGHTC_LINKCARD">
+          <p class="sec-desc" data-page-node-id="SF_UNI_LIGHTC_LINKDESC">LightC 两个官网链接（上方“前往官网下载”按钮指向中文官网；以下链接均为明文，点击可在新标签页打开，也可手动复制）：</p>
+          <p class="sec-desc" data-page-node-id="SF_UNI_LIGHTC_SITELBL">中文官网（按钮指向此链接）：</p>
+          <a class="rescue-url" href="https://lightc.app/zh-CN/" target="_blank" rel="noreferrer" data-page-node-id="SF_UNI_LIGHTC_SITEURL">https://lightc.app/zh-CN/</a>
+          <p class="sec-desc" data-page-node-id="SF_UNI_LIGHTC_GH_LBL">GitHub 最新版发布页：</p>
+          <a class="rescue-url" href="https://github.com/Chunyu33/light-c/releases/latest" target="_blank" rel="noreferrer" data-page-node-id="SF_UNI_LIGHTC_GH_URL">https://github.com/Chunyu33/light-c/releases/latest</a>
+        </div>
+
+        <div class="card rescue-hero rescue-hero-mt" data-page-node-id="SF_UNI_DISM_HERO">
+          <div class="rescue-ico rescue-ico-mt" data-page-node-id="SF_UNI_DISM_ICO">
+            <svg viewBox="0 0 24 24" fill="none" data-page-node-id="SF_UNI_DISM_SVG"><path d="M12 3 4 6v6c0 5 3.4 8.5 8 9 4.6-.5 8-4 8-9V6l-8-3Z" stroke="#8ef0c0" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 12.5 11 14.5 15.2 10" stroke="#8ef0c0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="rescue-txt">
+            <h2>Dism++</h2>
+            <p>介绍：由“初雨”团队开发的开源免费 Windows 系统维护工具，基于微软底层 CBS（Component Based Servicing）API 构建，而非简单调用 DISM 命令行。提供图形化界面，集成了系统清理、优化、备份还原、驱动管理、启动项管理、更新管理、映像处理（WIM/ESD 捕获、挂载、转换）等功能。绿色便携，无需安装，支持 Windows Vista 到 Windows 11（含 ARM）。</p>
+            <p class="mt-h">优点</p>
+            <ul class="mt-list">
+              <li>深度清理能力突出：能识别 Windows 更新备份、系统还原点备份、被替换的系统文件、传递优化缓存、Windows 错误报告存档等。</li>
+              <li>系统级维护功能全面：除了清理，还能做系统映像热备份/还原、过期驱动清理、Windows 更新补丁卸载/屏蔽、Appx 预装应用移除、ESD 转 ISO 等。</li>
+              <li>开源免费无广告：代码公开透明，无捆绑、无推广弹窗，干的全是系统层面的“正经活”。</li>
+              <li>绿色便携：压缩包仅约 3.59MB，解压即用，可放在 U 盘里随身携带。</li>
+            </ul>
+            <p class="mt-h">不足</p>
+            <ul class="mt-list">
+              <li>不自动创建备份：CHIP 评测明确指出“不创建自动系统还原点”，用户需在调优前自行备份。</li>
+              <li>部分单项能力不及专用工具：CHIP 评价其在个别领域不如 CCleaner 或 Autoruns 等专用工具“强大”。</li>
+              <li>翻译生硬：中文界面虽原生，但部分术语对普通用户仍偏硬核。</li>
+              <li>操作门槛较高：清理项目列表长且选项多，不确定的项需要用户自行判断是否勾选，适合对 Windows 系统有一定了解的用户。</li>
+              <li>项目已经停止维护：最后的版本发布于2023年3月26日。</li>
+            </ul>
+          </div>
+          <a class="btn btn-rescue btn-rescue-mt" id="uniDismLink" href="https://github.com/Chuyu-Team/Dism-Multi-language/releases/tag/v10.1.1002.2" target="_blank" rel="noreferrer" title="在新标签页打开 Dism++ 官网发布页" data-page-node-id="SF_UNI_DISM_BTN">前往官网下载</a>
+        </div>
       </section>
 
       <!-- 急救与工具（父页面：工具中心，卡片 → 子页） -->
@@ -963,13 +1081,13 @@
                     <span class="rc-t" data-page-node-id="SF_TOOLS_ADW_T">流氓软件清除</span>
                     <span class="rc-d" data-page-node-id="SF_TOOLS_ADW_D">清除先入的流氓软件和捆绑安装行为</span>
                   </button>
-                  <!-- 2026-12-16：流氓软件清除工具行补第二张卡「其他卸载工具」（表格里第二个位置）。
+                  <!-- 2026-12-16：流氓软件清除工具行补第二张卡「其他清理工具」（表格里第二个位置）。
                        与第一张卡同一套 data-sub 下钻，落点 section #uninstaller。 -->
-                  <button class="rule-card" data-sub="uninstaller" data-sub-title="其他卸载工具" data-sub-desc="更加彻底地卸载软件、清除残留" type="button" data-page-node-id="SF_TOOLS_UNI_CARD">
+                  <button class="rule-card" data-sub="uninstaller" data-sub-title="其他清理工具" data-sub-desc="更加彻底地卸载软件、清除残留" type="button" data-page-node-id="SF_TOOLS_UNI_CARD">
                     <span class="rc-ico" data-page-node-id="SF_TOOLS_UNI_ICO">
                       <svg viewBox="0 0 24 24" data-page-node-id="SF_TOOLS_UNI_SVG"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     </span>
-                    <span class="rc-t" data-page-node-id="SF_TOOLS_UNI_T">其他卸载工具</span>
+                    <span class="rc-t" data-page-node-id="SF_TOOLS_UNI_T">其他清理工具</span>
                     <span class="rc-d" data-page-node-id="SF_TOOLS_UNI_D">更加彻底地卸载软件、清除残留</span>
                   </button>
                 </div>
@@ -1490,6 +1608,37 @@
           <p class="sec-desc" data-page-node-id="SF_MT_STINGER_TERMS"><a href="https://www.trellix.com/downloads/free-tools/terms-of-use/?url=https://downloadcenter.trellix.com/products/mcafee-avert/Stinger/stinger64.exe" target="_blank" rel="noreferrer" title="在新标签页打开 Trellix 免费工具的使用条款页" data-page-node-id="SF_MT_STINGER_TERMS_LINK">Trellix 免费工具使用条款</a></p>
           <p class="sec-desc" data-page-node-id="SF_MT_STINGER_X86DESC">32 位版直链：<a id="mtStinger32Link" href="https://downloadcenter.trellix.com/products/mcafee-avert/Stinger/stinger32.exe" target="_blank" rel="noreferrer" title="直接下载 32 位版 Trellix Stinger" data-page-node-id="SF_MT_STINGER_X86LINK">下载 32 位版</a></p>
           <div class="rescue-url" id="mtStinger32Url" data-link="mtStinger32Link" title="点击复制" data-page-node-id="SF_MT_STINGER_X86URL">加载中…</div>
+        </div>
+        <!-- 2026-12-20：Gridinsoft Trojan Killer —— 官方提供固定安装包直链，按「直链类」处理：
+             按钮直接下载，直链在下面卡片里明文显示、可点击复制。 -->
+        <div class="card rescue-hero rescue-hero-mt" data-page-node-id="SF_MT_GRIDINSOFT_HERO">
+          <div class="rescue-ico rescue-ico-mt" data-page-node-id="SF_MT_GRIDINSOFT_ICO">
+            <svg viewBox="0 0 24 24" fill="none" data-page-node-id="SF_MT_GRIDINSOFT_SVG"><path d="M12 3 4 6v6c0 5 3.4 8.5 8 9 4.6-.5 8-4 8-9V6l-8-3Z" stroke="#8ef0c0" stroke-width="1.5" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.4" stroke="#8ef0c0" stroke-width="1.5"/><path d="m14 13 2.2 2.2" stroke="#8ef0c0" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </div>
+          <div class="rescue-txt" data-page-node-id="SF_MT_GRIDINSOFT_TXT">
+            <h2>Gridinsoft Trojan Killer</h2>
+            <p data-page-node-id="SF_MT_GRIDINSOFT_DESC">介绍：Gridinsoft Trojan Killer 是乌克兰公司 Gridinsoft LLC 出品的一款便携式恶意软件清除工具，提供安装版和便携版（Trojan Killer Portable）。后者可从 U 盘直接运行，用于扫描和清理已感染的 Windows 电脑，无需完整安装。核心功能包括标准扫描、快速扫描、全盘扫描、U 盘扫描和自定义扫描，检测到威胁后可执行“Cure PC”进行隔离或删除。官方宣称威胁库每小时更新一次，并具备“隐藏安全”技术以对抗阻止其启动的病毒。</p>
+            <p class="mt-h">优点</p>
+            <ul class="mt-list">
+              <li>便携应急定位明确：Trojan Killer Portable 可从 USB 设备运行，适合在已感染电脑上做离线清理或应急响应，不依赖完整安装。</li>
+              <li>扫描选项灵活：提供标准、快速、全盘、U 盘、自定义五种扫描模式，用户可根据症状和时间选择。</li>
+              <li>附带系统修复辅助功能：可重置浏览器设置、修复 Windows Update 配置损坏，并提供系统信息收集供技术支持分析。</li>
+              <li>官方支持响应较积极：官方提供 24/7 免费支持（联系方式包括在线聊天、工单、邮件等），用户评价中多次提到支持团队协助解决残留问题。</li>
+            </ul>
+            <p class="mt-h">不足</p>
+            <ul class="mt-list">
+              <li>独立测试成绩不佳：PCMag 2015 年评测给出“Poor”评级，恶意 URL 拦截测试得分为零，整体恶意软件拦截能力“大致与免费的 Windows Defender 相当”。AVLab.pl 的测试中，静态检测率仅 26%（1000 个样本），实时防护表现也属“中等水平”。</li>
+              <li>实时防护默认关闭且能力有限：PCMag 指出实时防护需手动开启，且开启后仅阻止了 43% 的样本启动，低于 Windows Defender 的 46%。AVLab 也建议将其定位为“已安装安全软件的补充”，而非独立防护方案。</li>
+              <li>免费版仅能扫描，清除需激活：官方产品对比页明确标注，删除所有已知威胁“需要激活”，免费版只能检测不能清除。</li>
+              <li>定价与能力不匹配：AVLab 评价其价格相对于产品能力“明显过高”。</li>
+              <li>缺乏 HTTP/钓鱼防护：AVLab 指出该程序不提供 HTTP 保护。</li>
+            </ul>
+          </div>
+          <button class="btn btn-rescue btn-rescue-mt" id="mtGridinsoftBtn" type="button" data-page-node-id="SF_MT_GRIDINSOFT_BTN">下载工具</button>
+        </div>
+        <div class="card rescue-linkcard" data-page-node-id="SF_MT_GRIDINSOFT_LINKCARD">
+          <p class="sec-desc" data-page-node-id="SF_MT_GRIDINSOFT_LINK_DESC">官方下载直链（可手动复制备用）：</p>
+          <div class="rescue-url" id="mtGridinsoftUrl" title="点击复制" data-page-node-id="SF_MT_GRIDINSOFT_URL">https://gridinsoft.com/api/download/GTKSetup-zh.exe</div>
         </div>
       </section>
 
@@ -2212,6 +2361,6 @@
        现在依赖在图里，写错直接 Module not found。
        上面四个（iocs / analyzer / liststore / crypto-helper）**保持经典脚本**：
        它们还在给内容脚本与后台复用，改成 ESM 会牵动三条产线。 -->
-  <script type="module" src="options.js?v=20261216a"></script>
+  <script type="module" src="options.js?v=20261223b"></script>
 </body>
 </html>
