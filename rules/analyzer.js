@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/analyzer.js（+ src/domain/{lists,engine}、src/kernel、src/i18n/legacy-sfdt）
  *    构建：node build/build.mjs
- *    版本：3.21.16
+ *    版本：3.22.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundle = (() => {
@@ -871,7 +871,7 @@ var SFBundle = (() => {
     if (matchHostList(h, s.customBadDomains, "customBlack")) return { kind: "bad", key: "customBlack" };
     if (url && matchCloudWhiteUrl(url)) return { kind: "white", key: "cloudWhitePath" };
     if (isCloudOfficial(h)) return { kind: "white", key: "cloudWhite" };
-    if (isOfficialDomain(h) || extraOfficial) return { kind: "white", key: "builtinWhite" };
+    if (isOfficialDomain(h) && !/\.cn$/.test(h) || extraOfficial) return { kind: "white", key: "builtinWhite" };
     if (matchHostList(h, s.allowlist, "customWhite")) return { kind: "white", key: "customWhite" };
     return { kind: "", key: "" };
   }
@@ -1791,6 +1791,13 @@ var SFBundle = (() => {
   function isTrustedPlatform(hostname) {
     return _memoHost(_platformCache, hostname, (h) => _suffixHit(TRUSTED_PLATFORM_SET, h));
   }
+  var BRAND_TLD_SET = new Set((DATA.BRAND_TLDS || []).map((d) => String(d).toLowerCase()));
+  function _brandTldHit(hostname) {
+    const h = String(hostname || "").toLowerCase().replace(WWW_RE, "");
+    const dot = h.lastIndexOf(".");
+    if (dot < 0) return false;
+    return BRAND_TLD_SET.has(h.slice(dot + 1));
+  }
   function classifyLinkCached(l) {
     if (l && l._class !== void 0) return l._class;
     const c = DATA.classifyLink ? DATA.classifyLink(l && l.href) : "other";
@@ -1940,7 +1947,11 @@ var SFBundle = (() => {
     "vpn",
     "sdk",
     "ide",
-    "api"
+    "api",
+    // 2026-12-23：品牌目录补入短词后，裸域段匹配撞常见人名 / 通用缩写；
+    // 按「通用行业缩写」处理：仅裸域整标签豁免，品牌词 + 词缀 / 子域形态仍照常命中。
+    "tim",
+    "tgp"
   ]);
   var _BRAND_LABEL_SET = new Set(
     (DATA.BRAND_KEYWORDS || []).map((b) => b.toLowerCase()).filter((b) => /^[a-z0-9-]{4,}$/.test(b) && !_isGenericBrandWord(b))
@@ -2329,7 +2340,38 @@ var SFBundle = (() => {
     "vast",
     "vincent",
     "webchat",
-    "winston"
+    "winston",
+    // ★ 2026-12-23：品牌目录扩充后英文词表扫描新撞出的 8 个常见词（rising↔using/missing、
+    //   suning↔running/dining/mining、dingding↔finding/binding、blender↔gender），
+    //   以及 CMS 夹具里被 zwsoft 误判为 typo 的 mysoft —— 均只收实测撞上的词。
+    "using",
+    "running",
+    "finding",
+    "missing",
+    "binding",
+    "dining",
+    "gender",
+    "mining",
+    "mysoft",
+    "turning",
+    "burning",
+    "raising",
+    "losing",
+    "pissing",
+    "founder",
+    "arising",
+    "sender",
+    "tender",
+    "signing",
+    "steady",
+    "kissing",
+    "tuning",
+    "zoning",
+    "lender",
+    "posing",
+    "steal",
+    "longest",
+    "surprising"
   ]);
   var HOMOGLYPH_MAP = [
     [/0/g, "o"],
@@ -2370,6 +2412,7 @@ var SFBundle = (() => {
     if (isExceptionHost(normalized)) return "exception";
     if (_suffixHit(OFFICIAL_SET, normalized) || _wildListHit(OFFICIAL_WILD, normalized)) return "official";
     if (isTrustedPlatform(normalized)) return "ugc";
+    if (_brandTldHit(normalized)) return "brandtld";
     return "";
   }
   function detectSpoof(hostname, opts) {
@@ -2743,6 +2786,7 @@ var SFBundle = (() => {
       }
     }
     for (const item of prep.contain) {
+      if (_TYPO_EN_STOPWORDS.has(item.text) || _TYPO_EN_STOPWORDS.has(item.display)) continue;
       for (const kw of SPOOF_KEYWORDS_LONG) {
         if (kw.length < BRAND_VARIANT_MIN_KW) continue;
         if (_VARIANT_SKIP_KW.has(kw)) continue;
@@ -2791,6 +2835,24 @@ var SFBundle = (() => {
     const a = data && data.icpAuth;
     return !!(a && a.queried && a.hasIcp);
   }
+  var ICP_EXEMPT_SET = new Set((DATA.ICP_EXEMPT_DOMAINS || []).map((d) => String(d).toLowerCase()));
+  var _icpExemptCache = /* @__PURE__ */ new Map();
+  function isIcpExemptHost(hostname) {
+    return _memoHost(_icpExemptCache, hostname, (h) => _suffixHit(ICP_EXEMPT_SET, h));
+  }
+  var ICP_PLACEHOLDER_SET = new Set(
+    (DATA.ICP_PLACEHOLDER_NUMBERS || []).map((s) => _icpPlaceholderCore(s))
+  );
+  function _icpPlaceholderCore(num) {
+    return String(num || "").replace(/\s+/g, "").toUpperCase().replace(/^[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新]/, "");
+  }
+  function _isPlaceholderIcpNumber(num) {
+    const n = _icpPlaceholderCore(num);
+    return !!n && ICP_PLACEHOLDER_SET.has(n);
+  }
+  function _icpNumberUsable(icp) {
+    return !!(icp && icp.hasIcpNumber && !_isPlaceholderIcpNumber(icp.icpNumber));
+  }
   function _icpCorroborated(data) {
     if (!data) return false;
     if (_hasVerifiedIcp(data)) return true;
@@ -2800,7 +2862,7 @@ var SFBundle = (() => {
     if (!icp) {
       icp = data.icp = extractIcp(data.html || "");
     }
-    return !!(icp.hasIcpNumber || icp.hasGovIcp || icp.hasBeianLink);
+    return !!(_icpNumberUsable(icp) || icp.hasGovIcp || icp.hasBeianLink);
   }
   var FULLY_TRUSTED_SUFFIXES = ["gov.cn", "edu.cn", "ac.cn", "gov.hk", "gov.tw"];
   function _fullyTrustedSuffix(hostname) {
@@ -2819,15 +2881,29 @@ var SFBundle = (() => {
     const h = String(data.hostname || "").toLowerCase();
     if (!h.endsWith(".cn")) return false;
     const icp = data.icp || {};
-    let hasNum = !!(icp.hasIcpNumber || icp.hasGovIcp);
+    let hasNum = !!(_icpNumberUsable(icp) || icp.hasGovIcp);
     if (!data.icp) {
       const html = String(data.html || "");
-      hasNum = /(?:[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新]ICP[\d]+号?|ICP备[\d]{6,12}号?)/i.test(html) || /ICP\/IP地址\/域名信息备案管理系统/.test(html) || /www\.beian\.gov\.cn|公网安备|公安局备案|联网备案/i.test(html);
+      const _ex = extractIcp(html);
+      hasNum = _icpNumberUsable(_ex) || _ex.hasGovIcp || /ICP\/IP地址\/域名信息备案管理系统/.test(html) || /www\.beian\.gov\.cn|公网安备|公安局备案|联网备案/i.test(html);
     }
     if (!hasNum) return false;
     let hasLink = !!icp.hasBeianLink;
     if (!hasLink) hasLink = /beian\.miit\.gov\.cn|beian\.gov\.cn|tsm\.miit\.gov\.cn/i.test(String(data.html || ""));
     return hasLink;
+  }
+  function _officialExitConfirmed(data) {
+    if (!data) return false;
+    const h = String(data.hostname || "").toLowerCase();
+    if (!/\.cn$/.test(h)) return true;
+    const auth = data.icpAuth || {};
+    if (auth.queried) return !!auth.hasIcp;
+    const icp = data.icp || {};
+    if (_icpNumberUsable(icp) || icp.hasGovIcp || icp.hasBeianLink) return true;
+    const html = String(data.html || "");
+    const _ex = extractIcp(html);
+    if (_icpNumberUsable(_ex) || _ex.hasGovIcp) return true;
+    return /beian\.miit\.gov\.cn|beian\.gov\.cn|tsm\.miit\.gov\.cn/i.test(html) || /www\.beian\.gov\.cn|公网安备|公安局备案|联网备案/i.test(html);
   }
   function _titleClaimsAnyBrand(title) {
     const t = String(title || "").trim().toLowerCase();
@@ -2927,9 +3003,10 @@ var SFBundle = (() => {
     const icp = data.icp || {};
     if (_hasVerifiedIcp(data)) return mk(false, 0, M("LBL_ICP_MISSING"), "");
     if (_isBrandSelfSiteData(data)) return mk(false, 0, M("LBL_ICP_MISSING"), "");
+    if (isIcpExemptHost(data.hostname)) return mk(false, 0, M("LBL_ICP_MISSING"), "");
     const isCn = (data.hostname || "").toLowerCase().endsWith(".cn");
     if (!isCn) return mk(false, 0, M("LBL_ICP_MISSING"), "");
-    if (icp.hasIcpNumber) return mk(false, 0, M("LBL_ICP_MISSING"), "");
+    if (_icpNumberUsable(icp)) return mk(false, 0, M("LBL_ICP_MISSING"), "");
     if (icp.hasGovIcp) return mk(false, 0, M("LBL_ICP_MISSING"), "");
     if (icp.hasBeianLink) return mk(false, 0, M("LBL_ICP_MISSING"), "");
     return mk(true, 18, M("LBL_ICP_MISSING"), M("ICP_ICP_MISSING_07"));
@@ -3062,7 +3139,8 @@ var SFBundle = (() => {
       const c = classifyLinkCached(l);
       if (c === "exec" || c === "archive" || c === "cloud") {
         fileCnt++;
-        if (c === "cloud" || host && host !== pageHost && !sameOrg || _isPayloadishName(href)) riskyDlCnt++;
+        const _trustedDl = host && isTrustedDownloadHost(host);
+        if (c === "cloud" || host && host !== pageHost && !sameOrg && !_trustedDl || _isPayloadishName(href)) riskyDlCnt++;
       } else if (c === "download") {
         wordingCnt++;
       }
@@ -3096,6 +3174,7 @@ var SFBundle = (() => {
     const pageBrand = getSiteBrandLabel(pageHost);
     const uniq = /* @__PURE__ */ new Set();
     const crossHosts = /* @__PURE__ */ new Set();
+    const trustedHosts = /* @__PURE__ */ new Set();
     for (const l of links) {
       const href = l.href || "";
       if (!href || SKIP_HREF_RE.test(href) || uniq.has(href)) continue;
@@ -3111,11 +3190,22 @@ var SFBundle = (() => {
       if (!host || host === pageHost) continue;
       const sameOrg = getRegistrableDomain(host) === pageReg || getSiteBrandLabel(host) === pageBrand && pageBrand;
       if (sameOrg) continue;
-      if (isTrustedDownloadHost(host) && !_isPayloadishName(href)) continue;
+      if (isTrustedDownloadHost(host) && !_isPayloadishName(href)) {
+        trustedHosts.add(getRegistrableDomain(host) || host);
+        continue;
+      }
       crossHosts.add(getRegistrableDomain(host) || host);
     }
     const cross = crossHosts.size;
-    if (cross > 0) return mk(true, Math.min(cross * 10, 20), M("LBL_CROSS_DOMAIN_DOWNLOAD"), M("DL_CROSS_DOMAIN_DOWNLOAD_23", { p0: cross }));
+    const trustedCross = trustedHosts.size;
+    if (cross > 0 || trustedCross > 0) {
+      const pts = Math.min(cross * 10 + trustedCross * 3, 20);
+      const detail = trustedCross > 0 ? joinM([
+        M("DL_CROSS_DOMAIN_DOWNLOAD_23", { p0: cross + trustedCross }),
+        M("DL_CROSS_DOMAIN_DOWNWEIGHT_27", { p0: trustedCross })
+      ], "DL_LINK_ANALYSIS_24") : M("DL_CROSS_DOMAIN_DOWNLOAD_23", { p0: cross });
+      return mk(true, pts, M("LBL_CROSS_DOMAIN_DOWNLOAD"), detail);
+    }
     return mk(false, 0, M("LBL_CROSS_DOMAIN_DOWNLOAD"), "");
   }
   function detBlacklistedPayload(data) {
@@ -3212,6 +3302,7 @@ var SFBundle = (() => {
     const links = data.links || [];
     const pageHost = (data.hostname || "").toLowerCase().replace(WWW_RE, "");
     let execCount = 0, archCount = 0, trustedSkipped = 0;
+    let trustedExec = 0, trustedArch = 0;
     let execNearKw = 0;
     let payloadish = [];
     const DL_KW = DATA.DOWNLOAD_KEYWORDS || [];
@@ -3222,6 +3313,10 @@ var SFBundle = (() => {
       const lh = _linkHost(l, pageHost);
       if ((isTrustedDownloadHost(lh) || isOfficialDomain(lh)) && !isBadName) {
         trustedSkipped++;
+        if (isTrustedDownloadHost(lh)) {
+          if (c === "exec") trustedExec++;
+          else trustedArch++;
+        }
         continue;
       }
       if (isBadName) payloadish.push(_payloadFileName(l && l.href));
@@ -3243,6 +3338,11 @@ var SFBundle = (() => {
     }
     if (_isContentRichSite(data) && execCount <= 3 && archCount <= 5) {
       return mk(false, 0, M("LBL_EXEC_DOWNLOAD"), "");
+    }
+    if (execCount === 0 && archCount === 0 && (trustedExec > 0 || trustedArch >= 2)) {
+      const r = trustedExec > 0 ? mk(true, 4, M("LBL_EXEC_DOWNLOAD"), M("DL_DIRECT_EXEC_TRUSTED_28", { p0: trustedExec })) : mk(true, 3, M("LBL_DIRECT_ARCHIVE"), M("DL_DIRECT_EXEC_TRUSTED_29", { p0: trustedArch }));
+      r.soft = true;
+      return r;
     }
     if (execCount > 0) {
       const strong = execNearKw > 0 || execCount > 2;
@@ -3518,13 +3618,17 @@ var SFBundle = (() => {
   function detBrandedExe(data) {
     const links = data.links || [];
     const pageHost = (data.hostname || "").toLowerCase().replace(WWW_RE, "");
+    let trustedHit = null;
     for (const l of links) {
       const c = classifyLinkCached(l);
       if (c !== "exec" && c !== "archive") continue;
       const lh = _linkHost(l, pageHost);
-      if (isTrustedDownloadHost(lh)) continue;
-      if (isOfficialDomain(lh)) continue;
       const blob = _cleanBrandBlob(((l.href || "") + " " + (l.text || "")).toLowerCase());
+      if (isTrustedDownloadHost(lh)) {
+        if (!trustedHit && blobHasBrand(blob)) trustedHit = { l, b: _matchedBrand(blob), c };
+        continue;
+      }
+      if (isOfficialDomain(lh)) continue;
       if (blobHasBrand(blob)) {
         const b = _matchedBrand(blob);
         return mk(
@@ -3538,6 +3642,20 @@ var SFBundle = (() => {
           })
         );
       }
+    }
+    if (trustedHit) {
+      const r = mk(
+        true,
+        4,
+        M("LBL_BRANDED_EXE"),
+        M("DL_BRANDED_EXE_MAIN", {
+          p0: trustedHit.l.text || trustedHit.l.href,
+          p1: trustedHit.b || M("LBL_KNOWN_SOFT"),
+          p2: trustedHit.c === "exec" ? M("DL_KIND_EXEC") : M("DL_KIND_ARCHIVE")
+        })
+      );
+      r.soft = true;
+      return r;
     }
     return mk(false, 0, M("LBL_BRANDED_EXE"), "");
   }
@@ -3899,6 +4017,24 @@ var SFBundle = (() => {
       M("ICP_ICP_FORMAT_MAIN", { p0: num, p1: joinM(bits, "SEP_SEMI") })
     );
   }
+  function detIcpPlaceholder(data) {
+    const icp = data.icp || {};
+    let num = String(icp.icpNumber || "").replace(/\s+/g, "");
+    if (!num && data.html) {
+      const m = String(data.html).match(/[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新]?\s*ICP\s*[备证]\s*\d{6,12}\s*号(?:\s*-\s*\d+)?/i);
+      if (m) num = m[0].replace(/\s+/g, "");
+    }
+    if (!num) return mk(false, 0, M("LBL_ICP_PLACEHOLDER"), "");
+    const auth = data.icpAuth || {};
+    if (auth.queried && auth.hasIcp) return mk(false, 0, M("LBL_ICP_PLACEHOLDER"), "");
+    if (!_isPlaceholderIcpNumber(num)) return mk(false, 0, M("LBL_ICP_PLACEHOLDER"), "");
+    return mk(
+      true,
+      30,
+      M("LBL_ICP_PLACEHOLDER"),
+      M("ICP_ICP_PLACEHOLDER_MAIN", { p0: num })
+    );
+  }
   var ADSEO_RE = /(?:https?:)?\/\/(?:[a-z0-9-]+\.)*adseo\.com\.cn(?=[\/:'"?\s]|$)/i;
   var NOAH_API_RE = /(?:https?:)?\/\/((?:[a-z0-9-]+\.)*noah[a-z0-9.-]*)\/[a-z0-9_\/\-]*api\.php/gi;
   function isNoahInfraHost(host, pageHost) {
@@ -4174,6 +4310,7 @@ var SFBundle = (() => {
     { id: "hrefRewrite", fn: detHrefRewrite },
     { id: "brandOfficialClaim", fn: detBrandOfficialClaim },
     { id: "icpFormat", fn: detIcpFormat },
+    { id: "icpPlaceholder", fn: detIcpPlaceholder },
     { id: "blackhatFingerprint", fn: detBlackhatFingerprint },
     { id: "antiDeveloper", fn: detAntiDeveloper },
     // ★ 2026-12-23：临时对象存储桶（阿里云 OSS）投递维度；放末尾以便使用前序维度已写入的 features 判背景分
@@ -4243,7 +4380,8 @@ var SFBundle = (() => {
       };
     }
     const _cloudWhitePath = matchCloudWhiteUrl(_pageUrl);
-    if (isOfficialDomain(data.hostname) || _cloudWhitePath) {
+    const _officialHost = isOfficialDomain(data.hostname);
+    if (_cloudWhitePath || _officialHost && _officialExitConfirmed(data)) {
       const _cloudWhite = isCloudOfficial(data.hostname);
       const _key = _cloudWhitePath ? "cloudWhitePath" : _cloudWhite ? "cloudWhite" : "builtinWhite";
       return {
@@ -4501,6 +4639,7 @@ var SFBundle = (() => {
     { id: "hrefRewrite", label: M("LBL_HREF_REWRITE"), weight: 20, desc: M("DSC_HREF_REWRITE") },
     { id: "brandOfficialClaim", label: M("LBL_BRAND_OFFICIAL_CLAIM"), weight: 20, desc: M("DSC_BRAND_OFFICIAL_CLAIM") },
     { id: "icpFormat", label: M("LBL_ICP_FORMAT"), weight: 12, desc: M("DSC_ICP_FORMAT") },
+    { id: "icpPlaceholder", label: M("LBL_ICP_PLACEHOLDER"), weight: 30, desc: M("DSC_ICP_PLACEHOLDER") },
     { id: "blackhatFingerprint", label: M("LBL_BLACKHAT_FINGERPRINT"), weight: 45, desc: M("DSC_BLACKHAT_FINGERPRINT") },
     { id: "antiDeveloper", label: M("LBL_ANTI_DEVELOPER"), weight: 20, desc: M("DSC_ANTI_DEVELOPER") },
     // ★ 2026-12-23：临时对象存储桶（阿里云 OSS）投递维度（上限 26 = 形态 8 + key 8 + 背景 10）
@@ -4632,8 +4771,10 @@ var SFBundle = (() => {
       en_US: (p) => `${p.p0} direct archive link(s)`
     },
     DL_DIRECT_EXEC_17: {
-      zh_CN: (p) => `，另有 ${p.p0} 个指向可信分发平台已豁免`,
-      en_US: (p) => `; another ${p.p0} point to trusted distribution platforms and are exempted`
+      // ★ 2026-12-23：可信下载平台由「豁免」改为「降权」—— 混合页里这些链接不再零分，
+      //   而是按可信平台小幅计分（纯可信页见 DL_DIRECT_EXEC_TRUSTED_28/29）。
+      zh_CN: (p) => `，另有 ${p.p0} 个指向可信分发平台（按可信平台降权计分）`,
+      en_US: (p) => `; another ${p.p0} point to trusted distribution platforms (scored at reduced weight)`
     },
     DL_DIRECT_EXEC_18: { zh_CN: "（含下载话术）", en_US: " (with download wording)" },
     DL_DIRECT_EXEC_19: {
@@ -4648,6 +4789,20 @@ var SFBundle = (() => {
     DL_CROSS_DOMAIN_DOWNLOAD_23: {
       zh_CN: (p) => `发现 ${p.p0} 个第三方域名承载下载/可执行入口`,
       en_US: (p) => `${p.p0} third-party domain(s) serve download / executable entries`
+    },
+    // ★ 2026-12-23（对齐原版「可信下载平台只降权」）：可信分发平台的跨域下载按 3 分/个降权计分
+    DL_CROSS_DOMAIN_DOWNWEIGHT_27: {
+      zh_CN: (p) => `其中 ${p.p0} 个为可信分发平台（降权计分）`,
+      en_US: (p) => `${p.p0} of them are trusted distribution platforms (scored at reduced weight)`
+    },
+    // ★ 2026-12-23：纯可信下载平台直链的软信号文案（只加分、不进强/中风险组合升级）
+    DL_DIRECT_EXEC_TRUSTED_28: {
+      zh_CN: (p) => `发现 ${p.p0} 个指向可信分发平台的 .exe 直链（只降权计分，不参与组合升级）`,
+      en_US: (p) => `${p.p0} .exe direct link(s) on trusted distribution platforms (reduced-weight score only, no combo escalation)`
+    },
+    DL_DIRECT_EXEC_TRUSTED_29: {
+      zh_CN: (p) => `发现 ${p.p0} 个指向可信分发平台的压缩包直链（只降权计分，不参与组合升级）`,
+      en_US: (p) => `${p.p0} archive direct link(s) on trusted distribution platforms (reduced-weight score only, no combo escalation)`
     },
     DL_LINK_ANALYSIS_24: { zh_CN: "；", en_US: "; " },
     DL_LINK_ANALYSIS_25: {
@@ -4895,6 +5050,10 @@ var SFBundle = (() => {
       zh_CN: (p) => `页面展示的备案号「${p.p0}」不符合法定格式（${p.p1}），疑似伪造/占位`,
       en_US: (p) => `The ICP number shown, "${p.p0}", is not in the legal format (${p.p1}) — likely forged or a placeholder`
     },
+    ICP_ICP_PLACEHOLDER_MAIN: {
+      zh_CN: (p) => `页面展示的备案号「${p.p0}」属于已知占位/演示假备案号（黑名单命中），不是真实备案`,
+      en_US: (p) => `The ICP number shown, "${p.p0}", is a known placeholder/demo fake filing number (blocklist hit), not a real filing`
+    },
     INTEL_BLACKHAT_MAIN: {
       zh_CN: (p) => `页面引用已知黑产基础设施：${p.p0}`,
       en_US: (p) => `The page references known black-hat infrastructure: ${p.p0}`
@@ -4946,6 +5105,7 @@ var SFBundle = (() => {
     LBL_HREF_REWRITE: { zh_CN: "下载链接运行时改写", en_US: "Download links rewritten at runtime" },
     LBL_BRAND_OFFICIAL_CLAIM: { zh_CN: "品牌冒充并声明官方身份", en_US: "Brand impersonation with official claims" },
     LBL_ICP_FORMAT: { zh_CN: "备案号格式可疑", en_US: "Suspicious ICP number format" },
+    LBL_ICP_PLACEHOLDER: { zh_CN: "假备案号（占位黑名单）", en_US: "Fake ICP filing number (placeholder)" },
     LBL_BLACKHAT_FINGERPRINT: { zh_CN: "黑产基础设施指纹", en_US: "Grey-market infrastructure fingerprint" },
     LBL_ANTI_DEVELOPER: { zh_CN: "反开发者/反审查", en_US: "Anti-devtools / anti-review" },
     LBL_DOMAIN_STRUCTURE: { zh_CN: "可疑域名结构", en_US: "Suspicious domain structure" },
@@ -5018,6 +5178,7 @@ var SFBundle = (() => {
     DSC_HREF_REWRITE: { zh_CN: "≥2 个「下载」链接的 href 在加载后被脚本从占位值改写为真实地址（点击前才确定投递目标）", en_US: "Two or more download hrefs are rewritten from placeholders to real addresses after load, so the target is only decided at click time" },
     DSC_BRAND_OFFICIAL_CLAIM: { zh_CN: "域名仿冒某品牌，且页面同时以「官方网站/官方下载」身份自居；与其它文案类弱维度合计最多 +20 分", en_US: "The domain impersonates a brand while the page presents itself as the official site or official download; capped at +20 together with other wording-based weak dimensions" },
     DSC_ICP_FORMAT: { zh_CN: "页面展示的备案号不符合法定格式（省份缩写非法、流水号过短、全同数字或顺子），疑似伪造/占位（权威库确认有备案时不判）", en_US: "The ICP number shown does not follow the legal format (invalid province code, too-short serial, all-same or sequential digits) — likely forged or a placeholder (not flagged when the authoritative registry confirms a filing)" },
+    DSC_ICP_PLACEHOLDER: { zh_CN: "页面展示的备案号命中已知占位/演示假备案号黑名单（31 省 × ICP备/证 × 10000000号 / -1）；该号码不算有效备案，权威库确认确有备案时不判", en_US: "The ICP number shown matches the known placeholder/demo fake-filing blocklist (31 provinces × ICP备/证 × 10000000号 / -1); it does not count as a valid filing, and is not flagged when the authoritative registry confirms a real filing" },
     DSC_BLACKHAT_FINGERPRINT: { zh_CN: "页面引用 adseo.com.cn（黑产 SEO 站群）或 noah 域名的 /api.php（银狐系取链后端）等已知灰产基础设施", en_US: "The page references known grey-market infrastructure such as adseo.com.cn (an SEO spam network) or /api.php on noah domains (the Silver Fox link-fetching backend)" },
     DSC_ANTI_DEVELOPER: { zh_CN: "debugger 死循环、禁用右键、拦截 F12 等阻止用户审查页面的脚本；需本页有下载入口或域名仿冒才计分", en_US: "Scripts that fight inspection (debugger loops, blocked context menu, F12 interception); scored only when the page offers a download entry or impersonates a domain" },
     // ── 临时对象存储桶（阿里云 OSS）：2026-12-23，方案见 New/DEVELOP/DEVELOP2-OSS临时桶评分方案.md ──

@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：3.21.16
+ *    版本：3.22.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -637,6 +637,13 @@
       }
       return s.toLowerCase();
     }
+    function hasDownloadText(el) {
+      const text = elementText(el);
+      for (let i = 0; i < DOWNLOAD_TEXT.length; i++) {
+        if (text.indexOf(DOWNLOAD_TEXT[i]) !== -1) return true;
+      }
+      return false;
+    }
     const SF_UI_CLASSES = [
       "sf-overlay",
       "sf-banner",
@@ -693,7 +700,7 @@
         if (tag2 === "BUTTON") return true;
         if (tag2 === "A") {
           if (/^(javascript:|#)/i.test(href)) return true;
-          return false;
+          return hasDownloadText(el);
         }
         if (role2 === "button" || role2 === "link") return true;
         if (hasOnclick2) return true;
@@ -702,7 +709,7 @@
       }
       if (el.tagName === "A" && el.hasAttribute("href")) {
         const href = el.getAttribute("href") || "";
-        if (!/^(javascript:|#|mailto:|tel:)/i.test(href)) return isDownloadUrl(href);
+        if (!/^(javascript:|#|mailto:|tel:)/i.test(href)) return isDownloadUrl(href) || hasDownloadText(el);
       }
       const text = elementText(el);
       if (!DOWNLOAD_TEXT.some((k) => text.indexOf(k) !== -1)) return false;
@@ -811,14 +818,21 @@
       }
     }
     function neutralize(el) {
-      if (!el || el.dataset && el.dataset.sfBlocked || isUnblocked()) return;
+      if (!el || isUnblocked()) return;
+      if (el.dataset && el.dataset.sfBlocked) {
+        try {
+          if (el.tagName === "A" && el.hasAttribute && el.hasAttribute("href")) el.removeAttribute("href");
+        } catch (e) {
+        }
+        return;
+      }
       if (isSfUiElement(el)) return;
       if (el.tagName === "A") {
         const href = el.getAttribute("href");
         if (!href || /^(mailto:|tel:)/i.test(href)) return;
         if (/^(javascript:|#)/i.test(href)) {
           if (!isDownloadEntry(el)) return;
-        } else if (!isDownloadUrl(href)) {
+        } else if (!isDownloadUrl(href) && !isDownloadEntry(el)) {
           return;
         }
       } else {
@@ -2892,6 +2906,19 @@
         if (env.isUnblocked()) return;
         let touched = false;
         muts.forEach(function(m) {
+          if (m && m.type === "attributes") {
+            if (env.isNextAllowed && env.isNextAllowed()) return;
+            const target = m.target;
+            if (target && target.nodeType === 1 && m.attributeName === "href" && target.hasAttribute && target.hasAttribute("href")) {
+              try {
+                if (target.dataset && target.dataset.sfBlocked || env.isDownloadEntry && env.isDownloadEntry(target)) {
+                  env.neutralize(target);
+                }
+              } catch (e) {
+              }
+            }
+            return;
+          }
           if (!m.addedNodes) return;
           m.addedNodes.forEach(function(n) {
             if (n.nodeType === 1) {
@@ -2906,7 +2933,7 @@
         });
         if (touched) env.scheduleHarvestPayloads(500, false);
       });
-      observer.observe(env.doc.documentElement, { childList: true, subtree: true });
+      observer.observe(env.doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["href"] });
     }
     function startDiscovery() {
       env.probeHiddenDownloadResolvers();
@@ -3229,6 +3256,18 @@
     function byId(id) {
       return env.native.byId(id);
     }
+    function dismissHint() {
+      const h = byId("sf-hint");
+      if (!h) return;
+      try {
+        env.native.rm(h);
+      } catch (e) {
+        try {
+          h.remove();
+        } catch (e2) {
+        }
+      }
+    }
     function mainActions(card, result) {
       const base = env.actionsFor(card, result) || {};
       base.continue = function() {
@@ -3306,6 +3345,7 @@
       keepAliveObserver = null;
     }
     function showDanger(result) {
+      dismissHint();
       if (env.acknowledged()) return false;
       const existing = byId("sf-overlay");
       if (existing) {
@@ -3399,6 +3439,7 @@
       mount.bind(overlay, ccActions);
     }
     function showBanner(result) {
+      dismissHint();
       if (byId("sf-banner")) return false;
       let banner = null;
       try {
@@ -3444,6 +3485,7 @@
       }
     }
     function showWarnHint(result) {
+      if (byId("sf-overlay") || byId("sf-banner")) return false;
       if (byId("sf-hint")) return false;
       let hint = null;
       try {
@@ -4814,12 +4856,16 @@
         if (timer) clearTimeout(timer);
       }
     }
-    async function enrichDeepAsync(settings, chained, data, gen) {
-      if (gen != null && gen !== runGen) return;
-      if (!settings || !settings.enabledGlobal) return;
+    async function enrichDeepAsync(settings, data, gen, budgetLeft) {
+      if (gen != null && gen !== runGen) return false;
+      if (!settings || !settings.enabledGlobal) return false;
+      const _left = typeof budgetLeft === "function" ? budgetLeft : function() {
+        return 5e3;
+      };
+      if (_left() <= 0) return false;
       let changed = false;
-      const seen = data._seen || new Set(data.links.map((l) => l.href));
-      const txtHrefs = data.links.map((l) => l.href).filter((h) => TXT_EXT_RE.test(h || "")).filter((h) => {
+      const seen = data._seen || new Set((data.links || []).map((l) => l.href));
+      const txtHrefs = (data.links || []).map((l) => l.href).filter((h) => TXT_EXT_RE.test(h || "")).filter((h) => {
         try {
           return new URL(h, location.href).hostname === location.hostname;
         } catch (e) {
@@ -4827,6 +4873,8 @@
         }
       }).slice(0, 3);
       for (const href of txtHrefs) {
+        const _rem = _left();
+        if (_rem <= 0) break;
         try {
           const ctrl = new AbortController();
           const timer = setTimeout(() => {
@@ -4834,11 +4882,12 @@
               ctrl.abort();
             } catch (e) {
             }
-          }, 5e3);
+          }, Math.min(5e3, Math.max(50, _rem)));
           const rr = await fetch(href, { cache: "no-store", signal: ctrl.signal });
           clearTimeout(timer);
           if (!rr.ok) continue;
           const txt = await rr.text();
+          if (gen != null && gen !== runGen || _left() <= 0) return changed;
           DLINK_URL_RE.lastIndex = 0;
           const localSeen = /* @__PURE__ */ new Set();
           let m2;
@@ -4854,36 +4903,40 @@
         } catch (e) {
         }
       }
-      try {
-        if (typeof SF_RESOLVER !== "undefined" && SF_RESOLVER.resolve) {
-          const pageUrl = location.href;
-          const initialData = {
-            inlineScripts: (data.scripts || []).map((t) => ({ text: t })),
-            metaRefreshUrls: data.metaRefreshUrls || [],
-            iframeSrcs: data.iframeSrcs || [],
-            links: data.links,
-            pageText: (data.html || "").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")
-          };
-          const graph = await SF_RESOLVER.resolve(pageUrl, initialData, {
-            maxDepth: 3,
-            maxTotalResources: 20,
-            perResourceTimeout: 2e3,
-            totalTimeout: 5e3,
-            maxRedirects: 5,
-            maxTxtRecursion: 2
-          });
-          for (const d of graph.downloadLinks || []) {
-            const href = d.href;
-            if (href && !seen.has(href)) {
-              seen.add(href);
-              data.links.push({ href, text: d.text || "(.txt 内嵌)" });
-              changed = true;
+      const _rem2 = _left();
+      if (_rem2 > 0) {
+        try {
+          if (typeof SF_RESOLVER !== "undefined" && SF_RESOLVER.resolve) {
+            const pageUrl = location.href;
+            const initialData = {
+              inlineScripts: (data.scripts || []).map((t) => ({ text: t })),
+              metaRefreshUrls: data.metaRefreshUrls || [],
+              iframeSrcs: data.iframeSrcs || [],
+              links: data.links,
+              pageText: (data.html || "").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")
+            };
+            const graph = await SF_RESOLVER.resolve(pageUrl, initialData, {
+              maxDepth: 3,
+              maxTotalResources: 20,
+              perResourceTimeout: Math.min(2e3, Math.max(100, _rem2)),
+              totalTimeout: Math.min(5e3, Math.max(100, _rem2)),
+              maxRedirects: 5,
+              maxTxtRecursion: 2
+            });
+            if (gen != null && gen !== runGen || _left() <= 0) return changed;
+            for (const d of graph.downloadLinks || []) {
+              const href = d.href;
+              if (href && !seen.has(href)) {
+                seen.add(href);
+                data.links.push({ href, text: d.text || "(.txt 内嵌)" });
+                changed = true;
+              }
             }
           }
+        } catch (e) {
         }
-      } catch (e) {
       }
-      if (changed) analyzeAndAct(settings, chained, data, gen);
+      return changed;
     }
     function extractIcp() {
       return _COLLECT ? _COLLECT.extractIcp() : { hasIcpNumber: false, hasGovIcp: false, hasBeianLink: false, icpNumber: null };
@@ -5969,17 +6022,18 @@
       try {
         const data = collectCore();
         const budgetLeft = () => Math.max(0, JUDGE_BUDGET_MS - (Date.now() - _runT0));
+        const deepJob = enrichDeepAsync(settings, data, _gen, budgetLeft).catch(() => false);
         await waitPageSettled(Math.min(2800, budgetLeft()));
         if (_gen !== runGen) return;
-        await collectCriticalEnrichments(settings, data, budgetLeft(), function onLateIcp() {
+        const critJob = collectCriticalEnrichments(settings, data, budgetLeft(), function onLateIcp() {
           if (_gen !== runGen) return;
-          try {
-            const _hint = NATIVE.byId("sf-hint");
-            if (_hint) closeEl(_hint);
-          } catch (e) {
-          }
           analyzeAndAct(settings, chained, data, _gen);
         });
+        await Promise.race([
+          Promise.all([critJob.catch(() => {
+          }), deepJob]),
+          new Promise((resolve) => setTimeout(resolve, budgetLeft()))
+        ]);
         if (_gen !== runGen) return;
         await Promise.race([
           _ensureBlockedHostsLoaded(),
@@ -5988,7 +6042,6 @@
         if (_gen !== runGen) return;
         data._judged = true;
         analyzeAndAct(settings, chained, data, _gen);
-        enrichDeepAsync(settings, chained, data, _gen);
       } catch (e) {
         if (_gen === runGen) reportVerdict("safe");
       }

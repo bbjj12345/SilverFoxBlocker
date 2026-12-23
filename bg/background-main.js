@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：3.21.16
+ *    版本：3.22.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -5353,6 +5353,8 @@ var SFBundleBackground = (() => {
 
   // src/domain/stats/record.js
   var DEDUPE_MS = 15e3;
+  var UPGRADE_DEDUPE_MS = 6e4;
+  var LEVEL_RANK = { safe: 0, unknown: 0, official: 0, warn: 1, danger: 2 };
   var RECENT_MAX = 30;
   var SUSPICIOUS_MAX = 50;
   var BLOCKED_TAB_TTL = 24 * 60 * 60 * 1e3;
@@ -5369,6 +5371,18 @@ var SFBundleBackground = (() => {
     if (tabId == null) return -1;
     for (let i = list.length - 1; i >= 0; i--) {
       if (list[i] && list[i].tabId === tabId && now - list[i].time < DEDUPE_MS) return i;
+    }
+    return -1;
+  }
+  function upgradeIndex(list, host, tabId, newRank, now) {
+    if (tabId == null || !host) return -1;
+    const h = String(host).toLowerCase();
+    for (let i = list.length - 1; i >= 0; i--) {
+      const x = list[i];
+      if (!x || x.tabId !== tabId) continue;
+      if (String(x.hostname || "").toLowerCase() !== h) continue;
+      if (now - x.time >= UPGRADE_DEDUPE_MS) continue;
+      if ((LEVEL_RANK[x.level] || 0) < newRank) return i;
     }
     return -1;
   }
@@ -5389,8 +5403,12 @@ var SFBundleBackground = (() => {
     const host = input.host;
     const idx = sameTabIndex(s.recent, tabId, now);
     const entry = entryOf(host, input.score, level, now, tabId);
+    const upIdx = idx < 0 ? upgradeIndex(s.recent, host, tabId, LEVEL_RANK[level] || 0, now) : -1;
     if (idx >= 0) s.recent[idx] = entry;
-    else s.recent.unshift(entry);
+    else if (upIdx >= 0) {
+      s.recent.splice(upIdx, 1);
+      s.recent.unshift(entry);
+    } else s.recent.unshift(entry);
     s.recent = s.recent.slice(0, RECENT_MAX);
     if (level === "danger") {
       const blockedTabs = s.blockedTabs;
@@ -5885,7 +5903,7 @@ var SFBundleBackground = (() => {
     autoDownloadGuard: true,
     // ★ 2026-11-23：拦截/询问下载时是否附一行「IDM/迅雷 可能已接管」的静态提示（内容脚本读取）。
     dlManagerNotice: true,
-    // ★ 2026-11-23：运行时取链探测（解析器跟随）。已判危页面上，用一个不激活的后台标签页
+    // ★ 2026-11-23：运行时取链探测（解析器跟随）。已判危页面上，后台只读 fetch 跟随（2026-12-23 起不再开后台标签页）
     //   重跑该页自己的同源跳转端点，看载荷最终落在哪个域名。这是唯一会主动开标签页的行为，
     //   因此给一个显式开关（默认开，内容脚本与后台各判一次）。
     resolverFollow: true,
@@ -7792,22 +7810,21 @@ var SFBundleBackground = (() => {
   var RESOLVER_TIMEOUT_MS = 5e3;
   var RESOLVER_DEDUPE_MS = 60 * 1e3;
   function createResolverFollow(env) {
-    const tabs = env.tabs;
     const webRequest = env.webRequest;
     const now = env.now || function() {
       return Date.now();
     };
-    const schedule = env.setTimeout;
-    const unschedule = env.clearTimeout;
     const settingsPeek = env.settingsPeek || function() {
       return null;
     };
     const parseHost = env.parseHost;
     const regDomain = env.regDomain;
-    const classifyLink = env.classifyLink;
     const learn = env.learn;
     const notifyTab = env.notifyTab;
     const redirectLearnCandidate2 = env.redirectLearnCandidate;
+    const resolveByFetch = env.resolveByFetch || function() {
+      return Promise.resolve("");
+    };
     const log = env.log || function() {
     };
     const probes = /* @__PURE__ */ new Map();
@@ -7819,40 +7836,36 @@ var SFBundleBackground = (() => {
         return "";
       }
     }
-    function end(tabId, hitHost, hitUrl, reason) {
-      const p = probes.get(tabId);
-      if (!p) return false;
-      probes.delete(tabId);
-      try {
-        unschedule(p.timer);
-      } catch (e) {
-      }
-      try {
-        tabs.remove(tabId);
-      } catch (e) {
-      }
-      if (hitHost && isSameSite(hitHost, p.fromReg, regOf)) {
-        log("[resolver] 同域命中已忽略：" + hitHost + "（起点 " + p.url + "，" + (reason || "") + "）");
+    function end() {
+      return false;
+    }
+    function isProbe() {
+      return false;
+    }
+    function recordResult(abs, fromHost, fromReg, srcTabId, rawHit) {
+      let hitHost = String(rawHit || "").toLowerCase();
+      let hitUrl = hitHost ? "https://" + hitHost + "/" : "";
+      if (hitHost && isSameSite(hitHost, fromReg, regOf)) {
+        log("[resolver] 同域命中已忽略：" + hitHost + "（起点 " + abs + "，fetch）");
         hitHost = "";
         hitUrl = "";
-        reason = (reason ? reason + "+" : "") + "same-site";
       }
-      if (hitHost) {
+      if (!hitHost) {
+        log("[resolver] 未命中/超时（fetch）：" + abs);
+        return false;
+      }
+      try {
+        learn(hitHost, { filename: "", from: fromHost, via: "resolver" });
+      } catch (e) {
+      }
+      if (srcTabId != null) {
         try {
-          learn(hitHost, { filename: "", from: p.fromHost, via: "resolver" });
+          notifyTab(srcTabId, { type: "sf-resolver-hit", host: hitHost, url: hitUrl || "", from: fromHost });
         } catch (e) {
         }
-        if (p.srcTabId != null) {
-          try {
-            notifyTab(p.srcTabId, { type: "sf-resolver-hit", host: hitHost, url: hitUrl || "", from: p.fromHost });
-          } catch (e) {
-          }
-        }
-        log("[resolver] 命中 " + hitHost + "（" + reason + "），来源 " + p.url);
-      } else {
-        log("[resolver] 未命中/超时（" + reason + "）：" + p.url);
       }
-      return !!hitHost;
+      log("[resolver] 命中 " + hitHost + "（fetch），来源 " + abs);
+      return true;
     }
     function follow(url, srcTabId) {
       try {
@@ -7877,75 +7890,32 @@ var SFBundleBackground = (() => {
       const fromHost = parseHost(abs);
       const fromReg = regOf(fromHost);
       if (!fromHost || !fromReg) return { ok: false, reason: "bad-host" };
+      const src = srcTabId == null ? null : srcTabId;
       try {
-        tabs.create({ url: "about:blank", active: false }, function(tab) {
-          const err = env.runtime && env.runtime.lastError;
-          if (err || !tab || tab.id == null) return;
-          const tabId = tab.id;
-          const probe = {
-            fromHost,
-            fromReg,
-            url: abs,
-            started: now(),
-            srcTabId: srcTabId == null ? null : srcTabId,
-            timer: null,
-            seen: 0
-          };
-          probe.timer = schedule(function() {
-            end(tabId, "", "", "timeout");
-          }, RESOLVER_TIMEOUT_MS);
-          probes.set(tabId, probe);
-          log("[resolver] 开始探测（tab " + tabId + "）：" + abs);
+        Promise.resolve(resolveByFetch(abs)).then(function(rawHit) {
           try {
-            tabs.update(tabId, { url: abs }, function() {
-              void (env.runtime && env.runtime.lastError);
-            });
+            recordResult(abs, fromHost, fromReg, src, rawHit);
           } catch (e) {
-            end(tabId, "", "", "update-failed");
           }
+        }).catch(function() {
+          log("[resolver] 未命中/超时（fetch 异常）：" + abs);
         });
       } catch (e) {
-        return { ok: false, reason: "create-failed" };
+        return { ok: false, reason: "fetch-failed" };
       }
-      return { ok: true, started: true };
+      return { ok: true, started: true, via: "fetch" };
     }
     function install() {
       try {
-        if (webRequest && webRequest.onBeforeRequest) {
-          webRequest.onBeforeRequest.addListener(function(d) {
-            const p = probes.get(d.tabId);
-            if (!p || !d.url) return;
-            p.seen = (p.seen || 0) + 1;
-            if (p.seen <= 12) log("[resolver] 观察 #" + p.seen + " " + d.type + " " + d.url);
-            const h = parseHost(d.url);
-            if (!h) return;
-            const reg = regOf(h);
-            if (!reg) return;
-            if (d.type === "main_frame") {
-              if (reg !== p.fromReg) end(d.tabId, h, d.url, "main_frame");
-              return;
-            }
-            if (reg !== p.fromReg && looksLikePayload(d.url, classifyLink)) {
-              end(d.tabId, h, d.url, "subresource");
-            }
-          }, { urls: ["<all_urls>"], types: ["main_frame", "xmlhttprequest", "other", "script"] }, []);
-        }
-      } catch (e) {
-      }
-      try {
         if (webRequest && webRequest.onBeforeRedirect) {
           webRequest.onBeforeRedirect.addListener(function(d) {
-            const p = probes.get(d.tabId);
-            if (p && d.redirectUrl) {
-              const h = parseHost(d.redirectUrl);
-              const reg = regOf(h);
-              log("[resolver] 跳转 " + d.url + " → " + d.redirectUrl + "（" + d.statusCode + "）");
-              if (!h || !reg) return;
-              if (reg !== p.fromReg) end(d.tabId, h, d.redirectUrl, "before-redirect");
-              return;
-            }
             if (!redirectLearnCandidate2) return;
-            const c = redirectLearnCandidate2(d);
+            let c = null;
+            try {
+              c = redirectLearnCandidate2(d);
+            } catch (e) {
+              c = null;
+            }
             if (!c) return;
             log("[dl-learn] 302 提前学习 " + c.url + " → " + c.redirectUrl);
             try {
@@ -7956,37 +7926,6 @@ var SFBundleBackground = (() => {
         }
       } catch (e) {
       }
-      try {
-        if (tabs && tabs.onUpdated) {
-          tabs.onUpdated.addListener(function(tabId, info) {
-            const p = probes.get(tabId);
-            if (!p) return;
-            const u = String(info && info.url || "");
-            if (!u) return;
-            const h = parseHost(u);
-            const reg = regOf(h);
-            if (h && reg && reg !== p.fromReg) end(tabId, h, u, "tab-updated");
-          });
-        }
-      } catch (e) {
-      }
-      try {
-        if (tabs && tabs.onRemoved) {
-          tabs.onRemoved.addListener(function(tabId) {
-            const p = probes.get(tabId);
-            if (!p) return;
-            try {
-              unschedule(p.timer);
-            } catch (e) {
-            }
-            probes.delete(tabId);
-          });
-        }
-      } catch (e) {
-      }
-    }
-    function isProbe(tabId) {
-      return probes.has(tabId);
     }
     return {
       follow,

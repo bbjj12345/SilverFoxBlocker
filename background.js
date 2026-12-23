@@ -1581,7 +1581,9 @@ const DL_BL = (function () {
     learnLog: log.learnLog,
     learn: learner.learn,
     add: learner.add,
-    learnPayloadHosts: sniffer.learnPayloadHosts
+    learnPayloadHosts: sniffer.learnPayloadHosts,
+    // ★ 2026-12-23：解析器跟随改为后台只读 fetch（不发标签页导航，避免 302 到附件时被 IDM 截走成真下载）
+    resolveByFetch: follow.resolve
   };
 })();
 
@@ -1646,7 +1648,8 @@ try {
 // ===== 5.20 解析器跟随 → src/app/resolver/ =====
 // 原先这里 198 行：两个 Map、收网逻辑、四个 webRequest/tabs 观察器、followResolver 本体。
 // 现在：纯判定（子请求像不像下载物 / 是否同站）在 src/domain/resolver/，
-//   编排（开隐身标签、观察、入库、通知）在 src/app/resolver/follow.js。
+//   编排（跟随、入库、通知）在 src/app/resolver/follow.js。
+// ★ 2026-12-23：不再开隐身探测标签页（导航到 302 端点会被 IDM 截胡成真下载），改后台只读 fetch 跟随。
 // install() 必须在本文件顶层**同步**调用：MV3 要求事件监听器在第一轮事件循环里挂好。
 // 旧实现原文见 .bak/20261202_2325_step5_20_resolver_rescue/background.js 1560-1757 行。
 const RESOLVER_FOLLOW = BG.RESOLVER.createResolverFollow({
@@ -1665,6 +1668,8 @@ const RESOLVER_FOLLOW = BG.RESOLVER.createResolverFollow({
   notifyTab: safeTabMsg,
   // 同样是后装配的壳，必须延迟到调用时求值
   redirectLearnCandidate: function (d) { return _dlRedirectLearnCandidate(d); },
+  // ★ 2026-12-23：后台只读 fetch 跟随（不创建标签页、不触发浏览器下载栈）
+  resolveByFetch: DL_BL.resolveByFetch,
   log: function (m) { try { console.log(m); } catch (e) {} }
 });
 RESOLVER_FOLLOW.install();

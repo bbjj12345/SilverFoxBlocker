@@ -2,9 +2,9 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.21.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.22.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
-**检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 38 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
+**检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 39 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
 **无需账号、无遥测、无广告**：不保存、不上传浏览历史（只在评分时读当前这一页的 URL 与 DOM），不注入参数，不加载任何远程代码。会联网的部分只有查询与取名单，且只发**域名或 URL**，绝不发页面正文、Cookie、表单内容或任何标识符——完整清单见《[网络请求清单](#-网络请求清单)》。
 
@@ -21,7 +21,27 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.21.16**，以 `m
 
 ---
 
-## 🆕 本次更新（v3.21.16）：临时对象存储桶检测、名单治理与样本校准 / Temporary object-storage bucket signal, blocklist governance and calibration
+## 🆕 本次更新（v3.22.16）：内置名单扩容：ICP 豁免、假备案号黑名单、品牌官网与关键词 / Expanded built-in lists: ICP exemptions, fake filing blocklist, brand domains and keywords
+
+**中文**
+
+- **ICP 豁免名单（249 条）**：新增 `src/data/icp-exemptions.js` 的 `ICP_EXEMPT_DOMAINS`，覆盖境外站点、政府 / 教育 / 科研后缀，以及不需要中国 ICP 备案的非中国品牌官方域（如 `google.cn`、`autodesk.com.cn`、`7-zip.cn`、`msn.cn`）。作用域**只跳过「缺备案号」这一条**（`detIcpMissing`），域名仿冒、载荷、话术等其余维度照常运行。
+- **占位假备案号黑名单（124 条）**：覆盖 31 个省级行政区 × `ICP备` / `ICP证` × `10000000号` / `10000000号-1` 两种模板。新增第 **39** 个评分维度「**假备案号（占位黑名单）**」（权重 30）：精确命中即单独计分，且该号码不再算作有效备案号（`.cn` 站点缺备案的 18 分仍照常判，合计 48 分 / 可视线）；权威备案库确认确有备案时不判；全零号码仍归「备案号格式可疑」维度，不重复计分。
+- **品牌官网与关键词扩容**：白名单目录补入 44 个官方域名（`OFFICIAL_DOMAINS` 1506 → 1550）；品牌词表补入 336 个关键词与拼音（`BRAND_KEYWORDS` 338 → 674），覆盖浏览器、输入法、办公、影音、网盘、AI、模拟器、加速器等品牌。补入后对撞上常用英文词的新词（`rising`、`suning`、`dingding`、`blender` 等）补充 typo / 变体停用词与「通用缩写仅裸域豁免」护栏（`tim`/`tgp`），常用英文词不做拼接式误判。
+- **其余名单核对**：UGC 平台白名单（`TRUSTED_PLATFORMS`，50 条，含既有 44 条）、可信下载平台（`TRUSTED_DOWNLOAD_HOSTS`，40 条，含既有 37 条）、品牌 TLD（6 个）与完全信任后缀（5 个）均已覆盖且作用域不变（分别只跳仿冒 / 只降权 / 整站跳过）。
+- **测试与门槛**：新增 `tools/test-icp-lists.js`（60 项，锁名单齐全、豁免作用域、假备案号四态、品牌迁移代表性条目）；Chromium 线门禁 **117/117**（FireFox 线同步后 **80/80**）。**不新增权限、不新增第三方、不新增网络请求、不新增上送字段、不新增本地存储**；仅随包内置数据与本地评分维度变化。
+- 版本号同步到 **v3.22.16**。
+
+**English**
+
+- **ICP exemption list (249 entries)**: adds `ICP_EXEMPT_DOMAINS` in `src/data/icp-exemptions.js`, covering overseas sites, government / education / research suffixes and official domains of non-Chinese brands that need no mainland ICP filing (e.g. `google.cn`, `autodesk.com.cn`, `7-zip.cn`, `msn.cn`). Its scope is **only the "missing ICP filing" check** (`detIcpMissing`); impersonation, payload and wording signals still run as before.
+- **Placeholder fake-ICP blocklist (124 entries)**: 31 provinces × `ICP备` / `ICP证` × both `10000000号` / `10000000号-1` templates. Adds the **39th** scoring dimension, **"Fake ICP filing number (placeholder)"** (weight 30): an exact hit scores on its own and the number no longer counts as a valid filing (a .cn site still gets the 18-point missing-filing score, 48 total / visible); it is not flagged when the authoritative registry confirms a real filing; all-zero numbers stay under the "suspicious ICP format" dimension without double scoring.
+- **More official domains and keywords**: 44 official domains join the whitelist catalog (`OFFICIAL_DOMAINS` 1506 → 1550); 336 keywords and pinyin readings join the brand table (`BRAND_KEYWORDS` 338 → 674), covering browsers, input methods, office suites, media, netdisks, AI, emulators and game boosters. For new words colliding with common English words (`rising`, `suning`, `dingding`, `blender` and others), typo / variant stopwords and the "generic abbreviation bare-domain only" guard (`tim`/`tgp`) are filled in; common English words are no longer flagged as concatenation variants.
+- **Other lists checked**: the UGC platform allowlist (`TRUSTED_PLATFORMS`, 50 entries, including the existing 44), trusted download hosts (`TRUSTED_DOWNLOAD_HOSTS`, 40 entries, including the existing 37), brand TLDs (6) and fully trusted suffixes (5) are all covered with unchanged scopes (skip impersonation only / downweight only / skip the whole site respectively).
+- **Tests and gates**: new `tools/test-icp-lists.js` (60 checks) locks list completeness, exemption scope, the fake-ICP states and representative migrated brands; Chromium gates **117/117** (FireFox **80/80** after sync). **No new permissions, no new third parties, no new network requests, no new uploaded fields, no new local storage**; bundled data and one local scoring signal only.
+- Version bumped to **v3.22.16**.
+
+## 🕘 上一版（v3.21.16）：临时对象存储桶检测、名单治理与样本校准 / Temporary object-storage bucket signal, blocklist governance and calibration
 
 **中文**
 
@@ -260,7 +280,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 - **下载器接管提示（静态）**：拦截 / 询问下载时附带一行「若你装了 IDM / 迅雷，它可能在点击瞬间就接管了链接」的说明（设置页可关）。这是**条件式提示而非检测结果**——扩展无法枚举其它扩展或原生进程，因此不会出现「已检测到 IDM」这种假判断。
 - **跳转链污染追踪**：危险站跳转到新域名后，仍能识别并拦截下游下载。
 - **下载发现层**：递归解析内联脚本里的直链、`.txt` 里藏的真实地址、meta refresh 目标、iframe 嵌套资源，弥补「只有指定 URL 才拦得住」的短板。
-- **解析器跟随（「运行时取链」，2026-11-20）**：对**已判危且下载入口已被禁用**的页面，用一个**不激活的后台标签页**重跑它自己的「同源跳转端点」（`/go/`、`download.php?id=…` 这类把真载荷藏在 302 里的地址），把最终落点的载荷域写进本机自动学习黑名单。每页最多 2 个、5 秒超时、同一地址 1 分钟去重；只读请求 URL，不阻断也不改写（`webRequest` 的非阻塞用法），不新增任何第三方请求。可在「设置 → 拦截行为 → 运行时取链探测」关闭（默认开）。
+- **解析器跟随（「运行时取链」，2026-11-20；2026-12-23 改版）**：对**已判危且下载入口已被禁用**的页面，在后台以**只读 fetch 请求**跟随它自己的「同源跳转端点」（`/go/`、`download.php?id=…` 这类把真载荷藏在 302 里的地址），把最终落点的载荷域写进本机自动学习黑名单。**不打开标签页、不导航、不触发浏览器下载栈**（避免 302 到附件时被 IDM 等下载器截胡成真下载）；每页最多 2 个、6 秒超时、同一地址 1 分钟去重；不阻断也不改写，不新增任何第三方请求。可在「设置 → 拦截行为 → 运行时取链探测」关闭（默认开）。
 - **载荷地址静态嗅探（2026-11-24）**：危险页的「下载」按钮常常**直接**指向第三方对象存储上的安装包（例：`https://qqqqwwee8899.tos-cn-beijing.volces.com/124322281030_setup.zip` 写在 `<a href>` 里，hover 就能看到），但因为没人点，`downloads.onCreated` 从不触发，「自动学习」也就学不到。现在页面判危后会**静态**扫一遍 DOM（被禁用的入口原地址 `data-sf-original-href`、全部 `href` / `data-*`、内联 `<script>` 里的绝对 URL、`meta refresh`），只收载荷扩展名与 `/download`、`/dsluc` 这类分发页地址；**只读页面、不发请求**。共享对象存储（火山 TOS / 阿里 OSS / 腾讯 COS / 七牛 / 又拍…）只记到**桶级**（`桶.区域.平台`），绝不已平台注册域记账 —— 否则会把整个对象存储（含大量正常文件）一起拦掉。
 - **智能免误拦**：官方 / 搜索引擎 / 可信分发（GitHub、网盘等）白名单；`file://`、浏览器内部页、localhost 自动跳过。
 
@@ -535,7 +555,7 @@ SilverFoxBlocker/
 | `webNavigation` | 顶层框架 `onCommitted`：页面开始加载即进入「检测中」，并把「危险页 → 新域名」串成跳转链 | 银狐常见「落地页再跳一次才下载」，只有导航时序能追上；DOM 就绪后才判会漏掉瞬间自动下载 | 快速自动下载漏拦、跳转链断裂 | 否（只读导航事件时序） |
 | `notifications` | 高风险站点 / 下载被拦时发系统原生通知 | 页面被立刻关掉、或命中发生在后台标签页时，页面内横幅你看不到 | 只在页面里提示 | 否（内容本机生成） |
 | `alarms` | ① 四组每日更新任务（OpenPhish / PhishDestroy / HaGeZi / 两份 AdBlock 格式名单共用一组），覆盖 **5 份**社区名单；② 「自动更新」云端名单的 24 小时同步；③ 「立即更新」一次性任务 | MV3 不允许常驻定时器，`setInterval` 在 SW 回收后失效 | 社区名单与云端名单都只能手动刷新 | 否 |
-| `webRequest` | **只读、非阻塞**监听本扩展自己开的「取链探测」后台标签页（`onBeforeRequest` 观察），看同源跳转端点最终落到哪个域名；**不阻断、不改写、不注入请求头**，因此不需要 `webRequestBlocking` | `webNavigation` 只给顶层导航，拿不到解析器自己发出的 XHR / fetch；同源端点后面的载荷域只能靠请求本身看见 | 「运行时取链」维度失效 | 否（不发往任何第三方，探测的是该页自己的地址） |
+| `webRequest` | **只读、非阻塞**监听真实导航的 302 跳转（`onBeforeRedirect`）做被动提前学习；**不阻断、不改写、不注入请求头**，因此不需要 `webRequestBlocking`；不再打开探测标签页 | `webNavigation` 只给顶层导航，看不到解析器跳转后的真实目标；同源端点后面的载荷域只能靠请求本身看见 | 「运行时取链」维度失效 | 否（不发往任何第三方） |
 | `host_permissions: <all_urls>` | ① 内容脚本在 `document_start` 注入所有 http(s) 页面做实时检测与下载拦截；② 后台请求 RDAP / ICP / 情报源 / 名单 CDN / 工具官网；③ 扩展页面直接读名单镜像（Gitee raw 不带 CORS 头也能读） | 投放站每天换域名，无法预先枚举主机；要把「任意站点」都纳入检测，只能申请全站主机权限 | 只能对固定站点生效，等于没有防护 | 请求目标由代码里的固定清单决定（见下一节），该权限本身不产生任何请求 |
 | `web_accessible_resources` | 页面内浮层加载打包字体 `fonts/SmileySans-Oblique.woff2`；「关于」页读 `sponsors.json` | 浮层渲染在第三方页面里，字体文件必须允许该页面请求 | 浮层回退系统字体，功能不受影响 | 否（只是把打包内静态文件暴露给页面，不含用户数据） |
 | `content_security_policy` | `script-src 'self'`、`object-src 'self'`；`connect-src 'self' https:` | 前者保证「不执行远程代码」由浏览器强制；后者是连接 HTTPS 接口所必需，**没有做域名白名单**，实际目标仍由代码固定清单决定 | —— | 否 |
@@ -552,7 +572,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v3.21.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v3.22.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -591,7 +611,7 @@ SilverFoxBlocker/
 | 1 | `rdap.org` 及各注册局 RDAP | 页面未命中名单、进入评分流程时（用于域名年龄加分） | 注册域名（如 `example.com`，不含路径/参数） |
 | 2 | `uapis.cn` / `cn.apihz.cn`（ICP 备案查询） | 未命中名单，且：页面出现备案号需验真伪 / `.cn` 域名未找到备案号 / **`.cn` 且已检出域名仿冒**（境外域名不查：本来就不需要中国备案） | 域名；可在设置 → 检测维度关闭 |
 | 3 | 当前页面已引用的资源 | 下载发现层解析脚本跳转、`.txt` 藏链、meta refresh、iframe 时 | 无（只在页面上下文内按需读取，不发往作者服务器、不带跨域凭据） |
-| 3b | 该**已判危**页面自己的同源跳转端点（以及它 302 到的新域名） | 页面判危、下载入口被禁用后自动触发；每页 ≤2 个、5 秒超时、1 分钟去重 | 无新增第三方：等价于你自己点一下那个链接；不附带参数、标识或本地数据，只观察最终落点；可在「拦截行为 → 运行时取链探测」关闭 |
+| 3b | 该**已判危**页面自己的同源跳转端点（以及它 302 到的新域名） | 页面判危、下载入口被禁用后自动触发（后台只读 fetch 跟随，**不打开标签页、不导航、不触发下载**）；每页 ≤2 个、6 秒超时、1 分钟去重 | 无新增第三方：请求发往该页自己的地址，不带 Cookie / 登录凭据；不附带参数、标识或本地数据，只读取最终落点；可在「拦截行为 → 运行时取链探测」关闭 |
 
 ### 可选增强（默认关闭）
 
@@ -879,7 +899,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v3.21.16 (`manifest.json` is the source of truth) |
+| Current version | v3.22.16 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 38 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
