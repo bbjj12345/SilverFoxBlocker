@@ -2,9 +2,9 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.20.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.21.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
-**检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 37 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
+**检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 38 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
 **无需账号、无遥测、无广告**：不保存、不上传浏览历史（只在评分时读当前这一页的 URL 与 DOM），不注入参数，不加载任何远程代码。会联网的部分只有查询与取名单，且只发**域名或 URL**，绝不发页面正文、Cookie、表单内容或任何标识符——完整清单见《[网络请求清单](#-网络请求清单)》。
 
@@ -21,7 +21,27 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.20.16**，以 `m
 
 ---
 
-## 🆕 本次更新（v3.20.16）：误报治理 P0–P2 与中档阈值重标定 / False-positive reduction P0–P2 and medium-tier recalibration
+## 🆕 本次更新（v3.21.16）：临时对象存储桶检测、名单治理与样本校准 / Temporary object-storage bucket signal, blocklist governance and calibration
+
+**中文**
+
+- **新增「临时对象存储桶」评分维度（38 维）**：解析页面下载入口（链接 / 脚本 / iframe / meta refresh）中的同源跳转、明文参数与 base64 token；若落点为阿里云 OSS 公开 Endpoint（显式清单：公共云中国 / 海外 / 双栈 / 金融云外网 / 政务云外网 / 无地域属性），按桶名形态（随机串 / 品牌与场景诱饵词，0–8）、对象文件名形态（双扩展名 / 伪装官方包名 / 中文诱饵 / 括号版本堆叠 / 普通载荷，0–8）与页面风险背景（4 / 10）计分。原始上限 26，汇总时受**独立小帽 8**约束；本维度不单独改变页面等级（不把 safe 推成 warn、不把 warn 推成 danger，也不计入组合升级）；已备案可信站跳过，纯资源引用、无风险语境的语义桶、清单外/内网 Endpoint 不计分。**不新增权限、消息、网络请求或上送字段**。
+- **自动学习名单治理**：`via=sniff`（危险页静态嗅探）的低置信条目默认不再触发下载硬拦截，只参与页面评分；同一地址被独立嗅探命中 **2 次**后升格为可硬拦，真实被拦下载 / 解析器 / 302 观察 / token 解码来源仍直接硬拦。共享对象存储桶级条目过期时间改为 **14 天**（普通域名仍 90 天）。设置页「拦截行为」新增独立开关「**自动学习名单：嗅探条目直接硬拦截**」（`dlLearnHardBlock`，默认关；打开恢复旧行为，开关文案说明两种取舍）。
+- **样本验收与量化校准**：新增 34 个负样本 + 24 个正样本的验收脚本（`tools/accept-temp-bucket.js`）与门禁；修复资源类扩展名判定（图片/视频/字体不计，`.js` 仅在有明确下载语境时计）。校准结果：负样本 **0/34** 被本维度推高等级、正样本 Δ≥8 **19/24（79%，门槛 60%）**、边际贡献 **24/24**。
+- **清单外 Endpoint 只诊断计数**：`storage.local.sfOssUnlistedProbe` 仅记录清单外 OSS 风格主机名与 Endpoint（最多 30 条，不含完整 URL / 路径 / query / token），只用于观察清单遗漏，不计分、不拦截、不发请求、不上传。
+- **测试与文档**：新增 `test-dl-governance`、`test-oss-unlisted`、`test-temp-bucket-acceptance` 等门禁；Chromium 线门禁 **114/114**（FireFox 线同步后 **77/77**）。
+- 版本号同步到 **v3.21.16**。**不新增权限、不新增第三方、不新增网络请求、不新增上送字段**；新增本地诊断键 `storage.local.sfOssUnlistedProbe`，设置新增 `dlLearnHardBlock`（默认 `false`）。
+
+**English**
+
+- **New "temporary object-storage bucket" signal (38 signals)**: download entries (links, scripts, iframes, meta refreshes) are resolved locally through same-origin jump endpoints, plaintext parameters and base64 tokens. When the destination is an Alibaba Cloud OSS public endpoint from the explicit list (public China / overseas / dual-stack / finance / government / no-region), it scores bucket-name form (random string / brand-scenario lure words, 0–8), object-key form (double extension / disguised official installer / Chinese lure / bracket-version stacking / ordinary payload, 0–8) and page risk background (4 / 10). The raw cap is 26, reduced by its own **independent cap of 8** at aggregation; it never changes the page verdict on its own (no safe→warn, no warn→danger, excluded from combination escalation). ICP-verified trusted sites skip it; pure asset references, neutral semantic buckets without risk context, and unlisted/internal endpoints do not score. **No new permissions, messages, network requests or uploaded fields.**
+- **Auto-learned blocklist governance**: low-confidence `via=sniff` entries (static scan of a dangerous page) no longer hard-block downloads by default and only contribute to page scoring; an address independently sniffed **twice** is promoted to hard-blockable, while genuinely blocked downloads, resolver / 302 / token-decode sources still hard-block. Shared object-storage bucket entries now expire after **14 days** (ordinary domains stay at 90 days). The Behaviour section gains the switch "**Auto-learned blocklist: hard-block sniffed entries**" (`dlLearnHardBlock`, default off; turning it on restores the old hard-block behaviour, with copy explaining the trade-off).
+- **Acceptance samples and calibration**: added a 34-negative / 24-positive acceptance runner (`tools/accept-temp-bucket.js`) and gate. Resource-extension handling is fixed (images/video/fonts never count; `.js` only with explicit download context). After calibration, **0/34** negatives were raised, **19/24 (79%, threshold 60%)** positives gained ≥8 points, and **24/24** had a marginal contribution.
+- **Unlisted-endpoint diagnostics**: `storage.local.sfOssUnlistedProbe` records unlisted OSS-style hostnames and endpoints only (max 30, no full URL / path / query / token) for observation only — no scoring, blocking, requests or uploads.
+- **Tests and docs**: new gates `test-dl-governance`, `test-oss-unlisted`, `test-temp-bucket-acceptance` and others; Chromium gates **114/114** (FireFox **77/77** after sync).
+- Version bumped to **v3.21.16**. **No new permissions, no new third parties, no new network requests, no new uploaded fields.** New local diagnostics key `storage.local.sfOssUnlistedProbe`; new setting `dlLearnHardBlock` (default `false`).
+
+## 🕘 上一版（v3.20.16）：误报治理 P0–P2 与中档阈值重标定 / False-positive reduction P0–P2 and medium-tier recalibration
 
 **中文**
 
@@ -532,7 +552,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v3.20.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v3.21.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -859,10 +879,10 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v3.20.16 (`manifest.json` is the source of truth) |
+| Current version | v3.21.16 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
-| Detection | 37 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
+| Detection | 38 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
 | Accounts | none — there is nothing to sign in to |
 | Telemetry / analytics / ads | none |
 | Remote code | none; `script-src 'self'` is enforced by the CSP |

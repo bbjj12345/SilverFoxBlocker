@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/analyzer.js（+ src/domain/{lists,engine}、src/kernel、src/i18n/legacy-sfdt）
  *    构建：node build/build.mjs
- *    版本：3.20.16
+ *    版本：3.21.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundle = (() => {
@@ -904,6 +904,547 @@ var SFBundle = (() => {
         _wildListHit(EXTRA_OFFICIAL_WILD, h.replace(WWW_RE, ""))
       )
     );
+  }
+
+  // src/data/oss-endpoints.js
+  var OSS_PUBLIC_ENDPOINTS = [
+    // ── 公共云 · 亚太-中国（外网）──
+    "oss-cn-hangzhou.aliyuncs.com",
+    "oss-cn-shanghai.aliyuncs.com",
+    "oss-cn-wuhan-lr.aliyuncs.com",
+    "oss-cn-qingdao.aliyuncs.com",
+    "oss-cn-beijing.aliyuncs.com",
+    "oss-cn-zhangjiakou.aliyuncs.com",
+    "oss-cn-huhehaote.aliyuncs.com",
+    "oss-cn-wulanchabu.aliyuncs.com",
+    "oss-cn-shenzhen.aliyuncs.com",
+    "oss-cn-heyuan.aliyuncs.com",
+    "oss-cn-guangzhou.aliyuncs.com",
+    "oss-cn-chengdu.aliyuncs.com",
+    "oss-cn-zhongwei.aliyuncs.com",
+    "oss-cn-hongkong.aliyuncs.com",
+    // 无地域属性
+    "oss-rg-china-mainland.aliyuncs.com",
+    // ── 公共云 · 双栈（<region>.oss.aliyuncs.com；无该列的地域不列）──
+    "cn-hangzhou.oss.aliyuncs.com",
+    "cn-shanghai.oss.aliyuncs.com",
+    "cn-qingdao.oss.aliyuncs.com",
+    "cn-beijing.oss.aliyuncs.com",
+    "cn-zhangjiakou.oss.aliyuncs.com",
+    "cn-huhehaote.oss.aliyuncs.com",
+    "cn-wulanchabu.oss.aliyuncs.com",
+    "cn-shenzhen.oss.aliyuncs.com",
+    "cn-heyuan.oss.aliyuncs.com",
+    "cn-guangzhou.oss.aliyuncs.com",
+    "cn-chengdu.oss.aliyuncs.com",
+    "cn-hongkong.oss.aliyuncs.com",
+    // ── 公共云 · 亚太-其他（外网）──
+    "oss-ap-northeast-1.aliyuncs.com",
+    "oss-ap-northeast-2.aliyuncs.com",
+    "oss-ap-southeast-1.aliyuncs.com",
+    "oss-ap-southeast-3.aliyuncs.com",
+    "oss-ap-southeast-5.aliyuncs.com",
+    "oss-ap-southeast-6.aliyuncs.com",
+    "oss-ap-southeast-7.aliyuncs.com",
+    "oss-ap-southeast-8.aliyuncs.com",
+    // ── 公共云 · 欧洲与美洲、中东（外网）──
+    "oss-sa-east-1.aliyuncs.com",
+    "oss-eu-central-1.aliyuncs.com",
+    "oss-eu-west-1.aliyuncs.com",
+    "oss-us-west-1.aliyuncs.com",
+    "oss-us-east-1.aliyuncs.com",
+    "oss-na-south-1.aliyuncs.com",
+    "oss-eu-west-2.aliyuncs.com",
+    "oss-eu-west-3.aliyuncs.com",
+    "oss-me-east-1.aliyuncs.com",
+    // 海外双栈（截图仅 eu-central-1 有）
+    "eu-central-1.oss.aliyuncs.com",
+    // ── 金融云 · 外网 ──
+    "oss-cn-hzfinance.aliyuncs.com",
+    "oss-cn-shanghai-finance-1-pub.aliyuncs.com",
+    "oss-cn-szfinance.aliyuncs.com",
+    "oss-cn-beijing-finance-1-pub.aliyuncs.com",
+    // 金融云双栈
+    "cn-hangzhou-finance.oss.aliyuncs.com",
+    "cn-shanghai-finance.oss.aliyuncs.com",
+    "cn-shenzhen-finance.oss.aliyuncs.com",
+    // ── 政务云 · 外网 ──
+    "oss-cn-north-2-gov-1.aliyuncs.com",
+    "cn-north-2-gov-1.oss.aliyuncs.com"
+  ];
+  var OSS_INTERNAL_ENDPOINTS = [
+    // 公共云 · 中国
+    "oss-cn-hangzhou-internal.aliyuncs.com",
+    "oss-cn-shanghai-internal.aliyuncs.com",
+    "oss-cn-wuhan-lr-internal.aliyuncs.com",
+    "oss-cn-qingdao-internal.aliyuncs.com",
+    "oss-cn-beijing-internal.aliyuncs.com",
+    "oss-cn-zhangjiakou-internal.aliyuncs.com",
+    "oss-cn-huhehaote-internal.aliyuncs.com",
+    "oss-cn-wulanchabu-internal.aliyuncs.com",
+    "oss-cn-shenzhen-internal.aliyuncs.com",
+    "oss-cn-heyuan-internal.aliyuncs.com",
+    "oss-cn-guangzhou-internal.aliyuncs.com",
+    "oss-cn-chengdu-internal.aliyuncs.com",
+    "oss-cn-zhongwei-internal.aliyuncs.com",
+    "oss-cn-hongkong-internal.aliyuncs.com",
+    // 公共云 · 海外
+    "oss-ap-northeast-1-internal.aliyuncs.com",
+    "oss-ap-northeast-2-internal.aliyuncs.com",
+    "oss-ap-southeast-1-internal.aliyuncs.com",
+    "oss-ap-southeast-3-internal.aliyuncs.com",
+    "oss-ap-southeast-5-internal.aliyuncs.com",
+    "oss-ap-southeast-6-internal.aliyuncs.com",
+    "oss-ap-southeast-7-internal.aliyuncs.com",
+    "oss-ap-southeast-8-internal.aliyuncs.com",
+    "oss-sa-east-1-internal.aliyuncs.com",
+    "oss-eu-central-1-internal.aliyuncs.com",
+    "oss-eu-west-1-internal.aliyuncs.com",
+    "oss-eu-west-2-internal.aliyuncs.com",
+    "oss-eu-west-3-internal.aliyuncs.com",
+    "oss-us-west-1-internal.aliyuncs.com",
+    "oss-us-east-1-internal.aliyuncs.com",
+    "oss-na-south-1-internal.aliyuncs.com",
+    "oss-me-east-1-internal.aliyuncs.com",
+    // 金融云 · 外网对应的内网
+    "oss-cn-hzfinance-internal.aliyuncs.com",
+    "oss-cn-shanghai-finance-1-pub-internal.aliyuncs.com",
+    "oss-cn-szfinance-internal.aliyuncs.com",
+    "oss-cn-beijing-finance-1-pub-internal.aliyuncs.com",
+    // 金融云 · 内网环境
+    "oss-cn-hzjbp-a-internal.aliyuncs.com",
+    "oss-cn-hzjbp-b-internal.aliyuncs.com",
+    "oss-cn-shanghai-finance-1-internal.aliyuncs.com",
+    "oss-cn-shenzhen-finance-1-internal.aliyuncs.com",
+    "oss-cn-beijing-finance-1-internal.aliyuncs.com",
+    // 政务云 · 内网
+    "oss-cn-north-2-gov-1-internal.aliyuncs.com"
+  ];
+
+  // src/data/oss-lure-terms.js
+  var OSS_LURE_BRAND_TERMS = [
+    "wechat",
+    "weixin",
+    "wx",
+    "wxwork",
+    "wecom",
+    "dingtalk",
+    "ding",
+    "dingding",
+    "qq",
+    "tencent",
+    "tencentmeeting",
+    "wemeet",
+    "feishu",
+    "lark",
+    "bytedance",
+    "chrome",
+    "google",
+    "edge",
+    "microsoft",
+    "firefox",
+    "mozilla",
+    "360",
+    "huorong",
+    "wps",
+    "office",
+    "kingdee",
+    "yonyou",
+    "erp",
+    "todesk",
+    "sunlogin",
+    "anydesk",
+    "teamviewer",
+    "alipay",
+    "unionpay",
+    "icbc",
+    "ccb",
+    "boc",
+    "abchina",
+    "cmb",
+    "bank",
+    "chrome-update",
+    "wechat-setup"
+  ];
+  var OSS_LURE_ACTION_TERMS = [
+    "update",
+    "upgrade",
+    "setup",
+    "install",
+    "installer",
+    "download",
+    "dl",
+    "client",
+    "driver",
+    "patch",
+    "full",
+    "latest",
+    "new"
+  ];
+  var OSS_LURE_SCENARIO_TERMS = [
+    "invoice",
+    "fapiao",
+    "duizhang",
+    "bill",
+    "statement",
+    "report",
+    "salary",
+    "wage",
+    "bonus",
+    "tax",
+    "subsidy",
+    "notice",
+    "tongzhi",
+    "contract",
+    "resume",
+    "claim",
+    "reimburse",
+    "payment",
+    "finance",
+    "account",
+    "center",
+    "erp",
+    "oa"
+  ];
+
+  // src/domain/engine/temp-bucket.js
+  var WEIGHT_CAP = 26;
+  var MAX_CANDIDATES = 240;
+  var MAX_LINKS = 200;
+  var MAX_SCRIPTS = 30;
+  var MAX_SCRIPT_CHARS = 2e4;
+  var MAX_HTML_CHARS = 3e5;
+  var ENDPOINTS = OSS_PUBLIC_ENDPOINTS.map((s) => String(s).toLowerCase()).sort((a, b) => b.length - a.length);
+  var BRAND_SET = new Set(OSS_LURE_BRAND_TERMS.map((s) => String(s).toLowerCase()));
+  var ACTION_SET = new Set(OSS_LURE_ACTION_TERMS.map((s) => String(s).toLowerCase()));
+  var SCENARIO_SET = new Set(OSS_LURE_SCENARIO_TERMS.map((s) => String(s).toLowerCase()));
+  var BRAND_LONG = OSS_LURE_BRAND_TERMS.filter((s) => String(s).length >= 4).map((s) => String(s).toLowerCase());
+  var ACTION_LONG = OSS_LURE_ACTION_TERMS.filter((s) => String(s).length >= 4).map((s) => String(s).toLowerCase());
+  var PAYLOAD_EXT_RE = /\.(?:exe|msi|msix|scr|com|pif|bat|cmd|vbs|js|hta|lnk|ps1|jar|apk|zip|rar|7z|tar|gz|tgz|iso|img|dmg|pkg|bin)$/i;
+  var DOUBLE_EXT_RE = /\.(?:pdf|docx?|xlsx?|pptx?|txt|jpe?g|png|gif|zip|rar|7z|mp4|apk)\.(?:exe|scr|com|pif|bat|cmd|vbs|js|hta|lnk)$/i;
+  var RESOURCE_EXT_RE = /\.(?:jpe?g|png|gif|webp|svg|ico|css|js|map|mp3|mp4|m4a|ogg|wav|flac|woff2?|ttf|otf|eot)$/i;
+  var CN_CHAR_RE = /[\u4e00-\u9fff]/;
+  var BRACKET_DUP_RE = /[（(【\[]\s*\d+\s*[）)】\]]/;
+  var DL_TEXT_RE = /下载|download|安装|安装包|电脑版|客户端|立即获取/i;
+  var DL_SRC_DL_RE = /download|dl\/|\/dl(?:[/?]|$)|dsluc|dsnw|type=download|action=download|setup|install/i;
+  var DL_PATH_RE = /(?:^|\/)(?:download|downloads|dl|go|goto|jump|redirect|redir|out|link|click|event|transfer)(?:\/|$)|dsluc|dsnw|download\.php|type=download|action=download/i;
+  var GOTO_PATH_RE = /(?:^|\/)(?:go|goto|jump|redirect|redir|out|link|click|event|transfer)(?:\/|$)/i;
+  var GOTO_QUERY_RE = /(?:^|[?&])(?:url|u|target|to|redirect|redir|jump|link|t)=(?:https?%3a|https?:|%2f|\/)/i;
+  function _decodeSafe(s) {
+    try {
+      return decodeURIComponent(String(s || ""));
+    } catch (e) {
+      return String(s || "");
+    }
+  }
+  function _countAlphaNum(s) {
+    let d = 0, l = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 48 && c <= 57) d++;
+      else if (c >= 97 && c <= 122) l++;
+    }
+    return { d, l };
+  }
+  function _bucketPart(host) {
+    const h = String(host || "").toLowerCase().replace(/\.$/, "");
+    if (!h) return null;
+    for (let i = 0; i < ENDPOINTS.length; i++) {
+      const ep = ENDPOINTS[i];
+      if (h.length > ep.length + 1 && h.slice(-(ep.length + 1)) === "." + ep) {
+        const bucket = h.slice(0, -(ep.length + 1));
+        if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)) return null;
+        return { bucket, endpoint: ep, host: h };
+      }
+    }
+    return null;
+  }
+  function _bucketForm(label) {
+    const lab = String(label || "").toLowerCase();
+    if (!lab) return { score: 0, msg: M("TEMP_BUCKET_FORM_04") };
+    const tokens = lab.split("-").filter(Boolean);
+    const brandExact = tokens.some((t) => BRAND_SET.has(t));
+    const brandSub = BRAND_LONG.some((b) => lab.indexOf(b) >= 0);
+    const brandHit2 = brandExact || brandSub;
+    const actionHit = tokens.some((t) => ACTION_SET.has(t)) || ACTION_LONG.some((a) => lab.indexOf(a) >= 0);
+    const scenarioTokens = tokens.filter((t) => SCENARIO_SET.has(t));
+    const scenarioHit = scenarioTokens.length > 0;
+    const yearHit = /(?:19|20)\d{2}/.test(lab);
+    const distinctCue = /* @__PURE__ */ new Set();
+    tokens.forEach((t) => {
+      if (ACTION_SET.has(t) || SCENARIO_SET.has(t)) distinctCue.add(t);
+    });
+    const lure = brandExact || brandSub && (actionHit || scenarioHit) || scenarioHit && (yearHit || actionHit || scenarioTokens.length >= 2) || distinctCue.size >= 2;
+    if (lure) return { score: 8, msg: M("TEMP_BUCKET_FORM_01") };
+    const noYear = lab.replace(/(?:19|20)\d{2}/g, "");
+    const compact = noYear.replace(/-/g, "");
+    const cnt = _countAlphaNum(compact);
+    const hexRun = /[a-f0-9]{8,}/.test(noYear) && /[a-f]/.test(noYear) && /[0-9]/.test(noYear);
+    if (lab.length >= 12 && (cnt.d >= 4 && cnt.l >= 4 || hexRun)) {
+      return { score: 8, msg: M("TEMP_BUCKET_FORM_02") };
+    }
+    if (lab.length >= 8 && lab.length <= 11 && cnt.d >= 2 && cnt.l >= 4) {
+      return { score: 4, msg: M("TEMP_BUCKET_FORM_03") };
+    }
+    return { score: 0, msg: M("TEMP_BUCKET_FORM_04") };
+  }
+  function _keyForm(filename) {
+    const decoded = _decodeSafe(filename || "").toLowerCase();
+    if (!decoded || !PAYLOAD_EXT_RE.test(decoded)) {
+      return { score: 0, msg: M("TEMP_BUCKET_KEY_05") };
+    }
+    if (DOUBLE_EXT_RE.test(decoded)) return { score: 8, msg: M("TEMP_BUCKET_KEY_01") };
+    const tokens = decoded.split(/[^a-z0-9\u4e00-\u9fff]+/).filter(Boolean);
+    const brandHit2 = tokens.some((t) => BRAND_SET.has(t)) || BRAND_LONG.some((b) => decoded.indexOf(b) >= 0);
+    const setupish = /(?:setup|installer|install|update|client|full|portable)/.test(decoded) || /(?:^|[_\-.])v?\d+(?:[._]\d+)+/.test(decoded) || BRACKET_DUP_RE.test(decoded);
+    if (brandHit2 && setupish) return { score: 8, msg: M("TEMP_BUCKET_KEY_02") };
+    if (CN_CHAR_RE.test(decoded)) return { score: 4, msg: M("TEMP_BUCKET_KEY_03") };
+    if (BRACKET_DUP_RE.test(decoded) || /(?:^|[_\-.])v?\d+(?:\.\d+){3,}/.test(decoded)) {
+      return { score: 4, msg: M("TEMP_BUCKET_KEY_04") };
+    }
+    return { score: 0, msg: M("TEMP_BUCKET_KEY_05") };
+  }
+  function _parseHttp(raw, base) {
+    let s = String(raw || "").trim();
+    if (!s) return null;
+    s = s.replace(/&amp;/gi, "&");
+    if (/[\\\u0000-\u001f\u007f]/.test(s) || /\s/.test(s)) return null;
+    let u = null;
+    try {
+      u = new URL(s, base);
+    } catch (e) {
+      return null;
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    try {
+      if (u.username || u.password) return null;
+    } catch (e) {
+      return null;
+    }
+    return u;
+  }
+  var B64_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  function _b64Decode(str) {
+    let s = String(str || "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+    if (!s || s.length < 8 || /[^A-Za-z0-9+/]/.test(s)) return "";
+    let out = "", bits = 0, acc = 0;
+    for (let i = 0; i < s.length; i++) {
+      const v = B64_ALPHA.indexOf(s.charAt(i));
+      if (v < 0) return "";
+      acc = acc << 6 | v;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out += String.fromCharCode(acc >> bits & 255);
+      }
+    }
+    return out;
+  }
+  function _urlsInText(txt, out, cap) {
+    const re = /https?:\/\/[^\s"'<>\\]+/ig;
+    let m, guard = 0;
+    while ((m = re.exec(String(txt || ""))) && guard++ < 200 && out.length < cap) {
+      out.push(m[0].replace(/[.,;]+$/, ""));
+    }
+  }
+  function _isGotoUrl(u) {
+    const p = u.pathname || "";
+    if (GOTO_PATH_RE.test(p)) return true;
+    if (GOTO_QUERY_RE.test(u.search || "")) return true;
+    const h = (u.hash || "").replace(/^#\/?[^?]*\??/, "");
+    if (h && /(?:^|[&])(?:url|u|target|to|redirect|redir|jump|link|t)=/i.test(h)) return true;
+    return false;
+  }
+  function _gotoTargets(u) {
+    const out = [];
+    const add = function(x) {
+      const v = String(x || "").trim();
+      if (!v || out.length >= 8) return;
+      if (out.indexOf(v) === -1) out.push(v);
+    };
+    const scan = function(rawVal) {
+      const v = String(rawVal || "");
+      if (!v || out.length >= 8) return;
+      const dv = _decodeSafe(v);
+      if (/^https?:\/\//i.test(dv)) {
+        add(dv);
+        return;
+      }
+      if (/^https?:\/\//i.test(v)) {
+        add(v);
+        return;
+      }
+      const pieces = v.indexOf(".") >= 0 ? v.split(".") : [v];
+      for (let i = 0; i < pieces.length && out.length < 8; i++) {
+        const p = pieces[i];
+        if (p.length < 12 || p.length > 4096) continue;
+        const txt = _b64Decode(p);
+        if (!txt) continue;
+        _urlsInText(txt, out, 8);
+      }
+    };
+    try {
+      u.searchParams.forEach(function(val) {
+        scan(val);
+      });
+    } catch (e) {
+    }
+    if (u.hash && u.hash.length > 1) {
+      const h = u.hash.replace(/^#\/?[^?]*\??/, "");
+      try {
+        new URLSearchParams(h).forEach(function(val) {
+          scan(val);
+        });
+      } catch (e) {
+      }
+    }
+    return out;
+  }
+  function _extractFromText(text, kind, out, cap) {
+    const s = String(text || "");
+    const reAbs = /https?:\/\/[^\s"'<>\\)\]}]+/ig;
+    let m, guard = 0;
+    while ((m = reAbs.exec(s)) && guard++ < 300 && out.length < cap) {
+      out.push({ raw: m[0].replace(/[.,;]+$/, ""), kind, text: "" });
+    }
+    const reRel = /['"](\/(?:go|goto|jump|redirect|redir|out|link|click|event|transfer|dl|download)(?:\/[^'"\s<>]{0,200})?)['"]/gi;
+    guard = 0;
+    while ((m = reRel.exec(s)) && guard++ < 200 && out.length < cap) {
+      out.push({ raw: m[1], kind, text: "" });
+    }
+  }
+  function _collectCandidates(data) {
+    const out = [];
+    const push = function(raw, kind, text) {
+      if (!raw || out.length >= MAX_CANDIDATES) return;
+      const s = String(raw).trim();
+      if (!s) return;
+      out.push({ raw: s, kind, text: String(text || "") });
+    };
+    const links = data.links || [];
+    for (let i = 0; i < links.length && i < MAX_LINKS; i++) {
+      const l = links[i] || {};
+      push(l.href, "link", l.text || "");
+    }
+    const iframes = data.iframeSrcs || [];
+    for (let i = 0; i < iframes.length && i < 20; i++) push(iframes[i], "iframe", "");
+    const metas = data.metaRefreshUrls || [];
+    for (let i = 0; i < metas.length && i < 20; i++) {
+      const it = metas[i];
+      push(it && typeof it === "object" ? it.url : it, "meta", "");
+    }
+    const scripts = data.scripts || [];
+    const fromScript = [];
+    for (let i = 0; i < scripts.length && i < MAX_SCRIPTS; i++) {
+      _extractFromText(String(scripts[i] || "").slice(0, MAX_SCRIPT_CHARS), "script", fromScript, MAX_CANDIDATES);
+    }
+    fromScript.forEach(function(x) {
+      push(x.raw, x.kind, "");
+    });
+    const html = String(data.html || "").slice(0, MAX_HTML_CHARS);
+    if (html && (/aliyuncs\.com/i.test(html) || /(?:go|goto|jump|redirect|dsluc|dsnw)/i.test(html))) {
+      const fromHtml = [];
+      _extractFromText(html, "html", fromHtml, 120);
+      fromHtml.forEach(function(x) {
+        push(x.raw, x.kind, "");
+      });
+    }
+    return out;
+  }
+  function _dlEligibleFilename(u, cand) {
+    const decodedPath = _decodeSafe(u.pathname || "");
+    const segs = decodedPath.split("/").filter(Boolean);
+    const filename = segs.length ? segs[segs.length - 1] : "";
+    const srcDl = DL_TEXT_RE.test(cand.text || "") || DL_SRC_DL_RE.test(cand.sourcePath || "");
+    if (filename && RESOURCE_EXT_RE.test(filename)) {
+      if (!PAYLOAD_EXT_RE.test(filename)) return null;
+      if (!srcDl) return null;
+    }
+    const targetDl = PAYLOAD_EXT_RE.test(filename) || PAYLOAD_EXT_RE.test(decodedPath) || DL_PATH_RE.test(decodedPath + _decodeSafe(u.search || ""));
+    if (!targetDl && !srcDl) return null;
+    return filename;
+  }
+  function _evalOssTarget(u, info, cand) {
+    const filename = _dlEligibleFilename(u, cand);
+    if (filename === null) return null;
+    const form = _bucketForm(info.bucket);
+    const key = _keyForm(filename);
+    return {
+      host: info.host,
+      bucket: info.bucket,
+      filename,
+      form: form.score,
+      formMsg: form.msg,
+      key: key.score,
+      keyMsg: key.msg
+    };
+  }
+  function _matchCandidate(cand, base) {
+    const u = _parseHttp(cand.raw, base);
+    if (!u) return null;
+    const host = (u.hostname || "").toLowerCase().replace(/\.$/, "");
+    const direct = _bucketPart(host);
+    if (direct) return _evalOssTarget(u, direct, cand);
+    if (!_isGotoUrl(u)) return null;
+    const targets = _gotoTargets(u);
+    for (let i = 0; i < targets.length; i++) {
+      const tu = _parseHttp(targets[i], base);
+      if (!tu) continue;
+      const info = _bucketPart((tu.hostname || "").toLowerCase().replace(/\.$/, ""));
+      if (!info) continue;
+      const r = _evalOssTarget(tu, info, {
+        text: cand.text,
+        sourcePath: (u.pathname || "") + (u.search || "")
+      });
+      if (r) return r;
+    }
+    return null;
+  }
+  var PUBLIC_EP_SET = new Set(OSS_PUBLIC_ENDPOINTS.map((x) => String(x).toLowerCase()));
+  var INTERNAL_EP_SET = new Set(OSS_INTERNAL_ENDPOINTS.map((x) => String(x).toLowerCase()));
+  function detectTempBucket(data, opts) {
+    const d = data || {};
+    const base = "https://" + (String(d.hostname || "") || "example.invalid") + "/";
+    const cands = _collectCandidates(d);
+    let best = null;
+    let bestTotal = -1;
+    const seen = /* @__PURE__ */ new Set();
+    for (let i = 0; i < cands.length; i++) {
+      const c = cands[i];
+      const k = c.raw;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      let r = null;
+      try {
+        r = _matchCandidate(c, base);
+      } catch (e) {
+        r = null;
+      }
+      if (!r) continue;
+      const total2 = r.form + r.key;
+      if (!best || total2 > bestTotal) {
+        best = r;
+        bestTotal = total2;
+      }
+    }
+    if (!best) {
+      return { hit: false, weight: 0, label: M("LBL_TEMP_OBJECT_BUCKET"), detail: "" };
+    }
+    const riskBg = !!(opts && opts.riskBg);
+    const bg = riskBg ? 10 : 4;
+    let total = best.form + best.key + bg;
+    if (total > WEIGHT_CAP) total = WEIGHT_CAP;
+    const detail = joinM([
+      M("DOM_TEMP_BUCKET_01", { p0: best.host, p1: best.formMsg }),
+      M("DOM_TEMP_BUCKET_02", { p0: best.filename || best.bucket, p1: best.keyMsg }),
+      M("DOM_TEMP_BUCKET_03", { p0: riskBg ? M("TEMP_BUCKET_BG_01") : M("TEMP_BUCKET_BG_02") })
+    ], "SEP_SEMI");
+    return {
+      hit: true,
+      weight: total,
+      label: M("LBL_TEMP_OBJECT_BUCKET"),
+      detail
+    };
   }
 
   // src/data/link-anchors.js
@@ -3214,7 +3755,7 @@ var SFBundle = (() => {
     }
     return mk(false, 0, M("LBL_FRIENDLY_LINKS"), "");
   }
-  var DOUBLE_EXT_RE = /\.(pdf|docx?|xlsx?|pptx?|jpg|jpeg|png|gif|txt|mp4|mp3|html?|zip|rar|7z|tar|gz|iso|img)\.(exe|scr|msi|bat|cmd|com|pif|vbs|ps1|jar|lnk|cpl|wsf|hta|dll)$/i;
+  var DOUBLE_EXT_RE2 = /\.(pdf|docx?|xlsx?|pptx?|jpg|jpeg|png|gif|txt|mp4|mp3|html?|zip|rar|7z|tar|gz|iso|img)\.(exe|scr|msi|bat|cmd|com|pif|vbs|ps1|jar|lnk|cpl|wsf|hta|dll)$/i;
   var REV_DOUBLE_EXT_RE = /\.exe\.(zip|rar|7z|pdf|docx?|xlsx?|pptx?|jpg|jpeg|png|txt|html?)$/i;
   function detDoubleExt(data) {
     const links = data.links || [];
@@ -3223,7 +3764,7 @@ var SFBundle = (() => {
       if (c !== "exec" && c !== "archive") continue;
       const url = (l.href || "").split("?")[0].split("#")[0];
       const base = url.substring(url.lastIndexOf("/") + 1);
-      if (DOUBLE_EXT_RE.test(base) || REV_DOUBLE_EXT_RE.test(base)) {
+      if (DOUBLE_EXT_RE2.test(base) || REV_DOUBLE_EXT_RE.test(base)) {
         return mk(true, 30, M("LBL_DOUBLE_EXT"), M("DL_DOUBLE_EXT_05", { p0: base }));
       }
     }
@@ -3453,7 +3994,8 @@ var SFBundle = (() => {
     // ★ 2026-11-24：诱导下载链路的机制类证据，与「链接分析/网盘分发」同属中风险量级
     "scriptedDownload",
     "blackhatFingerprint",
-    "sharedPackage"
+    "sharedPackage",
+    "tempObjectBucket"
   ];
   var FEATURE_WEAK = [
     "icpMissing",
@@ -3494,11 +4036,14 @@ var SFBundle = (() => {
     "sharedPackage",
     "hrefRewrite",
     "brandOfficialClaim",
-    "antiDeveloper"
+    "antiDeveloper",
+    "tempObjectBucket"
   ]);
   var TRUST_PROFILE_HALVE = new Set(FEATURE_WEAK.concat(["codeEngineering"]));
   var DL_CHAIN_IDS = ["linkAnalysis", "crossDomainDownload", "execDownload", "cloudDiskDist", "scriptedDownload", "brandedSoftSite"];
   var DL_CHAIN_CAP = 40;
+  var TEMP_BUCKET_IDS = ["tempObjectBucket"];
+  var TEMP_BUCKET_CAP = 8;
   var TEXT_SOFT_IDS = ["socialEngineering", "fakeOfficial", "lureTheme", "fakeUpdate", "friendlyLinks", "brandOfficialClaim"];
   var TEXT_SOFT_CAP = 20;
   var CODE_QUALITY_IDS = ["codeEngineering", "lowQuality"];
@@ -3630,7 +4175,9 @@ var SFBundle = (() => {
     { id: "brandOfficialClaim", fn: detBrandOfficialClaim },
     { id: "icpFormat", fn: detIcpFormat },
     { id: "blackhatFingerprint", fn: detBlackhatFingerprint },
-    { id: "antiDeveloper", fn: detAntiDeveloper }
+    { id: "antiDeveloper", fn: detAntiDeveloper },
+    // ★ 2026-12-23：临时对象存储桶（阿里云 OSS）投递维度；放末尾以便使用前序维度已写入的 features 判背景分
+    { id: "tempObjectBucket", fn: detectTempBucket }
   ];
   function analyze(data, options) {
     options = options || {};
@@ -3745,9 +4292,10 @@ var SFBundle = (() => {
     for (const cat of ALL) {
       if (enabled[cat.id] === false) continue;
       if (_icpBypassWeak && ICP_TRUSTED_SKIP.has(cat.id)) continue;
+      const _tempBucketRiskBg = !!(features.domainImpersonation || features.domainAge || features.icpStolen || features.icpFormat || features.blackhatFingerprint || features.passwordArchive || features.scriptedDownload || features.payloadNamePattern || features.badPayloadName);
       let r;
       try {
-        r = cat.fn(data) || { hit: false, weight: 0, label: cat.id, detail: "" };
+        r = cat.fn(data, { riskBg: _tempBucketRiskBg }) || { hit: false, weight: 0, label: cat.id, detail: "" };
       } catch (e) {
         r = { hit: false, weight: 0, label: cat.id, detail: "" };
       }
@@ -3798,6 +4346,7 @@ var SFBundle = (() => {
     const _p2Groups = [
       { ids: CODE_QUALITY_IDS, cap: CODE_QUALITY_CAP },
       { ids: DL_CHAIN_IDS, cap: DL_CHAIN_CAP },
+      { ids: TEMP_BUCKET_IDS, cap: TEMP_BUCKET_CAP },
       { ids: TEXT_SOFT_IDS, cap: TEXT_SOFT_CAP }
     ];
     for (const g of _p2Groups) {
@@ -3809,6 +4358,19 @@ var SFBundle = (() => {
       }
       if (_objs.length) score -= _capDimGroup(_objs, g.cap);
     }
+    (function _capTempBucketNoCross() {
+      const _tr = _dimReason["tempObjectBucket"];
+      if (!_tr || _tr._drop || !(_tr.weight > 0)) return;
+      const _base = score - _tr.weight;
+      let _cap = score;
+      if (_base < warn && score >= warn) _cap = warn - 1;
+      else if (_base < danger && score >= danger) _cap = danger - 1;
+      if (_cap < score) {
+        const _cut = score - _cap;
+        _tr.weight = Math.max(0, _tr.weight - _cut);
+        score = _cap;
+      }
+    })();
     if (_ageDiscount) {
       const _strongN = FEATURE_STRONG.filter((id) => features[id]).length;
       if (_strongN === 0) {
@@ -3830,7 +4392,7 @@ var SFBundle = (() => {
     const cfg = comboConfig(options.sensitivity);
     const strongHits = STRONG.filter((id) => features[id]);
     const hardHits = FEATURE_HARD.filter((id) => features[id]);
-    const mediumHits = MEDIUM.filter((id) => features[id]);
+    const mediumHits = MEDIUM.filter((id) => features[id] && id !== "tempObjectBucket");
     const weakHits = WEAK.filter((id) => features[id]);
     const otherCount = mediumHits.length + weakHits.length;
     if (level !== "danger") {
@@ -3940,7 +4502,9 @@ var SFBundle = (() => {
     { id: "brandOfficialClaim", label: M("LBL_BRAND_OFFICIAL_CLAIM"), weight: 20, desc: M("DSC_BRAND_OFFICIAL_CLAIM") },
     { id: "icpFormat", label: M("LBL_ICP_FORMAT"), weight: 12, desc: M("DSC_ICP_FORMAT") },
     { id: "blackhatFingerprint", label: M("LBL_BLACKHAT_FINGERPRINT"), weight: 45, desc: M("DSC_BLACKHAT_FINGERPRINT") },
-    { id: "antiDeveloper", label: M("LBL_ANTI_DEVELOPER"), weight: 20, desc: M("DSC_ANTI_DEVELOPER") }
+    { id: "antiDeveloper", label: M("LBL_ANTI_DEVELOPER"), weight: 20, desc: M("DSC_ANTI_DEVELOPER") },
+    // ★ 2026-12-23：临时对象存储桶（阿里云 OSS）投递维度（上限 26 = 形态 8 + key 8 + 背景 10）
+    { id: "tempObjectBucket", label: M("LBL_TEMP_OBJECT_BUCKET"), weight: 26, desc: M("DSC_TEMP_OBJECT_BUCKET") }
   ];
   var _CAT_BY_ID = (function() {
     const m = {};
@@ -4456,6 +5020,32 @@ var SFBundle = (() => {
     DSC_ICP_FORMAT: { zh_CN: "页面展示的备案号不符合法定格式（省份缩写非法、流水号过短、全同数字或顺子），疑似伪造/占位（权威库确认有备案时不判）", en_US: "The ICP number shown does not follow the legal format (invalid province code, too-short serial, all-same or sequential digits) — likely forged or a placeholder (not flagged when the authoritative registry confirms a filing)" },
     DSC_BLACKHAT_FINGERPRINT: { zh_CN: "页面引用 adseo.com.cn（黑产 SEO 站群）或 noah 域名的 /api.php（银狐系取链后端）等已知灰产基础设施", en_US: "The page references known grey-market infrastructure such as adseo.com.cn (an SEO spam network) or /api.php on noah domains (the Silver Fox link-fetching backend)" },
     DSC_ANTI_DEVELOPER: { zh_CN: "debugger 死循环、禁用右键、拦截 F12 等阻止用户审查页面的脚本；需本页有下载入口或域名仿冒才计分", en_US: "Scripts that fight inspection (debugger loops, blocked context menu, F12 interception); scored only when the page offers a download entry or impersonates a domain" },
+    // ── 临时对象存储桶（阿里云 OSS）：2026-12-23，方案见 New/DEVELOP/DEVELOP2-OSS临时桶评分方案.md ──
+    LBL_TEMP_OBJECT_BUCKET: { zh_CN: "临时对象存储桶", en_US: "Temporary object-storage bucket" },
+    DSC_TEMP_OBJECT_BUCKET: { zh_CN: "下载入口的跳转落点在阿里云 OSS 的桶上：按桶名形态（随机串/品牌诱饵词，0–8）、对象文件名形态（0–8）与页面风险背景（4/10）累计计分，封顶 26；单条不判危，纯资源引用与已备案可信站不计", en_US: "A download entry resolves to a bucket on Alibaba Cloud OSS: scored by bucket-name form (random string / brand lure wording, 0–8), object-key form (0–8) and page risk background (4/10), capped at 26; a single hit never trips danger, and pure resource references or ICP-verified trusted sites are skipped" },
+    TEMP_BUCKET_FORM_01: { zh_CN: "桶名含品牌/场景诱饵词", en_US: "bucket name contains brand or scenario lure wording" },
+    TEMP_BUCKET_FORM_02: { zh_CN: "桶名为高熵随机串", en_US: "bucket name is a high-entropy random string" },
+    TEMP_BUCKET_FORM_03: { zh_CN: "桶名为短随机串", en_US: "bucket name is a short random string" },
+    TEMP_BUCKET_FORM_04: { zh_CN: "桶名为中性语义名", en_US: "bucket name is neutral / semantic" },
+    TEMP_BUCKET_KEY_01: { zh_CN: "双扩展名/隐藏扩展名", en_US: "double or hidden extension" },
+    TEMP_BUCKET_KEY_02: { zh_CN: "疑似伪装官方安装包命名", en_US: "looks like a disguised official installer name" },
+    TEMP_BUCKET_KEY_03: { zh_CN: "中文/全角诱饵命名", en_US: "Chinese / full-width lure naming" },
+    TEMP_BUCKET_KEY_04: { zh_CN: "括号/版本号堆叠命名", en_US: "bracket or version iteration stacking in the name" },
+    TEMP_BUCKET_KEY_05: { zh_CN: "普通载荷命名", en_US: "ordinary payload name" },
+    TEMP_BUCKET_BG_01: { zh_CN: "页面同时存在仿冒/新域/备案异常/黑产或载荷类证据", en_US: "the page also shows impersonation, new-domain, filing-anomaly, grey-market or payload evidence" },
+    TEMP_BUCKET_BG_02: { zh_CN: "页面仅有下载入口、未见其他风险背景", en_US: "the page only offers a download entry with no other risk background" },
+    DOM_TEMP_BUCKET_01: {
+      zh_CN: (p) => `下载入口解析后落在 OSS 桶「${p.p0}」（${p.p1}）`,
+      en_US: (p) => `The download entry resolves to OSS bucket "${p.p0}" (${p.p1})`
+    },
+    DOM_TEMP_BUCKET_02: {
+      zh_CN: (p) => `对象文件名「${p.p0}」：${p.p1}`,
+      en_US: (p) => `Object filename "${p.p0}": ${p.p1}`
+    },
+    DOM_TEMP_BUCKET_03: {
+      zh_CN: (p) => `背景分：${p.p0}`,
+      en_US: (p) => `Background score: ${p.p0}`
+    },
     // ── 名单判定（LIST_*）：六类名单 + 三层例外 ──
     LBL_LIST_CLOUD_BLACK: { zh_CN: "云端黑名单", en_US: "Cloud blocklist" },
     LIST_CLOUD_BLACK_DETAIL: { zh_CN: "该域名在云端恶意域名黑名单中，已强制判定为危险并拦截。", en_US: 'This domain is on the cloud malicious-domain blacklist. It has been forced to "danger" and blocked.' },

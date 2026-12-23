@@ -1610,7 +1610,19 @@ function _dlBlProtected(host, settings) {
 //   保证「同域过滤 + token 解码 + 受保护域名排除」只有一份实现。
 function _dlLearn(url, meta) { return DL_BL.learn(url, meta); }
 function dlBlacklistAdd(host, meta) { return DL_BL.add(host, meta); }
-function dlBlacklistHas(host) { return DL_BL.store.has(host, _dlKeyFor, _dlRegDomain); }
+/* 旧（2026-12-23 前，任何学习条目都直接硬拦）：
+function dlBlacklistHas(host) { return DL_BL.store.has(host, _dlKeyFor, _dlRegDomain); } */
+// ★ 2026-12-23 名单治理：页面嗅探（via='sniff'）是低置信候选，默认不触发下载硬拦；
+//   设置页开关 dlLearnHardBlock=true 时恢复旧行为（所有学习条目一律硬拦）。
+//   高置信来源（被拦下载 / resolver / 302 观察 / token 解码）与命中 ≥2 次的嗅探条目始终可硬拦。
+function dlBlacklistHas(host) {
+  // 设置从同步缓存读取（onCreated 判链在 getSettings 之后，缓存已就绪；读不到按默认 false 处理）。
+  let s = null;
+  try { s = _settings.peek(); } catch (e) { s = null; }
+  const _hardAll = !!(s && s.dlLearnHardBlock === true);
+  const _accept = _hardAll ? null : _dlBlPure.isHardBlockableEntry;
+  return DL_BL.store.has(host, _dlKeyFor, _dlRegDomain, _accept);
+}
 function dlBlacklistDomains() { return DL_BL.store.domains(); }
 function learnPayloadHosts(msg) { return DL_BL.learnPayloadHosts(msg); }
 

@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：3.20.16
+ *    版本：3.21.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -4417,19 +4417,24 @@ var SFBundleBackground = (() => {
       };
       return true;
     }
-    function has(host, keyFor2, regDomain) {
+    function has(host, keyFor2, regDomain, accept) {
       if (!map) return false;
       const h = (host || "").toLowerCase();
       if (!h) return false;
+      const ok = function(k) {
+        if (!map[k]) return false;
+        if (typeof accept !== "function") return true;
+        return !!accept(map[k], k);
+      };
       const key = keyFor2(h);
-      if (key && map[key]) return true;
+      if (key && ok(key)) return true;
       const dom = regDomain(h);
-      if (dom && map[dom]) return true;
+      if (dom && ok(dom)) return true;
       if (isShared(h)) {
         let rest = h;
         while (rest.indexOf(".") > 0 && rest.split(".").length >= 3) {
           rest = rest.slice(rest.indexOf(".") + 1);
-          if (map[rest]) return true;
+          if (ok(rest)) return true;
         }
       }
       return false;
@@ -4905,12 +4910,20 @@ var SFBundleBackground = (() => {
   // src/domain/dl-learn/prune.js
   var DL_BL_TTL = 90 * 24 * 60 * 60 * 1e3;
   var DL_BL_MAX = 500;
+  var DL_BL_TTL_SHARED = 14 * 24 * 60 * 60 * 1e3;
+  var DL_BL_SNIFF_PROMOTE_HITS = 2;
+  function isHardBlockableEntry(e) {
+    if (!e) return false;
+    if (String(e.via || "") !== "sniff") return true;
+    return (Number(e.hits) || 1) >= DL_BL_SNIFF_PROMOTE_HITS;
+  }
   function pruneBlacklist(map, now, isSharedStorageHost2) {
     if (!map) return false;
     let changed = false;
     for (const d in map) {
       const e = map[d];
-      if (!e || !e.last || now - e.last > DL_BL_TTL) {
+      const _ttl = isSharedStorageHost2(d) ? DL_BL_TTL_SHARED : DL_BL_TTL;
+      if (!e || !e.last || now - e.last > _ttl) {
         delete map[d];
         changed = true;
         continue;
@@ -5876,6 +5889,10 @@ var SFBundleBackground = (() => {
     //   重跑该页自己的同源跳转端点，看载荷最终落在哪个域名。这是唯一会主动开标签页的行为，
     //   因此给一个显式开关（默认开，内容脚本与后台各判一次）。
     resolverFollow: true,
+    // ★ 2026-12-23：自动学习的下载黑名单——低置信「页面嗅探」条目是否直接硬拦。
+    //   默认 false：sniff 条目只参与评分，不硬拦（真实被拦/解析确认/多次独立命中的条目仍硬拦）；
+    //   true：恢复旧行为，所有学习条目一律硬拦。
+    dlLearnHardBlock: false,
     // 敏感度：设置页已无对应控件（2026-11-11），恒为 'medium'；引擎侧依赖此值给阈值与组合升级分档
     sensitivity: "medium",
     aiPersona: "balanced",
@@ -8272,7 +8289,10 @@ var SFBundleBackground = (() => {
       isSharedStorageHost,
       keyFor,
       DL_BL_TTL,
+      DL_BL_TTL_SHARED,
       DL_BL_MAX,
+      DL_BL_SNIFF_PROMOTE_HITS,
+      isHardBlockableEntry,
       pruneBlacklist
     },
     /* 5.9：ICP 备案核验（协议表 + 缓存/限流判定 + 对冲编排） */

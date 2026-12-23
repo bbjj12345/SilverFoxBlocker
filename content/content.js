@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：3.20.16
+ *    版本：3.21.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -2112,6 +2112,521 @@
         return lastAt;
       }
     };
+  }
+
+  // src/app/content/oss-unlisted/index.js
+  var KEY = "sfOssUnlistedProbe";
+  var MAX = 30;
+  var SEEN_MAX = 300;
+  function createOssUnlistedProbe(env) {
+    const e = env || {};
+    const storage2 = e.storageLocal || null;
+    const scan = e.scan;
+    const now = typeof e.now === "function" ? e.now : function() {
+      return Date.now();
+    };
+    const max = e.max || MAX;
+    const seen = /* @__PURE__ */ new Set();
+    function note(data) {
+      if (!storage2 || typeof scan !== "function") return 0;
+      let list = [];
+      try {
+        list = scan(data) || [];
+      } catch (err) {
+        return 0;
+      }
+      if (!list.length) return 0;
+      const fresh = [];
+      for (let i = 0; i < list.length; i++) {
+        const x = list[i];
+        if (!x || !x.host || !x.endpoint) continue;
+        const host = String(x.host).toLowerCase();
+        if (seen.has(host)) continue;
+        fresh.push({ host, endpoint: String(x.endpoint).toLowerCase() });
+        seen.add(host);
+      }
+      if (seen.size > SEEN_MAX) seen.clear();
+      if (!fresh.length) return 0;
+      try {
+        storage2.get({ [KEY]: [] }, function(r) {
+          try {
+            let arr = r && Array.isArray(r[KEY]) ? r[KEY].slice() : [];
+            const t = now();
+            for (let i = 0; i < fresh.length; i++) {
+              const f = fresh[i];
+              const hit = arr.filter(function(it) {
+                return it && it.host === f.host;
+              })[0];
+              if (hit) {
+                hit.endpoint = f.endpoint;
+                hit.count = (Number(hit.count) || 1) + 1;
+                hit.last = t;
+              } else {
+                arr.unshift({ host: f.host, endpoint: f.endpoint, count: 1, first: t, last: t });
+              }
+            }
+            arr.sort(function(a, b) {
+              return (b.last || 0) - (a.last || 0);
+            });
+            storage2.set({ [KEY]: arr.slice(0, max) });
+          } catch (err) {
+          }
+        });
+      } catch (err) {
+      }
+      return fresh.length;
+    }
+    return { note, KEY };
+  }
+
+  // src/data/oss-endpoints.js
+  var OSS_PUBLIC_ENDPOINTS = [
+    // ── 公共云 · 亚太-中国（外网）──
+    "oss-cn-hangzhou.aliyuncs.com",
+    "oss-cn-shanghai.aliyuncs.com",
+    "oss-cn-wuhan-lr.aliyuncs.com",
+    "oss-cn-qingdao.aliyuncs.com",
+    "oss-cn-beijing.aliyuncs.com",
+    "oss-cn-zhangjiakou.aliyuncs.com",
+    "oss-cn-huhehaote.aliyuncs.com",
+    "oss-cn-wulanchabu.aliyuncs.com",
+    "oss-cn-shenzhen.aliyuncs.com",
+    "oss-cn-heyuan.aliyuncs.com",
+    "oss-cn-guangzhou.aliyuncs.com",
+    "oss-cn-chengdu.aliyuncs.com",
+    "oss-cn-zhongwei.aliyuncs.com",
+    "oss-cn-hongkong.aliyuncs.com",
+    // 无地域属性
+    "oss-rg-china-mainland.aliyuncs.com",
+    // ── 公共云 · 双栈（<region>.oss.aliyuncs.com；无该列的地域不列）──
+    "cn-hangzhou.oss.aliyuncs.com",
+    "cn-shanghai.oss.aliyuncs.com",
+    "cn-qingdao.oss.aliyuncs.com",
+    "cn-beijing.oss.aliyuncs.com",
+    "cn-zhangjiakou.oss.aliyuncs.com",
+    "cn-huhehaote.oss.aliyuncs.com",
+    "cn-wulanchabu.oss.aliyuncs.com",
+    "cn-shenzhen.oss.aliyuncs.com",
+    "cn-heyuan.oss.aliyuncs.com",
+    "cn-guangzhou.oss.aliyuncs.com",
+    "cn-chengdu.oss.aliyuncs.com",
+    "cn-hongkong.oss.aliyuncs.com",
+    // ── 公共云 · 亚太-其他（外网）──
+    "oss-ap-northeast-1.aliyuncs.com",
+    "oss-ap-northeast-2.aliyuncs.com",
+    "oss-ap-southeast-1.aliyuncs.com",
+    "oss-ap-southeast-3.aliyuncs.com",
+    "oss-ap-southeast-5.aliyuncs.com",
+    "oss-ap-southeast-6.aliyuncs.com",
+    "oss-ap-southeast-7.aliyuncs.com",
+    "oss-ap-southeast-8.aliyuncs.com",
+    // ── 公共云 · 欧洲与美洲、中东（外网）──
+    "oss-sa-east-1.aliyuncs.com",
+    "oss-eu-central-1.aliyuncs.com",
+    "oss-eu-west-1.aliyuncs.com",
+    "oss-us-west-1.aliyuncs.com",
+    "oss-us-east-1.aliyuncs.com",
+    "oss-na-south-1.aliyuncs.com",
+    "oss-eu-west-2.aliyuncs.com",
+    "oss-eu-west-3.aliyuncs.com",
+    "oss-me-east-1.aliyuncs.com",
+    // 海外双栈（截图仅 eu-central-1 有）
+    "eu-central-1.oss.aliyuncs.com",
+    // ── 金融云 · 外网 ──
+    "oss-cn-hzfinance.aliyuncs.com",
+    "oss-cn-shanghai-finance-1-pub.aliyuncs.com",
+    "oss-cn-szfinance.aliyuncs.com",
+    "oss-cn-beijing-finance-1-pub.aliyuncs.com",
+    // 金融云双栈
+    "cn-hangzhou-finance.oss.aliyuncs.com",
+    "cn-shanghai-finance.oss.aliyuncs.com",
+    "cn-shenzhen-finance.oss.aliyuncs.com",
+    // ── 政务云 · 外网 ──
+    "oss-cn-north-2-gov-1.aliyuncs.com",
+    "cn-north-2-gov-1.oss.aliyuncs.com"
+  ];
+  var OSS_INTERNAL_ENDPOINTS = [
+    // 公共云 · 中国
+    "oss-cn-hangzhou-internal.aliyuncs.com",
+    "oss-cn-shanghai-internal.aliyuncs.com",
+    "oss-cn-wuhan-lr-internal.aliyuncs.com",
+    "oss-cn-qingdao-internal.aliyuncs.com",
+    "oss-cn-beijing-internal.aliyuncs.com",
+    "oss-cn-zhangjiakou-internal.aliyuncs.com",
+    "oss-cn-huhehaote-internal.aliyuncs.com",
+    "oss-cn-wulanchabu-internal.aliyuncs.com",
+    "oss-cn-shenzhen-internal.aliyuncs.com",
+    "oss-cn-heyuan-internal.aliyuncs.com",
+    "oss-cn-guangzhou-internal.aliyuncs.com",
+    "oss-cn-chengdu-internal.aliyuncs.com",
+    "oss-cn-zhongwei-internal.aliyuncs.com",
+    "oss-cn-hongkong-internal.aliyuncs.com",
+    // 公共云 · 海外
+    "oss-ap-northeast-1-internal.aliyuncs.com",
+    "oss-ap-northeast-2-internal.aliyuncs.com",
+    "oss-ap-southeast-1-internal.aliyuncs.com",
+    "oss-ap-southeast-3-internal.aliyuncs.com",
+    "oss-ap-southeast-5-internal.aliyuncs.com",
+    "oss-ap-southeast-6-internal.aliyuncs.com",
+    "oss-ap-southeast-7-internal.aliyuncs.com",
+    "oss-ap-southeast-8-internal.aliyuncs.com",
+    "oss-sa-east-1-internal.aliyuncs.com",
+    "oss-eu-central-1-internal.aliyuncs.com",
+    "oss-eu-west-1-internal.aliyuncs.com",
+    "oss-eu-west-2-internal.aliyuncs.com",
+    "oss-eu-west-3-internal.aliyuncs.com",
+    "oss-us-west-1-internal.aliyuncs.com",
+    "oss-us-east-1-internal.aliyuncs.com",
+    "oss-na-south-1-internal.aliyuncs.com",
+    "oss-me-east-1-internal.aliyuncs.com",
+    // 金融云 · 外网对应的内网
+    "oss-cn-hzfinance-internal.aliyuncs.com",
+    "oss-cn-shanghai-finance-1-pub-internal.aliyuncs.com",
+    "oss-cn-szfinance-internal.aliyuncs.com",
+    "oss-cn-beijing-finance-1-pub-internal.aliyuncs.com",
+    // 金融云 · 内网环境
+    "oss-cn-hzjbp-a-internal.aliyuncs.com",
+    "oss-cn-hzjbp-b-internal.aliyuncs.com",
+    "oss-cn-shanghai-finance-1-internal.aliyuncs.com",
+    "oss-cn-shenzhen-finance-1-internal.aliyuncs.com",
+    "oss-cn-beijing-finance-1-internal.aliyuncs.com",
+    // 政务云 · 内网
+    "oss-cn-north-2-gov-1-internal.aliyuncs.com"
+  ];
+
+  // src/data/oss-lure-terms.js
+  var OSS_LURE_BRAND_TERMS = [
+    "wechat",
+    "weixin",
+    "wx",
+    "wxwork",
+    "wecom",
+    "dingtalk",
+    "ding",
+    "dingding",
+    "qq",
+    "tencent",
+    "tencentmeeting",
+    "wemeet",
+    "feishu",
+    "lark",
+    "bytedance",
+    "chrome",
+    "google",
+    "edge",
+    "microsoft",
+    "firefox",
+    "mozilla",
+    "360",
+    "huorong",
+    "wps",
+    "office",
+    "kingdee",
+    "yonyou",
+    "erp",
+    "todesk",
+    "sunlogin",
+    "anydesk",
+    "teamviewer",
+    "alipay",
+    "unionpay",
+    "icbc",
+    "ccb",
+    "boc",
+    "abchina",
+    "cmb",
+    "bank",
+    "chrome-update",
+    "wechat-setup"
+  ];
+  var OSS_LURE_ACTION_TERMS = [
+    "update",
+    "upgrade",
+    "setup",
+    "install",
+    "installer",
+    "download",
+    "dl",
+    "client",
+    "driver",
+    "patch",
+    "full",
+    "latest",
+    "new"
+  ];
+  var OSS_LURE_SCENARIO_TERMS = [
+    "invoice",
+    "fapiao",
+    "duizhang",
+    "bill",
+    "statement",
+    "report",
+    "salary",
+    "wage",
+    "bonus",
+    "tax",
+    "subsidy",
+    "notice",
+    "tongzhi",
+    "contract",
+    "resume",
+    "claim",
+    "reimburse",
+    "payment",
+    "finance",
+    "account",
+    "center",
+    "erp",
+    "oa"
+  ];
+
+  // src/domain/engine/temp-bucket.js
+  var MAX_CANDIDATES = 240;
+  var MAX_LINKS = 200;
+  var MAX_SCRIPTS2 = 30;
+  var MAX_SCRIPT_CHARS2 = 2e4;
+  var MAX_HTML_CHARS = 3e5;
+  var ENDPOINTS = OSS_PUBLIC_ENDPOINTS.map((s) => String(s).toLowerCase()).sort((a, b) => b.length - a.length);
+  var BRAND_SET = new Set(OSS_LURE_BRAND_TERMS.map((s) => String(s).toLowerCase()));
+  var ACTION_SET = new Set(OSS_LURE_ACTION_TERMS.map((s) => String(s).toLowerCase()));
+  var SCENARIO_SET = new Set(OSS_LURE_SCENARIO_TERMS.map((s) => String(s).toLowerCase()));
+  var BRAND_LONG = OSS_LURE_BRAND_TERMS.filter((s) => String(s).length >= 4).map((s) => String(s).toLowerCase());
+  var ACTION_LONG = OSS_LURE_ACTION_TERMS.filter((s) => String(s).length >= 4).map((s) => String(s).toLowerCase());
+  var PAYLOAD_EXT_RE2 = /\.(?:exe|msi|msix|scr|com|pif|bat|cmd|vbs|js|hta|lnk|ps1|jar|apk|zip|rar|7z|tar|gz|tgz|iso|img|dmg|pkg|bin)$/i;
+  var RESOURCE_EXT_RE = /\.(?:jpe?g|png|gif|webp|svg|ico|css|js|map|mp3|mp4|m4a|ogg|wav|flac|woff2?|ttf|otf|eot)$/i;
+  var DL_TEXT_RE = /下载|download|安装|安装包|电脑版|客户端|立即获取/i;
+  var DL_SRC_DL_RE = /download|dl\/|\/dl(?:[/?]|$)|dsluc|dsnw|type=download|action=download|setup|install/i;
+  var DL_PATH_RE2 = /(?:^|\/)(?:download|downloads|dl|go|goto|jump|redirect|redir|out|link|click|event|transfer)(?:\/|$)|dsluc|dsnw|download\.php|type=download|action=download/i;
+  var GOTO_PATH_RE = /(?:^|\/)(?:go|goto|jump|redirect|redir|out|link|click|event|transfer)(?:\/|$)/i;
+  var GOTO_QUERY_RE = /(?:^|[?&])(?:url|u|target|to|redirect|redir|jump|link|t)=(?:https?%3a|https?:|%2f|\/)/i;
+  function _decodeSafe(s) {
+    try {
+      return decodeURIComponent(String(s || ""));
+    } catch (e) {
+      return String(s || "");
+    }
+  }
+  function _parseHttp(raw, base) {
+    let s = String(raw || "").trim();
+    if (!s) return null;
+    s = s.replace(/&amp;/gi, "&");
+    if (/[\\\u0000-\u001f\u007f]/.test(s) || /\s/.test(s)) return null;
+    let u = null;
+    try {
+      u = new URL(s, base);
+    } catch (e) {
+      return null;
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    try {
+      if (u.username || u.password) return null;
+    } catch (e) {
+      return null;
+    }
+    return u;
+  }
+  var B64_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  function _b64Decode(str) {
+    let s = String(str || "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+    if (!s || s.length < 8 || /[^A-Za-z0-9+/]/.test(s)) return "";
+    let out = "", bits = 0, acc = 0;
+    for (let i = 0; i < s.length; i++) {
+      const v = B64_ALPHA.indexOf(s.charAt(i));
+      if (v < 0) return "";
+      acc = acc << 6 | v;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out += String.fromCharCode(acc >> bits & 255);
+      }
+    }
+    return out;
+  }
+  function _urlsInText(txt, out, cap) {
+    const re = /https?:\/\/[^\s"'<>\\]+/ig;
+    let m, guard = 0;
+    while ((m = re.exec(String(txt || ""))) && guard++ < 200 && out.length < cap) {
+      out.push(m[0].replace(/[.,;]+$/, ""));
+    }
+  }
+  function _isGotoUrl(u) {
+    const p = u.pathname || "";
+    if (GOTO_PATH_RE.test(p)) return true;
+    if (GOTO_QUERY_RE.test(u.search || "")) return true;
+    const h = (u.hash || "").replace(/^#\/?[^?]*\??/, "");
+    if (h && /(?:^|[&])(?:url|u|target|to|redirect|redir|jump|link|t)=/i.test(h)) return true;
+    return false;
+  }
+  function _gotoTargets(u) {
+    const out = [];
+    const add = function(x) {
+      const v = String(x || "").trim();
+      if (!v || out.length >= 8) return;
+      if (out.indexOf(v) === -1) out.push(v);
+    };
+    const scan = function(rawVal) {
+      const v = String(rawVal || "");
+      if (!v || out.length >= 8) return;
+      const dv = _decodeSafe(v);
+      if (/^https?:\/\//i.test(dv)) {
+        add(dv);
+        return;
+      }
+      if (/^https?:\/\//i.test(v)) {
+        add(v);
+        return;
+      }
+      const pieces = v.indexOf(".") >= 0 ? v.split(".") : [v];
+      for (let i = 0; i < pieces.length && out.length < 8; i++) {
+        const p = pieces[i];
+        if (p.length < 12 || p.length > 4096) continue;
+        const txt = _b64Decode(p);
+        if (!txt) continue;
+        _urlsInText(txt, out, 8);
+      }
+    };
+    try {
+      u.searchParams.forEach(function(val) {
+        scan(val);
+      });
+    } catch (e) {
+    }
+    if (u.hash && u.hash.length > 1) {
+      const h = u.hash.replace(/^#\/?[^?]*\??/, "");
+      try {
+        new URLSearchParams(h).forEach(function(val) {
+          scan(val);
+        });
+      } catch (e) {
+      }
+    }
+    return out;
+  }
+  function _extractFromText(text, kind, out, cap) {
+    const s = String(text || "");
+    const reAbs = /https?:\/\/[^\s"'<>\\)\]}]+/ig;
+    let m, guard = 0;
+    while ((m = reAbs.exec(s)) && guard++ < 300 && out.length < cap) {
+      out.push({ raw: m[0].replace(/[.,;]+$/, ""), kind, text: "" });
+    }
+    const reRel = /['"](\/(?:go|goto|jump|redirect|redir|out|link|click|event|transfer|dl|download)(?:\/[^'"\s<>]{0,200})?)['"]/gi;
+    guard = 0;
+    while ((m = reRel.exec(s)) && guard++ < 200 && out.length < cap) {
+      out.push({ raw: m[1], kind, text: "" });
+    }
+  }
+  function _collectCandidates(data) {
+    const out = [];
+    const push = function(raw, kind, text) {
+      if (!raw || out.length >= MAX_CANDIDATES) return;
+      const s = String(raw).trim();
+      if (!s) return;
+      out.push({ raw: s, kind, text: String(text || "") });
+    };
+    const links = data.links || [];
+    for (let i = 0; i < links.length && i < MAX_LINKS; i++) {
+      const l = links[i] || {};
+      push(l.href, "link", l.text || "");
+    }
+    const iframes = data.iframeSrcs || [];
+    for (let i = 0; i < iframes.length && i < 20; i++) push(iframes[i], "iframe", "");
+    const metas = data.metaRefreshUrls || [];
+    for (let i = 0; i < metas.length && i < 20; i++) {
+      const it = metas[i];
+      push(it && typeof it === "object" ? it.url : it, "meta", "");
+    }
+    const scripts = data.scripts || [];
+    const fromScript = [];
+    for (let i = 0; i < scripts.length && i < MAX_SCRIPTS2; i++) {
+      _extractFromText(String(scripts[i] || "").slice(0, MAX_SCRIPT_CHARS2), "script", fromScript, MAX_CANDIDATES);
+    }
+    fromScript.forEach(function(x) {
+      push(x.raw, x.kind, "");
+    });
+    const html = String(data.html || "").slice(0, MAX_HTML_CHARS);
+    if (html && (/aliyuncs\.com/i.test(html) || /(?:go|goto|jump|redirect|dsluc|dsnw)/i.test(html))) {
+      const fromHtml = [];
+      _extractFromText(html, "html", fromHtml, 120);
+      fromHtml.forEach(function(x) {
+        push(x.raw, x.kind, "");
+      });
+    }
+    return out;
+  }
+  function _dlEligibleFilename(u, cand) {
+    const decodedPath = _decodeSafe(u.pathname || "");
+    const segs = decodedPath.split("/").filter(Boolean);
+    const filename = segs.length ? segs[segs.length - 1] : "";
+    const srcDl = DL_TEXT_RE.test(cand.text || "") || DL_SRC_DL_RE.test(cand.sourcePath || "");
+    if (filename && RESOURCE_EXT_RE.test(filename)) {
+      if (!PAYLOAD_EXT_RE2.test(filename)) return null;
+      if (!srcDl) return null;
+    }
+    const targetDl = PAYLOAD_EXT_RE2.test(filename) || PAYLOAD_EXT_RE2.test(decodedPath) || DL_PATH_RE2.test(decodedPath + _decodeSafe(u.search || ""));
+    if (!targetDl && !srcDl) return null;
+    return filename;
+  }
+  var PUBLIC_EP_SET = new Set(OSS_PUBLIC_ENDPOINTS.map((x) => String(x).toLowerCase()));
+  var INTERNAL_EP_SET = new Set(OSS_INTERNAL_ENDPOINTS.map((x) => String(x).toLowerCase()));
+  function _broadUnlistedOss(host) {
+    const h = String(host || "").toLowerCase().replace(/\.$/, "");
+    if (!h.endsWith(".aliyuncs.com")) return null;
+    const labels = h.split(".");
+    if (labels.length < 4) return null;
+    const bucket = labels[0];
+    if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)) return null;
+    const epLabels = labels.slice(1, -2);
+    if (!epLabels.length) return null;
+    const normal = epLabels.length === 1 && /^oss-[a-z0-9-]+$/.test(epLabels[0]);
+    const dual = epLabels.length === 2 && epLabels[1] === "oss" && /^[a-z0-9-]+$/.test(epLabels[0]);
+    if (!normal && !dual) return null;
+    const endpoint = labels.slice(1).join(".");
+    if (PUBLIC_EP_SET.has(endpoint) || INTERNAL_EP_SET.has(endpoint)) return null;
+    if (/-internal$/.test(endpoint) || /\.internal\./.test(endpoint)) return null;
+    return { host: h, bucket, endpoint };
+  }
+  function findUnlistedOssTargets(data) {
+    const d = data || {};
+    const base = "https://" + (String(d.hostname || "") || "example.invalid") + "/";
+    const cands = _collectCandidates(d);
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (let i = 0; i < cands.length; i++) {
+      const c = cands[i];
+      if (!c || !c.raw) continue;
+      let found = null;
+      try {
+        const u = _parseHttp(c.raw, base);
+        if (!u) continue;
+        const host = (u.hostname || "").toLowerCase().replace(/\.$/, "");
+        const direct = _broadUnlistedOss(host);
+        if (direct) {
+          if (_dlEligibleFilename(u, c) !== null) found = direct;
+        } else if (_isGotoUrl(u)) {
+          const targets = _gotoTargets(u);
+          for (let j = 0; j < targets.length; j++) {
+            const tu = _parseHttp(targets[j], base);
+            if (!tu) continue;
+            const th = (tu.hostname || "").toLowerCase().replace(/\.$/, "");
+            const info = _broadUnlistedOss(th);
+            if (!info) continue;
+            if (_dlEligibleFilename(tu, { text: c.text, sourcePath: (u.pathname || "") + (u.search || "") }) !== null) {
+              found = info;
+              break;
+            }
+          }
+        }
+      } catch (e) {
+        found = null;
+      }
+      if (!found) continue;
+      const key = found.host + "|" + found.endpoint;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(found);
+      if (out.length >= 12) break;
+    }
+    return out;
   }
 
   // src/app/content/inbox/index.js
@@ -4525,6 +5040,13 @@
       setTimeout: PORT_TIMEOUT,
       clearTimeout: PORT_CLEAR_TIMEOUT
     });
+    const OSS_UNLISTED = createOssUnlistedProbe({
+      storageLocal: storage && storage.local,
+      now: function() {
+        return Date.now();
+      },
+      scan: findUnlistedOssTargets
+    });
     function probeHiddenDownloadResolvers() {
       return PROBE.run();
     }
@@ -5133,6 +5655,10 @@
       } else {
         data.metrics = collectMetrics();
         data.icp = extractIcp();
+        try {
+          OSS_UNLISTED.note(data);
+        } catch (e) {
+        }
         result = SF.analyze(data, { enabled: settings.enabled, sensitivity: settings.sensitivity, weights: settings.weights });
         const htmlLower = (data.html || "").toLowerCase();
         if (settings.customKeywords && settings.customKeywords.length) {
