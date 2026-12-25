@@ -952,6 +952,74 @@ const FOX_API = BG.INTEL.createFoxApi({
 });
 function foxApiLookup(host) { return FOX_API.lookup(host); }
 
+// ===== 2026-12-24：合作者官网名单的本地快照（FoxAPI 的离线替身 / 回退）=====
+// 开关仍走 FoxAPI 那一项（总开关 + FoxAPI 子开关）；API 未配 Key / 超时 / 限流 / 鉴权失败时
+//   退回随包快照 partner/official-domains.json（懒加载，首次查询才解析成 Set）。
+// 更新框架：storage.local 的已验证缓存优先于随包快照；refresh() 从 env.remoteUrls 拉新
+//   （当前为空 = 镜像端点未部署，只有随扩展版本更新的通道）。本区块只是端口装配。
+const PARTNER_OFFICIAL = BG.INTEL.createPartnerOfficial({
+  /* 同样包一层：测试先跑完装配再换全局桩 */
+  loadText: function (url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.text();
+    });
+  },
+  fetchText: function (url, opt) {
+    const ms = (opt && opt.timeout) || 8000;
+    const AC = (typeof AbortController === 'function') ? AbortController : null;
+    const ctrl = AC ? new AC() : null;
+    const timer = setTimeout(function () { try { if (ctrl) ctrl.abort(); } catch (e) {} }, ms);
+    return fetch(url, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined }).then(function (r) {
+      clearTimeout(timer);
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.text();
+    }, function (e) { clearTimeout(timer); throw e; });
+  },
+  getUrl: function (p) { return PF.runtime.getURL(p); },
+  readCache: function () {
+    return new Promise(function (resolve) {
+      try {
+        PF.storage.local.get({ sfPartnerOfficial: null }, function (o) {
+          void PF.runtime.lastError;
+          resolve(o && o.sfPartnerOfficial);
+        });
+      } catch (e) { resolve(null); }
+    });
+  },
+  writeCache: function (obj) {
+    return new Promise(function (resolve) {
+      try {
+        PF.storage.local.set({ sfPartnerOfficial: obj }, function () {
+          void PF.runtime.lastError; resolve();
+        });
+      } catch (e) { resolve(); }
+    });
+  },
+  now: function () { return Date.now(); },
+  remoteUrls: [],                    // 镜像端点部署后填入；空数组 = 仅随包快照
+  timeout: 8000
+});
+function foxApiLookupWithFallback(host) {
+  // 两条独立开关：① 本地官网快照（partnerSnapshot.enabled，默认开）；② 威胁情报总开关 + FoxAPI 子开关。
+  //   API 开启时优先在线 API（成功标记 via:'api'）；API 关闭/无 Key/失败且本地快照开启时回退本地（via:'local'）。
+  return getSettings().then(function (s) {
+    const psOn = !!(s && s.partnerSnapshot && s.partnerSnapshot.enabled !== false);
+    const ti = (s && s.threatIntel) || {};
+    const fxOn = !!(ti.enabled && ti.providers && ti.providers.foxapi && ti.providers.foxapi.enabled);
+    if (!fxOn && !psOn) return { ok: false, reason: 'disabled' };
+    const apiJob = fxOn ? FOX_API.lookup(host) : Promise.resolve({ ok: false, reason: 'disabled' });
+    return apiJob.then(function (r) {
+      if (r && r.ok) return Object.assign({}, r, { via: 'api' });
+      if (!psOn) return r;
+      return PARTNER_OFFICIAL.lookup(host).then(function (lr) {
+        // 作用域外也要回传（带原因 scope + 快照元信息），弹窗才能解释「未参与评分」
+        return (lr && (lr.ok || lr.reason === 'scope')) ? lr : (r || lr);
+      }, function () { return r; });
+    });
+  });
+}
+
 // 5.12：情报查询结果的缓存搬到 src/app/intel/result-cache.js
 //   （容器与 TTL 都不再留在本文件；handler 只问「有没有新鲜的」）。
 
@@ -2482,7 +2550,7 @@ MSG_ROUTER.register(MSG.BY_HANDLER['intel'], BG.HANDLERS.createIntelHandler({
   looksEncrypted: (typeof sfLooksEncrypted === 'function') ? sfLooksEncrypted : null,
   decryptKey: (typeof sfDecryptKey === 'function') ? sfDecryptKey : null,
   resultCache: _intelResultCache,
-  foxApiLookup: function (h) { return foxApiLookup(h); }
+  foxApiLookup: function (h) { return foxApiLookupWithFallback(h); }
 }));
 
 MSG_ROUTER.register(MSG.BY_HANDLER['dl-blacklist'], BG.HANDLERS.createDlBlacklistHandler({
@@ -2504,9 +2572,18 @@ MSG_ROUTER.register(MSG.BY_HANDLER['verdict'], BG.HANDLERS.createVerdictHandler(
   resolveAnalysis: resolveAnalysis
 }));
 
+/* ★ 2026-12-24：直接下载压缩包头部探测（Range 只读前 512 字节；后台有 host_permissions）。 */
+const _probeArchiveRange = BG.DLACT.createArchiveRangeProbe({
+  fetchFn: function (url, init) { return fetch(url, init); },
+  AbortControllerCtor: (typeof AbortController !== 'undefined') ? AbortController : null,
+  setTimeoutFn: function (fn, ms) { return setTimeout(fn, ms); },
+  clearTimeoutFn: function (id) { clearTimeout(id); }
+});
+
 MSG_ROUTER.register(MSG.BY_HANDLER['download'], BG.HANDLERS.createDownloadHandler({
   noteGesture: noteUserGesture,
   originOf: _originOfUrl,
+  probeArchiveRange: function (url) { return _probeArchiveRange(url); },
   getPending: function (tabId) { return _A.getPending(tabId); },
   clearPending: function (tabId) { return _A.clearPending(tabId); },
   cancelAndErase: _cancelAndErase,

@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：3.22.16
+ *    版本：3.23.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -891,6 +891,8 @@ var SFBundleBackground = (() => {
     { type: "sf-adlist-update", dir: "in", async: true, domain: "community", handler: "community" },
     { type: "sf-adlist-check", dir: "in", async: true, domain: "community", handler: "community" },
     { type: "sf-foxapi-lookup", dir: "in", async: true, domain: "intel", handler: "intel" },
+    /* 2026-12-24：直接下载压缩包头部探测（后台 Range 读前 512 字节，回传原始字节给内容脚本） */
+    { type: "sf-archive-probe", dir: "in", async: true, domain: "download", handler: "download" },
     { type: "SF_AUTO_CHECK_NOW", dir: "in", async: true, domain: "auto-update", handler: "auto-update" },
     { type: "SF_AUTO_CHECK_IF_DUE", dir: "in", async: true, domain: "auto-update", handler: "auto-update" },
     { type: "SF_AUTO_CLOUD_NOW", dir: "in", async: true, domain: "auto-update", handler: "auto-update" },
@@ -2179,6 +2181,7 @@ var SFBundleBackground = (() => {
     createHaGeZi: () => createHaGeZi,
     createIntelRegistry: () => createIntelRegistry,
     createOpenPhish: () => createOpenPhish,
+    createPartnerOfficial: () => createPartnerOfficial,
     createPhishDestroy: () => createPhishDestroy,
     createResultCache: () => createResultCache,
     hgFeedSources: () => hgFeedSources
@@ -2358,6 +2361,61 @@ var SFBundleBackground = (() => {
     };
   }
 
+  // src/domain/intel/domain-hit.js
+  function normalize(host) {
+    let d = String(host || "").toLowerCase();
+    if (d.charAt(d.length - 1) === ".") d = d.slice(0, -1);
+    return d;
+  }
+  function domainHitWith(host, test) {
+    let d = normalize(host);
+    while (d) {
+      if (test(d)) return true;
+      const i = d.indexOf(".");
+      if (i < 0) return false;
+      d = d.slice(i + 1);
+    }
+    return false;
+  }
+  function domainHit(set, host) {
+    if (!set || !set.size) return false;
+    return domainHitWith(host, function(d) {
+      return set.has(d);
+    });
+  }
+
+  // src/domain/intel/bloom.js
+  function hashInto(out, s, start, end) {
+    let h1 = 2166136261, h2 = 668265261;
+    for (let i = start; i < end; i++) {
+      let c = s.charCodeAt(i);
+      if (c >= 65 && c <= 90) c += 32;
+      h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+      h2 = h2 + c >>> 0;
+      h2 = Math.imul(h2, 2246822519) >>> 0;
+      h2 = (h2 ^ h2 >>> 13) >>> 0;
+    }
+    out.h1 = h1 >>> 0;
+    out.h2 = h2 >>> 0;
+  }
+  function bloomSetAt(bits, m, k, h1, h2) {
+    const a = h1 >>> 0;
+    const b = (h2 | 1) >>> 0;
+    for (let i = 0; i < k; i++) {
+      const idx = (a + Math.imul(i, b) >>> 0) % m;
+      bits[idx >>> 3] |= 1 << (idx & 7);
+    }
+  }
+  function bloomTestAt(bits, m, k, h1, h2) {
+    const a = h1 >>> 0;
+    const b = (h2 | 1) >>> 0;
+    for (let i = 0; i < k; i++) {
+      const idx = (a + Math.imul(i, b) >>> 0) % m;
+      if ((bits[idx >>> 3] & 1 << (idx & 7)) === 0) return false;
+    }
+    return true;
+  }
+
   // src/domain/intel/feed-parse.js
   function parseDomainLines(text) {
     const lines = String(text).split(/\r?\n/).map(function(l) {
@@ -2383,27 +2441,329 @@ var SFBundleBackground = (() => {
     return Array.from(domains);
   }
 
-  // src/domain/intel/domain-hit.js
-  function normalize(host) {
-    let d = String(host || "").toLowerCase();
-    if (d.charAt(d.length - 1) === ".") d = d.slice(0, -1);
-    return d;
+  // src/data/partner-scope.js
+  var PARTNER_LIMITS = {
+    penalty: 45,
+    // 未收录 → 风险分 +45（仅在仿冒语境下、且无足够正向证据时）
+    trustReduce: 12,
+    // 白名单可信降分上限（仅 fresh + 非 danger + 双源正证）
+    freshDays: 30,
+    // 名单更新日距今 ≤30 天：可用于「可信降分」
+    maxAgeDays: 180,
+    // 超过：整份名单不再参与任何判定（避免过期白名单变成漏报源）
+    minPositiveSources: 2
+    // 双源正证：至少两项彼此独立的本地正向证据
+  };
+  var PARTNER_DENY_APEXES = [
+    // 共享托管 / 用户内容平台
+    "github.io",
+    "githubusercontent.com",
+    "gitlab.io",
+    "gitee.io",
+    "bitbucket.io",
+    "vercel.app",
+    "now.sh",
+    "netlify.app",
+    "netlify.com",
+    "pages.dev",
+    "workers.dev",
+    "herokuapp.com",
+    "herokussl.com",
+    "appspot.com",
+    "web.app",
+    "firebaseapp.com",
+    "glitch.me",
+    "surge.sh",
+    "fly.dev",
+    "onrender.com",
+    "render.com",
+    "railway.app",
+    "replit.dev",
+    "replit.app",
+    "repl.co",
+    "deno.dev",
+    "neocities.org",
+    "blogspot.com",
+    "blogger.com",
+    "wordpress.com",
+    "tumblr.com",
+    "wixsite.com",
+    "wix.com",
+    "weebly.com",
+    "squarespace.com",
+    "medium.com",
+    "substack.com",
+    "notion.site",
+    "notion.so",
+    "telegraph.ph",
+    // 云存储 / CDN / 基础设施根域
+    "cloudfront.net",
+    "amazonaws.com",
+    "azurewebsites.net",
+    "azureedge.net",
+    "cloudapp.net",
+    "aliyuncs.com",
+    "myqcloud.com",
+    "qcloud.com",
+    "qiniudn.com",
+    "bcebos.com",
+    "upyun.com",
+    "upaiyun.com",
+    "cdn77.org",
+    "fastly.net",
+    "akamaized.net",
+    "akamai.net",
+    "cloudflare.com",
+    "cloudflare.net",
+    "cloudflare-dns.com",
+    "googleapis.com",
+    "gstatic.com",
+    "googleusercontent.com",
+    "fbcdn.net",
+    "googlevideo.com",
+    "googletagmanager.com",
+    "domaincontrol.com",
+    // 短链
+    "bit.ly",
+    "bitly.com",
+    "t.co",
+    "tinyurl.com",
+    "tiny.cc",
+    "goo.gl",
+    "ow.ly",
+    "is.gd",
+    "v.gd",
+    "rebrand.ly",
+    "cutt.ly",
+    "shorturl.at",
+    "s.id",
+    "t.cn",
+    "url.cn",
+    "dwz.cn",
+    "suo.im",
+    "mrw.so",
+    "sourl.cn",
+    "b23.tv",
+    // 免费动态域名 / 隧道
+    "ddns.net",
+    "duckdns.org",
+    "no-ip.org",
+    "no-ip.com",
+    "dynu.net",
+    "hopto.org",
+    "zapto.org",
+    "dyndns.org",
+    "freeddns.org",
+    "ngrok.io",
+    "ngrok-free.app",
+    "trycloudflare.com",
+    "localhost.run",
+    "loca.lt",
+    "serveo.net"
+  ];
+
+  // src/domain/intel/partner-list.js
+  var _BARE_PUBLIC_SUFFIXES = [
+    "com.cn",
+    "net.cn",
+    "org.cn",
+    "gov.cn",
+    "edu.cn",
+    "ac.cn",
+    "co.uk",
+    "com.au",
+    "com.tw",
+    "co.jp",
+    "co.kr",
+    "com.hk"
+  ];
+  function partnerHostKey(raw) {
+    let h = String(raw == null ? "" : raw).trim().toLowerCase();
+    if (!h || h.length > 253) return "";
+    if (h.indexOf("://") !== -1 || h.indexOf("/") !== -1 || h.indexOf("*") !== -1) return "";
+    h = stripWww(h);
+    if (h.endsWith(".")) h = h.slice(0, -1);
+    if (!h || h.indexOf("..") !== -1 || h.endsWith("-") || h.startsWith("-")) return "";
+    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(h)) return "";
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return "";
+    return h;
   }
-  function domainHitWith(host, test) {
-    let d = normalize(host);
-    while (d) {
-      if (test(d)) return true;
-      const i = d.indexOf(".");
-      if (i < 0) return false;
-      d = d.slice(i + 1);
+  function partnerScopeAllows(raw) {
+    const h = partnerHostKey(raw);
+    if (!h) return false;
+    for (let i = 0; i < PARTNER_DENY_APEXES.length; i++) {
+      const d = PARTNER_DENY_APEXES[i];
+      if (h === d || h.endsWith("." + d)) return false;
     }
-    return false;
+    const reg = registrableDomain(h);
+    if (!reg || reg.indexOf(".") === -1) return false;
+    if (_BARE_PUBLIC_SUFFIXES.indexOf(h) !== -1 || _BARE_PUBLIC_SUFFIXES.indexOf(reg) !== -1) return false;
+    return true;
   }
-  function domainHit(set, host) {
-    if (!set || !set.size) return false;
-    return domainHitWith(host, function(d) {
-      return set.has(d);
-    });
+  function preparePartnerEntries(entries) {
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    const dropped = { invalid: 0, scope: 0, duplicate: 0, nonstring: 0 };
+    if (!Array.isArray(entries)) return { domains: out, dropped };
+    for (let i = 0; i < entries.length; i++) {
+      const raw = entries[i];
+      if (typeof raw !== "string") {
+        dropped.nonstring++;
+        continue;
+      }
+      const k = partnerHostKey(raw);
+      if (!k) {
+        dropped.invalid++;
+        continue;
+      }
+      if (!partnerScopeAllows(k)) {
+        dropped.scope++;
+        continue;
+      }
+      const reg = registrableDomain(k);
+      if (!reg || reg.indexOf(".") === -1) {
+        dropped.invalid++;
+        continue;
+      }
+      if (seen.has(reg)) {
+        dropped.duplicate++;
+        continue;
+      }
+      seen.add(reg);
+      out.push(reg);
+    }
+    return { domains: out, dropped };
+  }
+  function partnerAgeDays(meta, nowMs) {
+    const m = meta || {};
+    const v = String(m.updated || m.version || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    const t = Date.parse(v + "T00:00:00Z");
+    if (!isFinite(t)) return null;
+    const now = typeof nowMs === "number" && isFinite(nowMs) ? nowMs : Date.now();
+    return Math.max(0, Math.floor((now - t) / 864e5));
+  }
+  function partnerFreshness(ageDays) {
+    if (typeof ageDays !== "number" || !isFinite(ageDays) || ageDays < 0) return "expired";
+    if (ageDays <= PARTNER_LIMITS.freshDays) return "fresh";
+    if (ageDays <= PARTNER_LIMITS.maxAgeDays) return "stale";
+    return "expired";
+  }
+
+  // src/app/intel/partner-official.js
+  var BUNDLED_PATH = "partner/official-domains.json";
+  function createPartnerOfficial(env) {
+    let state = null;
+    let loading = null;
+    function parsePayload(text) {
+      let j = null;
+      try {
+        j = typeof text === "string" ? JSON.parse(text) : text;
+      } catch (e) {
+        return null;
+      }
+      if (!j || typeof j !== "object" || !Array.isArray(j.domains)) return null;
+      const updated = String(j.updated || j.version || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(updated)) return null;
+      const prep = preparePartnerEntries(j.domains);
+      if (!prep.domains.length) return null;
+      return {
+        updated,
+        source: String(j.source || ""),
+        domains: prep.domains,
+        set: new Set(prep.domains),
+        dropped: prep.dropped,
+        rawCount: j.domains.length
+      };
+    }
+    async function load() {
+      try {
+        if (typeof env.readCache === "function") {
+          const cached = await env.readCache();
+          const p = parsePayload(cached);
+          if (p) return Object.assign(p, { origin: "cache" });
+        }
+      } catch (e) {
+      }
+      try {
+        const text = await env.loadText(env.getUrl(BUNDLED_PATH));
+        const p = parsePayload(text);
+        if (p) return Object.assign(p, { origin: "bundled" });
+      } catch (e) {
+      }
+      return null;
+    }
+    function ensure() {
+      if (state) return Promise.resolve(state);
+      if (loading) return loading;
+      loading = load().then(function(st) {
+        loading = null;
+        if (st) state = st;
+        return state;
+      }, function() {
+        loading = null;
+        return null;
+      });
+      return loading;
+    }
+    async function lookup(host) {
+      const st = await ensure();
+      if (!st) return { ok: false, reason: "load" };
+      const key = partnerHostKey(host);
+      if (!key) return { ok: false, reason: "invalid" };
+      const ageDays = partnerAgeDays({ updated: st.updated }, env.now());
+      const freshness = partnerFreshness(ageDays);
+      if (!partnerScopeAllows(key)) {
+        return { ok: false, reason: "scope", source: "local", via: "local", version: st.updated, ageDays, freshness, scopeOk: false };
+      }
+      const reg = registrableDomain(key);
+      return {
+        ok: true,
+        official: st.set.has(reg),
+        source: "local",
+        via: "local",
+        version: st.updated,
+        ageDays,
+        freshness,
+        scopeOk: true
+      };
+    }
+    async function refresh() {
+      const urls = Array.isArray(env.remoteUrls) ? env.remoteUrls : [];
+      if (!urls.length) return { ok: false, reason: "no_source" };
+      const cur = await ensure();
+      for (let i = 0; i < urls.length; i++) {
+        try {
+          const text = await env.fetchText(urls[i], { timeout: env.timeout || 8e3 });
+          const p = parsePayload(text);
+          if (!p) continue;
+          if (cur && p.updated < cur.updated) continue;
+          state = Object.assign(p, { origin: "remote" });
+          try {
+            if (typeof env.writeCache === "function") {
+              await env.writeCache({ updated: p.updated, source: p.source, domains: p.domains });
+            }
+          } catch (e) {
+          }
+          return { ok: true, version: p.updated, count: p.domains.length };
+        } catch (e) {
+        }
+      }
+      return { ok: false, reason: "refresh" };
+    }
+    function info() {
+      if (!state) return null;
+      return {
+        updated: state.updated,
+        origin: state.origin,
+        count: state.set.size,
+        rawCount: state.rawCount,
+        dropped: state.dropped,
+        ageDays: partnerAgeDays({ updated: state.updated }, env.now()),
+        freshness: partnerFreshness(partnerAgeDays({ updated: state.updated }, env.now()))
+      };
+    }
+    return { lookup, refresh, info };
   }
 
   // src/app/intel/sources/openphish.js
@@ -2667,38 +3027,6 @@ var SFBundleBackground = (() => {
       release: release2,
       notify
     };
-  }
-
-  // src/domain/intel/bloom.js
-  function hashInto(out, s, start, end) {
-    let h1 = 2166136261, h2 = 668265261;
-    for (let i = start; i < end; i++) {
-      let c = s.charCodeAt(i);
-      if (c >= 65 && c <= 90) c += 32;
-      h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
-      h2 = h2 + c >>> 0;
-      h2 = Math.imul(h2, 2246822519) >>> 0;
-      h2 = (h2 ^ h2 >>> 13) >>> 0;
-    }
-    out.h1 = h1 >>> 0;
-    out.h2 = h2 >>> 0;
-  }
-  function bloomSetAt(bits, m, k, h1, h2) {
-    const a = h1 >>> 0;
-    const b = (h2 | 1) >>> 0;
-    for (let i = 0; i < k; i++) {
-      const idx = (a + Math.imul(i, b) >>> 0) % m;
-      bits[idx >>> 3] |= 1 << (idx & 7);
-    }
-  }
-  function bloomTestAt(bits, m, k, h1, h2) {
-    const a = h1 >>> 0;
-    const b = (h2 | 1) >>> 0;
-    for (let i = 0; i < k; i++) {
-      const idx = (a + Math.imul(i, b) >>> 0) % m;
-      if ((bits[idx >>> 3] & 1 << (idx & 7)) === 0) return false;
-    }
-    return true;
   }
 
   // src/app/intel/sources/hagezi.js
@@ -3275,6 +3603,7 @@ var SFBundleBackground = (() => {
     SOURCE_FACTS: () => SOURCE_FACTS,
     createAllowNotifier: () => createAllowNotifier,
     createAllowedBook: () => createAllowedBook,
+    createArchiveRangeProbe: () => createArchiveRangeProbe,
     createAuthStore: () => createAuthStore,
     createAutoBlocker: () => createAutoBlocker,
     createBlockStat: () => createBlockStat,
@@ -4313,6 +4642,98 @@ var SFBundleBackground = (() => {
     return { note, KEY };
   }
 
+  // src/app/download/archive-range.js
+  var MAX_PROBE_BYTES = 512;
+  var PROBE_TIMEOUT_MS = 1200;
+  function createArchiveRangeProbe(env) {
+    const e = env || {};
+    const fetchFn = typeof e.fetchFn === "function" ? e.fetchFn : null;
+    const AbortCtl = typeof e.AbortControllerCtor === "function" ? e.AbortControllerCtor : null;
+    const setT = typeof e.setTimeoutFn === "function" ? e.setTimeoutFn : null;
+    const clearT = typeof e.clearTimeoutFn === "function" ? e.clearTimeoutFn : null;
+    function readCapped(resp, max) {
+      return Promise.resolve().then(function() {
+        const body = resp && resp.body;
+        if (body && typeof body.getReader === "function") {
+          let pump = function() {
+            if (out.length >= max) {
+              try {
+                if (typeof reader.cancel === "function") reader.cancel();
+              } catch (err) {
+              }
+              return Promise.resolve(out);
+            }
+            return reader.read().then(function(step) {
+              if (!step || step.done) return out;
+              const v = step.value;
+              if (v && v.length) {
+                const take = Math.min(v.length, max - out.length);
+                for (let i = 0; i < take; i++) out.push(v[i] & 255);
+              }
+              return pump();
+            });
+          };
+          const reader = body.getReader();
+          const out = [];
+          return pump();
+        }
+        if (resp && typeof resp.arrayBuffer === "function") {
+          return resp.arrayBuffer().then(function(ab) {
+            const u8 = new Uint8Array(ab);
+            const out = [];
+            for (let i = 0; i < u8.length && i < max; i++) out.push(u8[i]);
+            return out;
+          });
+        }
+        return [];
+      });
+    }
+    return async function probeRange(url) {
+      if (!fetchFn || !/^https?:\/\//i.test(String(url || ""))) return { ok: false, reason: "bad_url" };
+      let ctrl = null;
+      let timer = null;
+      try {
+        if (AbortCtl) ctrl = new AbortCtl();
+        if (setT) timer = setT(function() {
+          try {
+            if (ctrl) ctrl.abort();
+          } catch (err) {
+          }
+        }, PROBE_TIMEOUT_MS);
+        const resp = await fetchFn(String(url), {
+          method: "GET",
+          headers: { Range: "bytes=0-" + (MAX_PROBE_BYTES - 1) },
+          cache: "no-store",
+          credentials: "omit",
+          referrerPolicy: "no-referrer",
+          redirect: "follow",
+          signal: ctrl ? ctrl.signal : void 0
+        });
+        if (!resp || !resp.ok) return { ok: false, status: resp ? resp.status : 0, reason: "http_error" };
+        const status = resp.status || 0;
+        if (status !== 206 && status !== 200) {
+          try {
+            if (resp.body && typeof resp.body.cancel === "function") resp.body.cancel();
+          } catch (err) {
+          }
+          return { ok: false, status, reason: "bad_status" };
+        }
+        const bytes = await readCapped(resp, MAX_PROBE_BYTES);
+        if (!Array.isArray(bytes) || !bytes.length) return { ok: false, status, reason: "empty" };
+        return { ok: true, status, bytes };
+      } catch (err) {
+        return { ok: false, reason: "fetch_failed" };
+      } finally {
+        if (timer && clearT) {
+          try {
+            clearT(timer);
+          } catch (err) {
+          }
+        }
+      }
+    };
+  }
+
   // src/app/dl-learn/index.js
   var dl_learn_exports = {};
   __export(dl_learn_exports, {
@@ -4354,6 +4775,288 @@ var SFBundleBackground = (() => {
       }
     }
     return { learnLog };
+  }
+
+  // src/domain/dl-learn/b64.js
+  function urlsInText(txt) {
+    const out = [];
+    const s = String(txt || "");
+    const re = /https?:\/\/[^\s"'<>\\)\]}]+/ig;
+    let m;
+    while ((m = re.exec(s)) && out.length < 8) {
+      const u = m[0].replace(/[.,;]+$/, "");
+      if (out.indexOf(u) === -1) out.push(u);
+    }
+    return out;
+  }
+  function urlsFromB64(s, decode) {
+    const out = [];
+    let t = String(s || "");
+    if (t.length < 16 || !/^[A-Za-z0-9_\-+/=]+$/.test(t)) return out;
+    t = t.replace(/-/g, "+").replace(/_/g, "/");
+    while (t.length % 4) t += "=";
+    let txt = "";
+    try {
+      txt = decode(t);
+    } catch (e) {
+      return out;
+    }
+    if (!txt) return out;
+    const naked = txt.replace(/[\u0000-\u001f]+/g, "").trim();
+    if (/^https?:\/\/\S+$/i.test(naked)) {
+      out.push(naked);
+      return out;
+    }
+    try {
+      const obj = JSON.parse(naked);
+      (function walk(x, d) {
+        if (!x || d > 4 || out.length > 8) return;
+        if (typeof x === "string") {
+          if (/^https?:\/\/\S+$/i.test(x)) out.push(x);
+          return;
+        }
+        if (Array.isArray(x)) {
+          for (let i = 0; i < x.length; i++) walk(x[i], d + 1);
+          return;
+        }
+        if (typeof x === "object") {
+          const ks = Object.keys(x);
+          for (let i = 0; i < ks.length; i++) walk(x[ks[i]], d + 1);
+        }
+      })(obj, 0);
+      if (out.length) return out;
+    } catch (e) {
+    }
+    return urlsInText(naked);
+  }
+  function b64Urls(v, decode) {
+    const out = [];
+    let s = String(v || "").trim();
+    if (!s) return out;
+    try {
+      s = decodeURIComponent(s);
+    } catch (e) {
+    }
+    const push = function(list) {
+      for (let i = 0; i < list.length && out.length < 8; i++) {
+        if (out.indexOf(list[i]) === -1) out.push(list[i]);
+      }
+    };
+    const parts = s.split(".").filter(function(x) {
+      return x.length >= 16;
+    });
+    const cands = parts.length ? parts : [s];
+    for (let i = 0; i < cands.length && out.length < 8; i++) push(urlsFromB64(cands[i], decode));
+    if (!out.length) push(urlsInText(s));
+    return out;
+  }
+
+  // src/domain/dl-learn/redirect.js
+  function looksRedirectEndpoint(url) {
+    let u = null;
+    try {
+      u = new URL(String(url || ""));
+    } catch (e) {
+      return false;
+    }
+    if (/\/(go|goto|jump|redirect|redir|out|link|click|event|transfer)(\/|$)/i.test(u.pathname || "")) return true;
+    if (/[?&](url|u|target|to|redirect|redir|jump|link)=(https?%3a|https?:|\/)/i.test(u.search || "")) return true;
+    return false;
+  }
+  function decodeRedirectTarget(url, fromReg, decode, regDomain) {
+    let u = null;
+    try {
+      u = new URL(String(url || ""));
+    } catch (e) {
+      return "";
+    }
+    const cands = [];
+    const add = function(x) {
+      const v = String(x || "").trim();
+      if (v && /^https?:\/\//i.test(v) && cands.length < 24) cands.push(v);
+    };
+    const scan = function(v) {
+      let dv = v;
+      try {
+        dv = decodeURIComponent(v);
+      } catch (e) {
+      }
+      add(dv);
+      b64Urls(v, decode).forEach(add);
+    };
+    try {
+      u.searchParams.forEach(scan);
+    } catch (e) {
+    }
+    if (u.hash && u.hash.length > 1) {
+      try {
+        new URLSearchParams(u.hash.replace(/^#\/?[^?]*\??/, "")).forEach(scan);
+      } catch (e) {
+      }
+    }
+    for (let i = 0; i < cands.length; i++) {
+      let h = "";
+      try {
+        h = new URL(cands[i]).hostname.toLowerCase();
+      } catch (e) {
+        continue;
+      }
+      const r = regDomain(h);
+      if (!h || !r) continue;
+      if (fromReg && r === fromReg) continue;
+      return { host: h, url: cands[i] };
+    }
+    return "";
+  }
+  function redirectLearnCandidate(d, regDomain, isRedirectEndpoint) {
+    if (!d || !d.redirectUrl) return null;
+    const looks = isRedirectEndpoint || looksRedirectEndpoint;
+    const tgt = String(d.redirectUrl);
+    if (!/^https?:/i.test(tgt)) return null;
+    const srcUrl = String(d.url || "");
+    if (!looks(srcUrl)) return null;
+    const hostOf2 = function(u) {
+      try {
+        return new URL(String(u || "")).hostname.toLowerCase();
+      } catch (e) {
+        return "";
+      }
+    };
+    const th = hostOf2(tgt);
+    const tr = th ? regDomain(th) : "";
+    if (!th || !tr) return null;
+    const fromHost = hostOf2(d.initiator) || hostOf2(d.documentUrl) || hostOf2(srcUrl);
+    const fr = fromHost ? regDomain(fromHost) : "";
+    if (fr && tr === fr) return null;
+    return { url: srcUrl, from: fromHost || hostOf2(srcUrl), redirectUrl: tgt };
+  }
+
+  // src/domain/dl-learn/key.js
+  var SHARED_STORAGE_DOMAINS = [
+    "volces.com",
+    // 火山引擎 TOS（tos-cn-beijing.volces.com）
+    "volcengine.com",
+    "aliyuncs.com",
+    // 阿里云 OSS（oss-cn-hangzhou.aliyuncs.com）
+    "myqcloud.com",
+    // 腾讯云 COS（bucket.cos.ap-x.myqcloud.com）
+    "qcloud.com",
+    "bcebos.com",
+    // 百度 BOS
+    "bcevod.com",
+    "upyun.com",
+    "qiniu.com",
+    "qiniucdn.com",
+    "qbox.me",
+    "jdcloud-oss.com",
+    "ctyunxs.cn",
+    // 天翼云
+    "hicloud.com"
+  ];
+  function isSharedStorageHost(host) {
+    const h = String(host || "").toLowerCase();
+    if (!h) return false;
+    for (let i = 0; i < SHARED_STORAGE_DOMAINS.length; i++) {
+      const d = SHARED_STORAGE_DOMAINS[i];
+      if (h === d || h.endsWith("." + d)) return true;
+    }
+    return false;
+  }
+  var SERVICE_SEGMENT_RE = /^(tos|cos|oss|s3|obs|bce|bcebos|kodo|vod|img|cdn|static|dl|file|files)(-[a-z0-9-]+)*$/i;
+  function keyFor(host, regDomain) {
+    const h = String(host || "").toLowerCase().replace(/\.$/, "");
+    if (!h) return "";
+    if (isSharedStorageHost(h)) {
+      const parts = h.split(".");
+      if (parts.length < 4) return "";
+      if (SERVICE_SEGMENT_RE.test(parts[0])) return "";
+      return h;
+    }
+    return regDomain(h) || h;
+  }
+
+  // src/domain/dl-learn/prune.js
+  var DL_BL_TTL = 90 * 24 * 60 * 60 * 1e3;
+  var DL_BL_MAX = 500;
+  var DL_BL_TTL_SHARED = 14 * 24 * 60 * 60 * 1e3;
+  var DL_BL_SNIFF_PROMOTE_HITS = 2;
+  function isHardBlockableEntry(e) {
+    if (!e) return false;
+    if (String(e.via || "") !== "sniff") return true;
+    return (Number(e.hits) || 1) >= DL_BL_SNIFF_PROMOTE_HITS;
+  }
+  function pruneBlacklist(map, now, isSharedStorageHost2) {
+    if (!map) return false;
+    let changed = false;
+    for (const d in map) {
+      const e = map[d];
+      const _ttl = isSharedStorageHost2(d) ? DL_BL_TTL_SHARED : DL_BL_TTL;
+      if (!e || !e.last || now - e.last > _ttl) {
+        delete map[d];
+        changed = true;
+        continue;
+      }
+      if (isSharedStorageHost2(d) && String(d).split(".").length < 3) {
+        delete map[d];
+        changed = true;
+      }
+    }
+    const keys = Object.keys(map);
+    if (keys.length > DL_BL_MAX) {
+      keys.sort(function(a, b) {
+        return (map[b].last || 0) - (map[a].last || 0);
+      });
+      keys.slice(DL_BL_MAX).forEach(function(k) {
+        delete map[k];
+      });
+      changed = true;
+    }
+    return changed;
+  }
+
+  // src/domain/dl-learn/sample.js
+  var DL_BL_SAMPLE_MAX = 80;
+  function baseName(s) {
+    const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+    return i === -1 ? s : s.slice(i + 1);
+  }
+  function stripControl(s) {
+    return s.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  }
+  function decodeLoose(s) {
+    if (s.indexOf("%") === -1) return s;
+    try {
+      return decodeURIComponent(s);
+    } catch (e) {
+    }
+    try {
+      return s.replace(/(?:%[0-9A-Fa-f]{2})+/g, function(m) {
+        try {
+          return decodeURIComponent(m);
+        } catch (e2) {
+          return m;
+        }
+      });
+    } catch (e3) {
+      return s;
+    }
+  }
+  function extOf(s) {
+    const m = /\.[A-Za-z0-9]{1,8}$/.exec(s);
+    return m && m.index > 0 ? m[0] : "";
+  }
+  function clampSample(raw, max) {
+    const maxLen = typeof max === "number" && max > 0 ? Math.floor(max) : DL_BL_SAMPLE_MAX;
+    let s = baseName(stripControl(String(raw == null ? "" : raw)));
+    if (!s) return "";
+    s = decodeLoose(s);
+    s = baseName(stripControl(s));
+    if (!s) return "";
+    if (s.length <= maxLen) return s;
+    const ext = extOf(s);
+    const room = maxLen - ext.length - 1;
+    if (room < 1) return s.slice(0, maxLen);
+    return s.slice(0, room) + "…" + ext;
   }
 
   // src/app/dl-learn/store.js
@@ -4405,13 +5108,17 @@ var SFBundleBackground = (() => {
         cur.last = t;
         cur.hits = (cur.hits || 1) + 1;
         if (o.updateFrom && meta && meta.from && cur.from !== meta.from) cur.from = meta.from;
+        if (o.updateFrom && meta && meta.sample) {
+          const s = clampSample(meta.sample, DL_BL_SAMPLE_MAX);
+          if (s && cur.sample !== s) cur.sample = s;
+        }
         return false;
       }
       map[key] = {
         first: t,
         last: t,
         hits: 1,
-        sample: meta && meta.sample ? String(meta.sample).slice(0, 80) : "",
+        sample: meta && meta.sample ? clampSample(meta.sample, DL_BL_SAMPLE_MAX) : "",
         from: meta && meta.from ? String(meta.from).slice(0, 120) : "",
         via: meta && meta.via ? String(meta.via).slice(0, 16) : ""
       };
@@ -4707,243 +5414,6 @@ var SFBundleBackground = (() => {
       });
     }
     return { learnPayloadHosts };
-  }
-
-  // src/domain/dl-learn/b64.js
-  function urlsInText(txt) {
-    const out = [];
-    const s = String(txt || "");
-    const re = /https?:\/\/[^\s"'<>\\)\]}]+/ig;
-    let m;
-    while ((m = re.exec(s)) && out.length < 8) {
-      const u = m[0].replace(/[.,;]+$/, "");
-      if (out.indexOf(u) === -1) out.push(u);
-    }
-    return out;
-  }
-  function urlsFromB64(s, decode) {
-    const out = [];
-    let t = String(s || "");
-    if (t.length < 16 || !/^[A-Za-z0-9_\-+/=]+$/.test(t)) return out;
-    t = t.replace(/-/g, "+").replace(/_/g, "/");
-    while (t.length % 4) t += "=";
-    let txt = "";
-    try {
-      txt = decode(t);
-    } catch (e) {
-      return out;
-    }
-    if (!txt) return out;
-    const naked = txt.replace(/[\u0000-\u001f]+/g, "").trim();
-    if (/^https?:\/\/\S+$/i.test(naked)) {
-      out.push(naked);
-      return out;
-    }
-    try {
-      const obj = JSON.parse(naked);
-      (function walk(x, d) {
-        if (!x || d > 4 || out.length > 8) return;
-        if (typeof x === "string") {
-          if (/^https?:\/\/\S+$/i.test(x)) out.push(x);
-          return;
-        }
-        if (Array.isArray(x)) {
-          for (let i = 0; i < x.length; i++) walk(x[i], d + 1);
-          return;
-        }
-        if (typeof x === "object") {
-          const ks = Object.keys(x);
-          for (let i = 0; i < ks.length; i++) walk(x[ks[i]], d + 1);
-        }
-      })(obj, 0);
-      if (out.length) return out;
-    } catch (e) {
-    }
-    return urlsInText(naked);
-  }
-  function b64Urls(v, decode) {
-    const out = [];
-    let s = String(v || "").trim();
-    if (!s) return out;
-    try {
-      s = decodeURIComponent(s);
-    } catch (e) {
-    }
-    const push = function(list) {
-      for (let i = 0; i < list.length && out.length < 8; i++) {
-        if (out.indexOf(list[i]) === -1) out.push(list[i]);
-      }
-    };
-    const parts = s.split(".").filter(function(x) {
-      return x.length >= 16;
-    });
-    const cands = parts.length ? parts : [s];
-    for (let i = 0; i < cands.length && out.length < 8; i++) push(urlsFromB64(cands[i], decode));
-    if (!out.length) push(urlsInText(s));
-    return out;
-  }
-
-  // src/domain/dl-learn/redirect.js
-  function looksRedirectEndpoint(url) {
-    let u = null;
-    try {
-      u = new URL(String(url || ""));
-    } catch (e) {
-      return false;
-    }
-    if (/\/(go|goto|jump|redirect|redir|out|link|click|event|transfer)(\/|$)/i.test(u.pathname || "")) return true;
-    if (/[?&](url|u|target|to|redirect|redir|jump|link)=(https?%3a|https?:|\/)/i.test(u.search || "")) return true;
-    return false;
-  }
-  function decodeRedirectTarget(url, fromReg, decode, regDomain) {
-    let u = null;
-    try {
-      u = new URL(String(url || ""));
-    } catch (e) {
-      return "";
-    }
-    const cands = [];
-    const add = function(x) {
-      const v = String(x || "").trim();
-      if (v && /^https?:\/\//i.test(v) && cands.length < 24) cands.push(v);
-    };
-    const scan = function(v) {
-      let dv = v;
-      try {
-        dv = decodeURIComponent(v);
-      } catch (e) {
-      }
-      add(dv);
-      b64Urls(v, decode).forEach(add);
-    };
-    try {
-      u.searchParams.forEach(scan);
-    } catch (e) {
-    }
-    if (u.hash && u.hash.length > 1) {
-      try {
-        new URLSearchParams(u.hash.replace(/^#\/?[^?]*\??/, "")).forEach(scan);
-      } catch (e) {
-      }
-    }
-    for (let i = 0; i < cands.length; i++) {
-      let h = "";
-      try {
-        h = new URL(cands[i]).hostname.toLowerCase();
-      } catch (e) {
-        continue;
-      }
-      const r = regDomain(h);
-      if (!h || !r) continue;
-      if (fromReg && r === fromReg) continue;
-      return { host: h, url: cands[i] };
-    }
-    return "";
-  }
-  function redirectLearnCandidate(d, regDomain, isRedirectEndpoint) {
-    if (!d || !d.redirectUrl) return null;
-    const looks = isRedirectEndpoint || looksRedirectEndpoint;
-    const tgt = String(d.redirectUrl);
-    if (!/^https?:/i.test(tgt)) return null;
-    const srcUrl = String(d.url || "");
-    if (!looks(srcUrl)) return null;
-    const hostOf2 = function(u) {
-      try {
-        return new URL(String(u || "")).hostname.toLowerCase();
-      } catch (e) {
-        return "";
-      }
-    };
-    const th = hostOf2(tgt);
-    const tr = th ? regDomain(th) : "";
-    if (!th || !tr) return null;
-    const fromHost = hostOf2(d.initiator) || hostOf2(d.documentUrl) || hostOf2(srcUrl);
-    const fr = fromHost ? regDomain(fromHost) : "";
-    if (fr && tr === fr) return null;
-    return { url: srcUrl, from: fromHost || hostOf2(srcUrl), redirectUrl: tgt };
-  }
-
-  // src/domain/dl-learn/key.js
-  var SHARED_STORAGE_DOMAINS = [
-    "volces.com",
-    // 火山引擎 TOS（tos-cn-beijing.volces.com）
-    "volcengine.com",
-    "aliyuncs.com",
-    // 阿里云 OSS（oss-cn-hangzhou.aliyuncs.com）
-    "myqcloud.com",
-    // 腾讯云 COS（bucket.cos.ap-x.myqcloud.com）
-    "qcloud.com",
-    "bcebos.com",
-    // 百度 BOS
-    "bcevod.com",
-    "upyun.com",
-    "qiniu.com",
-    "qiniucdn.com",
-    "qbox.me",
-    "jdcloud-oss.com",
-    "ctyunxs.cn",
-    // 天翼云
-    "hicloud.com"
-  ];
-  function isSharedStorageHost(host) {
-    const h = String(host || "").toLowerCase();
-    if (!h) return false;
-    for (let i = 0; i < SHARED_STORAGE_DOMAINS.length; i++) {
-      const d = SHARED_STORAGE_DOMAINS[i];
-      if (h === d || h.endsWith("." + d)) return true;
-    }
-    return false;
-  }
-  var SERVICE_SEGMENT_RE = /^(tos|cos|oss|s3|obs|bce|bcebos|kodo|vod|img|cdn|static|dl|file|files)(-[a-z0-9-]+)*$/i;
-  function keyFor(host, regDomain) {
-    const h = String(host || "").toLowerCase().replace(/\.$/, "");
-    if (!h) return "";
-    if (isSharedStorageHost(h)) {
-      const parts = h.split(".");
-      if (parts.length < 4) return "";
-      if (SERVICE_SEGMENT_RE.test(parts[0])) return "";
-      return h;
-    }
-    return regDomain(h) || h;
-  }
-
-  // src/domain/dl-learn/prune.js
-  var DL_BL_TTL = 90 * 24 * 60 * 60 * 1e3;
-  var DL_BL_MAX = 500;
-  var DL_BL_TTL_SHARED = 14 * 24 * 60 * 60 * 1e3;
-  var DL_BL_SNIFF_PROMOTE_HITS = 2;
-  function isHardBlockableEntry(e) {
-    if (!e) return false;
-    if (String(e.via || "") !== "sniff") return true;
-    return (Number(e.hits) || 1) >= DL_BL_SNIFF_PROMOTE_HITS;
-  }
-  function pruneBlacklist(map, now, isSharedStorageHost2) {
-    if (!map) return false;
-    let changed = false;
-    for (const d in map) {
-      const e = map[d];
-      const _ttl = isSharedStorageHost2(d) ? DL_BL_TTL_SHARED : DL_BL_TTL;
-      if (!e || !e.last || now - e.last > _ttl) {
-        delete map[d];
-        changed = true;
-        continue;
-      }
-      if (isSharedStorageHost2(d) && String(d).split(".").length < 3) {
-        delete map[d];
-        changed = true;
-      }
-    }
-    const keys = Object.keys(map);
-    if (keys.length > DL_BL_MAX) {
-      keys.sort(function(a, b) {
-        return (map[b].last || 0) - (map[a].last || 0);
-      });
-      keys.slice(DL_BL_MAX).forEach(function(k) {
-        delete map[k];
-      });
-      changed = true;
-    }
-    return changed;
   }
 
   // src/platform/idb.js
@@ -5952,6 +6422,10 @@ var SFBundleBackground = (() => {
         foxapi: { enabled: false, apiKey: "" }
       }
     },
+    // 2026-12-24：合作者官网名单的本地快照（随扩展分发）——与威胁情报 API / FoxAPI 独立：
+    //   默认开启；不联网、不显示横幅；只作为本地评分佐证（三闸见 domain/intel/partner-list.js）。
+    //   FoxAPI 未配 Key / 关闭 / 失败时，只要本项开启就由后台回退到本地快照；两者都不依赖对方开关。
+    partnerSnapshot: { enabled: true },
     // 社区维护的本地黑名单总开关（默认关闭）：关闭时三个名单既不加载、不自动更新，也不参与比对。
     // 开启后各名单再按自己的 enabled 开关决定是否参与。后续新增名单沿用同一结构即可。
     communityLists: { enabled: false },
@@ -6436,6 +6910,23 @@ var SFBundleBackground = (() => {
           }
           try {
             sendResponse({ ok: true, learned: learned || [] });
+          } catch (e) {
+          }
+        });
+        return true;
+      }
+      if (msg.type === "sf-archive-probe") {
+        const url = msg && typeof msg.url === "string" ? msg.url : "";
+        Promise.resolve().then(function() {
+          return typeof p.probeArchiveRange === "function" ? p.probeArchiveRange(url) : { ok: false, reason: "unavailable" };
+        }).then(function(r) {
+          try {
+            sendResponse(r || { ok: false });
+          } catch (e) {
+          }
+        }).catch(function() {
+          try {
+            sendResponse({ ok: false, reason: "probe_failed" });
           } catch (e) {
           }
         });
@@ -7521,7 +8012,7 @@ var SFBundleBackground = (() => {
   ];
   var SF_HRKILL_SERVERS = ["down3", "down7", "update", "down2", "down-tencent"];
   var HTML_TIMEOUT_MS = 15e3;
-  var PROBE_TIMEOUT_MS = 6e3;
+  var PROBE_TIMEOUT_MS2 = 6e3;
   function createRescue(env) {
     const doFetch = env.fetch;
     const downloads = env.downloads;
@@ -7627,7 +8118,7 @@ var SFBundleBackground = (() => {
             const ctrl = new AbortCtl();
             const t = schedule(function() {
               ctrl.abort();
-            }, PROBE_TIMEOUT_MS);
+            }, PROBE_TIMEOUT_MS2);
             const resp = await doFetch(url, { method: "HEAD", signal: ctrl.signal });
             unschedule(t);
             if (resp.status === 200) return server;
@@ -7635,7 +8126,7 @@ var SFBundleBackground = (() => {
             const ctrl2 = new AbortCtl();
             const t2 = schedule(function() {
               ctrl2.abort();
-            }, PROBE_TIMEOUT_MS);
+            }, PROBE_TIMEOUT_MS2);
             const r2 = await doFetch(url, { method: "GET", headers: { "Range": "bytes=0-0" }, signal: ctrl2.signal });
             unschedule(t2);
             if (r2.status === 200 || r2.status === 206) return server;
@@ -7668,7 +8159,7 @@ var SFBundleBackground = (() => {
         const ctrl = new AbortCtl();
         const t = schedule(function() {
           ctrl.abort();
-        }, PROBE_TIMEOUT_MS);
+        }, PROBE_TIMEOUT_MS2);
         const resp = await doFetch(url, { method: "HEAD", redirect: "follow", signal: ctrl.signal });
         unschedule(t);
         const hit = ok(resp && resp.url);
@@ -7679,7 +8170,7 @@ var SFBundleBackground = (() => {
         const ctrl2 = new AbortCtl();
         const t2 = schedule(function() {
           ctrl2.abort();
-        }, PROBE_TIMEOUT_MS);
+        }, PROBE_TIMEOUT_MS2);
         const resp2 = await doFetch(url, { redirect: "follow", signal: ctrl2.signal });
         const hit2 = ok(resp2 && resp2.url);
         try {

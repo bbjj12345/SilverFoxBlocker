@@ -547,3 +547,31 @@
   white-space: nowrap !important;
   pointer-events: none !important;
 }
+
+/* ===== 2026-12-25：下载入口按钮级审计（徽标 / 描边 / 点击确认条） ===== */
+.sf-entry-badge { display: inline-block !important; margin: 0 0 0 6px !important; padding: 1px 6px !important; border-radius: 6px !important;
+  font-size: 11px !important; line-height: 1.5 !important; font-weight: 700 !important; vertical-align: middle !important;
+  white-space: nowrap !important; pointer-events: none !important; cursor: default !important; user-select: none !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif !important; }
+.sf-entry-badge-wrapper { background: #fff3e0 !important; color: #b25e00 !important; border: 1px solid #ffc069 !important; }
+.sf-entry-badge-fake { background: #ffebee !important; color: #c62828 !important; border: 1px solid #ff9a9a !important; }
+.sf-entry-badge-direct { background: #e8f5e9 !important; color: #1f7a33 !important; border: 1px solid #8fd19e !important; }
+[data-sf-entry-cat="wrapper"] { outline: 2px solid #f59e0b !important; outline-offset: 2px !important; }
+[data-sf-entry-cat="fake"] { outline: 2px solid #e53935 !important; outline-offset: 2px !important; }
+[data-sf-entry-cat="direct"] { outline: 2px solid #2e9e4f !important; outline-offset: 2px !important; }
+.sf-entry-confirm { position: fixed !important; left: 50% !important; bottom: 24px !important; transform: translateX(-50%) !important;
+  z-index: 2147483646 !important; width: min(460px, calc(100vw - 32px)) !important; box-sizing: border-box !important;
+  padding: 14px 16px !important; border-radius: 14px !important; background: rgba(20, 22, 30, .96) !important; color: #fff !important;
+  border: 1px solid rgba(255, 255, 255, .22) !important; box-shadow: 0 16px 50px rgba(0, 0, 0, .5) !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif !important;
+  animation: sf-toast-in .2s ease both !important; }
+.sf-entry-confirm .sf-ec-title { font-size: calc(14px * var(--sf-scale, 1)) !important; font-weight: 800 !important; margin: 0 0 5px 0 !important; }
+.sf-entry-confirm .sf-ec-desc { font-size: calc(12.5px * var(--sf-scale, 1)) !important; line-height: 1.55 !important; color: rgba(255, 255, 255, .86) !important;
+  margin: 0 0 4px 0 !important; overflow-wrap: anywhere !important; }
+.sf-entry-confirm .sf-ec-host { font-size: calc(11.5px * var(--sf-scale, 1)) !important; color: rgba(255, 255, 255, .6) !important;
+  margin: 0 0 10px 0 !important; word-break: break-all !important; }
+.sf-entry-confirm .sf-ec-row { display: flex !important; gap: 10px !important; justify-content: flex-end !important; }
+.sf-entry-confirm button { cursor: pointer !important; border-radius: 9px !important; padding: 8px 14px !important;
+  font-size: calc(12.5px * var(--sf-scale, 1)) !important; font-weight: 700 !important; font-family: inherit !important; }
+.sf-entry-confirm .sf-ec-cancel { background: rgba(255, 255, 255, .10) !important; color: #fff !important; border: 1px solid rgba(255, 255, 255, .25) !important; }
+.sf-entry-confirm .sf-ec-go { background: #f59e0b !important; color: #1b1300 !important; border: 1px solid #ffd08a !important; }

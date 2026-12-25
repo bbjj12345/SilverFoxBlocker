@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/collect.js（+ src/platform/collect/**）
  *    构建：node build/build.mjs
- *    版本：3.22.16
+ *    版本：3.23.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleCollect = (() => {
@@ -69,6 +69,21 @@ var SFBundleCollect = (() => {
       });
     } catch (e) {
     }
+    const scriptSrcs = [];
+    try {
+      doc.querySelectorAll("script[src]").forEach((s) => {
+        if (!isExecutableScript(s)) return;
+        const raw = s.getAttribute("src") || "";
+        if (!raw || scriptSrcs.length >= 8) return;
+        try {
+          const u = new URL(raw, loc.href);
+          if (!/^https?:$/.test(u.protocol)) return;
+          if (scriptSrcs.indexOf(u.href) === -1) scriptSrcs.push(u.href);
+        } catch (e) {
+        }
+      });
+    } catch (e) {
+    }
     const iframeSrcs = [];
     try {
       doc.querySelectorAll("iframe,frame,object,embed").forEach((f) => {
@@ -121,6 +136,7 @@ var SFBundleCollect = (() => {
       links,
       iframeSrcs,
       metaRefreshUrls,
+      scriptSrcs,
       _seen: seen,
       // ★ 2026-11-24：供「下载链接运行时改写」维度使用（见 href-watch.js）
       hrefRewrites: env.hrefRewrites || 0

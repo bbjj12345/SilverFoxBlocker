@@ -170,6 +170,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = SF_BG;`
     footer: ''
   },
   {
+    /* ★ 2026-12-24：页面世界 /api.php 响应观测（manifest content_scripts world:"MAIN"）。
+       与 content/content.js 一样是「只执行、不导出」的 IIFE，不挂任何全局。 */
+    entry: 'src/content/page-hook.js',
+    outfile: 'content/page-hook.js',
+    sources: 'src/content/page-hook.js（页面世界只读观测，不挂全局）',
+    globalName: '',
+    footer: ''
+  },
+  {
     /* 内容脚本主体：**唯一一个不挂全局的产物**。
        它读 window.SF_ANALYZER / SF_COLLECT / SF_UI 等既有全局，自己不导出任何东西，
        所以既不需要 globalName 也不需要 footer —— 加了反而会凭空多出一个全局（违反 R-7）。

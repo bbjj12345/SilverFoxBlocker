@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/analyzer.js（+ src/domain/{lists,engine}、src/kernel、src/i18n/legacy-sfdt）
  *    构建：node build/build.mjs
- *    版本：3.22.16
+ *    版本：3.23.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundle = (() => {
@@ -1447,8 +1447,71 @@ var SFBundle = (() => {
     };
   }
 
+  // src/domain/engine/archive-header.js
+  var ZIP_MAGIC = [80, 75, 3, 4];
+  var ZIP_EMPTY_MAGIC = [80, 75, 5, 6];
+  var RAR4_MAGIC = [82, 97, 114, 33, 26, 7, 0];
+  var RAR5_MAGIC = [82, 97, 114, 33, 26, 7, 1, 0];
+  var SEVENZ_MAGIC = [55, 122, 188, 175, 39, 28];
+  var GZIP_MAGIC = [31, 139];
+  function startsWith(b, sig) {
+    if (!b || typeof b.length !== "number" || b.length < sig.length) return false;
+    for (let i = 0; i < sig.length; i++) {
+      if ((b[i] & 255) !== sig[i]) return false;
+    }
+    return true;
+  }
+  function parseArchiveHeader(bytes) {
+    const b = bytes && typeof bytes.length === "number" ? bytes : [];
+    if (b.length < 4) return { archive: false, format: "", encrypted: null };
+    if (startsWith(b, ZIP_MAGIC)) {
+      if (b.length < 8) return { archive: true, format: "zip", encrypted: null };
+      const flag = b[6] & 255 | (b[7] & 255) << 8;
+      return { archive: true, format: "zip", encrypted: (flag & 1) !== 0 };
+    }
+    if (startsWith(b, ZIP_EMPTY_MAGIC)) {
+      return { archive: true, format: "zip", encrypted: false };
+    }
+    if (startsWith(b, RAR4_MAGIC)) {
+      if (b.length >= 12) {
+        const mainFlags = b[10] & 255 | (b[11] & 255) << 8;
+        if (mainFlags & 128) return { archive: true, format: "rar4", encrypted: true };
+      }
+      if (b.length >= 14) {
+        const mainSize = b[12] & 255 | (b[13] & 255) << 8;
+        const p = 7 + mainSize;
+        if (p > 0 && p + 5 <= b.length) {
+          const ftype = b[p + 2] & 255;
+          if (ftype === 116) {
+            const fflags = b[p + 3] & 255 | (b[p + 4] & 255) << 8;
+            return { archive: true, format: "rar4", encrypted: (fflags & 4) !== 0 };
+          }
+        }
+      }
+      return { archive: true, format: "rar4", encrypted: null };
+    }
+    if (startsWith(b, RAR5_MAGIC)) return { archive: true, format: "rar5", encrypted: null };
+    if (startsWith(b, SEVENZ_MAGIC)) return { archive: true, format: "7z", encrypted: null };
+    if (startsWith(b, GZIP_MAGIC)) return { archive: true, format: "gzip", encrypted: false };
+    return { archive: false, format: "", encrypted: null };
+  }
+
   // src/data/link-anchors.js
   var FRIENDLY_MARKERS = ["友情链接", "合作伙伴", "相关网站", "推荐网站", "互换链接", "友链"];
+
+  // src/data/wrapper-terms.js
+  var WRAPPER_PREREQ_RE_SRC = "(?:需要?|须|请)?(?:先|首先|提前)安装[^。；;，,]{0,40}?(?:软件市场|软件管家|软件中心|软件商店|软件库|应用商店|应用市场|应用中心|下载器|安装器|安装助手|下载助手|装机助手|装机工具|一键装机|工具箱|软件盒子|应用盒子|安装盒子)";
+  var WRAPPER_VIA_RE_SRC = "(?:再|并|然后)?(?:通过|使用)[^。；;，,]{0,30}?(?:软件市场|软件管家|软件中心|软件商店|软件库|应用商店|应用市场|应用中心|下载器|安装器|安装助手|下载助手|装机助手|装机工具|一键装机|工具箱|软件盒子|应用盒子|安装盒子)[^。；;，,]{0,20}?(?:完成|进行|实现)?(?:安装|下载)";
+  var WRAPPER_THIRDPARTY_RE_SRC = "提供第三方(?:软件)?下载服务|由[^。；;]{0,40}?(?:软件市场|软件管家|软件中心|软件商店|软件库|应用商店|应用市场|应用中心|下载器|安装器|安装助手|下载助手|装机助手|装机工具|一键装机|工具箱|软件盒子|应用盒子|安装盒子)[^。；;]{0,20}?提供(?:第三方)?(?:软件)?下载";
+  var WRAPPER_FLOW_RE_SRC = "(?:下载流程|安装流程)[\\s\\S]{0,260}?(?:软件市场|软件管家|软件中心|软件商店|软件库|应用商店|应用市场|应用中心|下载器|安装器|安装助手|下载助手|装机助手|装机工具|一键装机|工具箱|软件盒子|应用盒子|安装盒子)[\\s\\S]{0,260}?(?:自动(?:调起|安装|捆绑|静默)|静默安装|捆绑安装|一键安装)";
+  var WRAPPER_CTA_RE_SRC = "(?:立即|高速|安全|免费|一键|极速|点击|马上|直接)下载|下载(?:安装|客户端)";
+  var WRAPPER_CLEAN_CHANNEL_RE_SRC = "本地下载|普通下载|普通网络下载|通用网络下载|直接下载";
+
+  // src/data/icp-format.js
+  var ICP_PROVINCE_CHARS = "京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝蜀黔滇藏陕甘青宁新川贵云";
+  var ICP_PREFIX_RE_SRC = "^(?:京|津|冀|晋|蒙|辽|吉|黑|沪|苏|浙|皖|闽|赣|鲁|豫|鄂|湘|粤|桂|琼|渝|蜀|黔|滇|藏|陕|甘|青|宁|新|川|贵|云|兵|教|工信)";
+  var ICP_EXTRACT_TAIL_RE_SRC = "ICP\\d+号?|ICP备\\d{6,12}号?";
+  var ICP_PLACEHOLDER_TAIL_RE_SRC = "?\\s*ICP\\s*[备证]\\s*\\d{6,12}\\s*号(?:\\s*-\\s*\\d+)?";
 
   // src/i18n/lang.js
   var LANG_ZH = "zh_CN";
@@ -2103,6 +2166,19 @@ var SFBundle = (() => {
   var _MANUAL_BRAND_SET = new Set((DATA.BRAND_KEYWORDS || []).map((k) => k.toLowerCase()));
   var _DERIVED_ONLY_SET = new Set(_officialBrandTokens.filter((t) => !_MANUAL_BRAND_SET.has(t)));
   var _SPOOF_KW_SET = new Set(SPOOF_KEYWORDS);
+  function isBrandClaimHost(hostname) {
+    const h = String(hostname || "").toLowerCase().replace(WWW_RE, "");
+    if (!h || h.indexOf(".") === -1) return false;
+    const reg = getRegistrableDomain(h) || h;
+    const stem = reg.split(".")[0];
+    if (!stem) return false;
+    for (const kw of _MANUAL_BRAND_SET) {
+      if (!kw) continue;
+      if (stem === kw) return true;
+      if (kw.length >= 4 && stem.indexOf(kw) !== -1) return true;
+    }
+    return false;
+  }
   var _QUAL_RULES = (() => {
     const src = DATA.BRAND_QUALIFIER_RULES && typeof DATA.BRAND_QUALIFIER_RULES === "object" ? DATA.BRAND_QUALIFIER_RULES : {};
     const out = { roots: /* @__PURE__ */ new Map(), tails: /* @__PURE__ */ new Map() };
@@ -2371,7 +2447,15 @@ var SFBundle = (() => {
     "posing",
     "steal",
     "longest",
-    "surprising"
+    "surprising",
+    // ★ 2026-12-24：品牌目录再补词后英文词表扫描新撞出的常见词
+    //   music↔musify、tools/pools↔utools、quick/quickly↔quickq、rabbit↔tabbit
+    "music",
+    "tools",
+    "pools",
+    "quick",
+    "quickly",
+    "rabbit"
   ]);
   var HOMOGLYPH_MAP = [
     [/0/g, "o"],
@@ -2840,11 +2924,16 @@ var SFBundle = (() => {
   function isIcpExemptHost(hostname) {
     return _memoHost(_icpExemptCache, hostname, (h) => _suffixHit(ICP_EXEMPT_SET, h));
   }
+  var ICP_PROV_RE = new RegExp(ICP_PREFIX_RE_SRC);
+  var ICP_CHAR_CLASS = "[" + ICP_PROVINCE_CHARS + "]";
+  var _ICP_PREFIX_STRIP_RE = new RegExp("^" + ICP_CHAR_CLASS);
+  var _ICP_EXTRACT_RE = new RegExp("(?:" + ICP_CHAR_CLASS + ICP_EXTRACT_TAIL_RE_SRC + ")", "i");
+  var _ICP_PLACEHOLDER_HTML_RE = new RegExp(ICP_CHAR_CLASS + ICP_PLACEHOLDER_TAIL_RE_SRC, "i");
   var ICP_PLACEHOLDER_SET = new Set(
     (DATA.ICP_PLACEHOLDER_NUMBERS || []).map((s) => _icpPlaceholderCore(s))
   );
   function _icpPlaceholderCore(num) {
-    return String(num || "").replace(/\s+/g, "").toUpperCase().replace(/^[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新]/, "");
+    return String(num || "").replace(/\s+/g, "").toUpperCase().replace(_ICP_PREFIX_STRIP_RE, "");
   }
   function _isPlaceholderIcpNumber(num) {
     const n = _icpPlaceholderCore(num);
@@ -2939,10 +3028,10 @@ var SFBundle = (() => {
   }
   function extractIcp(html) {
     const h = html || "";
-    const hasIcpNumber = /(?:[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新]ICP[\d]+号?|ICP备[\d]{6,12}号?)/i.test(h) || /ICP\/IP地址\/域名信息备案管理系统/.test(h) || /beian\.miit\.gov\.cn/i.test(h);
+    const hasIcpNumber = _ICP_EXTRACT_RE.test(h) || /ICP\/IP地址\/域名信息备案管理系统/.test(h) || /beian\.miit\.gov\.cn/i.test(h);
     const hasGovIcp = /www\.beian\.gov\.cn|公网安备|公安局备案|联网备案/i.test(h);
     let icpNumber = null;
-    const m = h.match(/(?:[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新]ICP[\d]+号?|ICP备[\d]{6,12}号?)/i);
+    const m = h.match(_ICP_EXTRACT_RE);
     if (m) icpNumber = m[0];
     return { hasIcpNumber, hasGovIcp, icpNumber };
   }
@@ -3562,6 +3651,21 @@ var SFBundle = (() => {
     const html = data.html || "";
     const scripts = data.scripts || [];
     const joined = data._joinedScripts;
+    const probes = Array.isArray(data.apiProbes) ? data.apiProbes : [];
+    const apiHit = probes.find(function(p) {
+      return p && p.hasDlLink === true && /\/api\.php(?:[?#]|$)/i.test(String(p.url || ""));
+    });
+    if (apiHit) {
+      const dlCtx = /(下载|立即下载|免费下载|安装包|安装|客户端|download)/i.test(html + " " + (joined || ""));
+      if (dlCtx) {
+        return mk(
+          true,
+          40,
+          M("LBL_RUNTIME_DOWNLOAD"),
+          M("REDIR_RUNTIME_DOWNLOAD_03", { p0: String(apiHit.url || "").slice(0, 120) })
+        );
+      }
+    }
     if (!joined) return mk(false, 0, M("LBL_RUNTIME_DOWNLOAD"), "");
     const tempAnchorClick = /createElement\(\s*['"]a['"]\s*\)[\s\S]{0,600}?\.click\(\)/i.test(joined) || /appendChild\([^)]*\)[\s\S]{0,300}?\.click\(\)/i.test(joined);
     if (!tempAnchorClick) return mk(false, 0, M("LBL_RUNTIME_DOWNLOAD"), "");
@@ -3742,13 +3846,41 @@ var SFBundle = (() => {
   }
   function detPasswordArchive(data) {
     const links = data.links || [];
-    const lowerHtml = data._lowerHtml;
-    const hasArchive = links.some((l) => {
-      const c = classifyLinkCached(l);
-      return c === "archive" || c === "cloud";
-    });
-    if (!hasArchive) return mk(false, 0, M("LBL_PASSWORD_ARCHIVE"), "");
-    if (/解压密码|提取密码|压缩包密码|解压码|解压口令|密码[:：]?\s*[一-龥a-z0-9]{4,}|password\s*[:：]/i.test(lowerHtml)) {
+    const archiveHrefs = [];
+    for (const l of links) {
+      if (!l) continue;
+      if (classifyLinkCached(l) !== "archive") continue;
+      const h = String(l.href || "").trim();
+      if (h && archiveHrefs.indexOf(h) === -1) archiveHrefs.push(h);
+    }
+    if (!archiveHrefs.length) return mk(false, 0, M("LBL_PASSWORD_ARCHIVE"), "");
+    const probes = Array.isArray(data.archiveProbes) ? data.archiveProbes : [];
+    if (!probes.length) return mk(false, 0, M("LBL_PASSWORD_ARCHIVE"), "");
+    const byHref = /* @__PURE__ */ Object.create(null);
+    for (const p of probes) {
+      if (!p || typeof p.href !== "string") continue;
+      if (!byHref[p.href]) byHref[p.href] = p;
+    }
+    let confirmedEncrypted = false;
+    let undeterminedArchive = false;
+    for (const href of archiveHrefs) {
+      const p = byHref[href];
+      if (!p || p.ok !== true || !Array.isArray(p.bytes) || !p.bytes.length) continue;
+      const sig = parseArchiveHeader(p.bytes);
+      if (!sig || sig.archive !== true) continue;
+      if (sig.encrypted === true) {
+        confirmedEncrypted = true;
+        break;
+      }
+      if (sig.encrypted === null) undeterminedArchive = true;
+    }
+    if (confirmedEncrypted) {
+      return mk(true, 26, M("LBL_PASSWORD_ARCHIVE_DIST"), M("DL_PASSWORD_ARCHIVE_06"));
+    }
+    const textCue = /解压密码|压缩包密码|解压码|解压口令|unzip\s*password|zip\s*password|archive\s*password/i.test(
+      String(data._titleHtmlLower || "") + " " + String(data._lowerHtml || "")
+    );
+    if (undeterminedArchive && textCue) {
       return mk(true, 26, M("LBL_PASSWORD_ARCHIVE_DIST"), M("DL_PASSWORD_ARCHIVE_06"));
     }
     return mk(false, 0, M("LBL_PASSWORD_ARCHIVE"), "");
@@ -3965,13 +4097,77 @@ var SFBundle = (() => {
         best = { count: g.count, plats: g.plats.size, href };
       }
     });
-    if (!best) return mk(false, 0, M("LBL_SHARED_PACKAGE"), "");
-    return mk(
-      true,
-      26,
-      M("LBL_SHARED_PACKAGE"),
-      M("DL_SHARED_PACKAGE_02", { p0: best.plats, p1: best.count, p2: best.href.slice(0, 100) })
-    );
+    if (best) {
+      return mk(
+        true,
+        26,
+        M("LBL_SHARED_PACKAGE"),
+        M("DL_SHARED_PACKAGE_02", { p0: best.plats, p1: best.count, p2: best.href.slice(0, 100) })
+      );
+    }
+    if (getSpoof(data)) {
+      const epGroups = /* @__PURE__ */ new Map();
+      const pageHost = (data.hostname || "").toLowerCase().replace(WWW_RE, "");
+      for (const l of data.links || []) {
+        const href = String(l && l.href || "").trim();
+        if (!href || SKIP_HREF_RE.test(href)) continue;
+        const text = String(l && l.text || "");
+        if (!/下载|download|安装|获取/i.test(text)) continue;
+        try {
+          const u = new URL(href, "https://" + (pageHost || "example.com"));
+          if (!/^https?:$/.test(u.protocol)) continue;
+          if (u.search) continue;
+          if (!/\/download\.php$/i.test(u.pathname) && !/\/down\/[^/]+$/i.test(u.pathname)) continue;
+          const key = u.href;
+          if (!epGroups.has(key)) epGroups.set(key, { count: 0, plats: /* @__PURE__ */ new Set() });
+          const g = epGroups.get(key);
+          g.count++;
+          for (const p of PLATFORM_LABEL_RES) if (p.test(text)) g.plats.add(String(p));
+        } catch (e) {
+        }
+      }
+      let endpoint = null;
+      epGroups.forEach(function(g, href) {
+        if (g.count >= 3 && g.plats.size >= 3 && !endpoint) endpoint = { count: g.count, plats: g.plats.size, href };
+      });
+      if (endpoint) {
+        return mk(
+          true,
+          26,
+          M("LBL_SHARED_PACKAGE"),
+          M("DL_SHARED_PACKAGE_03", { p0: endpoint.plats, p1: endpoint.count, p2: endpoint.href.slice(0, 100) })
+        );
+      }
+    }
+    return mk(false, 0, M("LBL_SHARED_PACKAGE"), "");
+  }
+  var _WRAPPER_PREREQ_RE = new RegExp(WRAPPER_PREREQ_RE_SRC, "i");
+  var _WRAPPER_VIA_RE = new RegExp(WRAPPER_VIA_RE_SRC, "i");
+  var _WRAPPER_THIRDPARTY_RE = new RegExp(WRAPPER_THIRDPARTY_RE_SRC, "i");
+  var _WRAPPER_FLOW_RE = new RegExp(WRAPPER_FLOW_RE_SRC, "i");
+  var _WRAPPER_CTA_RE = new RegExp(WRAPPER_CTA_RE_SRC, "i");
+  var _WRAPPER_CLEAN_CHANNEL_RE = new RegExp(WRAPPER_CLEAN_CHANNEL_RE_SRC, "i");
+  function detThirdPartyWrapper(data) {
+    const label = M("LBL_THIRD_PARTY_WRAPPER");
+    const title = String(data.title || "").toLowerCase();
+    if (!title || !blobHasBrand(title)) return mk(false, 0, label, "");
+    if (isOfficialDomain(data.hostname)) return mk(false, 0, label, "");
+    const pageHost = (data.hostname || "").toLowerCase().replace(WWW_RE, "");
+    if (isTrustedDownloadHost(pageHost)) return mk(false, 0, label, "");
+    if (getSpoof(data)) return mk(false, 0, label, "");
+    const plain = String(data.html || "").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").toLowerCase();
+    if (!plain) return mk(false, 0, label, "");
+    const _ea = data.entryAudit && typeof data.entryAudit === "object" ? data.entryAudit : null;
+    const _eaAllBad = !!(_ea && _ea.allBad === true);
+    if (!(hasDownloadLink(data) || _WRAPPER_CTA_RE.test(plain) || _eaAllBad)) return mk(false, 0, label, "");
+    let hits = 0;
+    if (_WRAPPER_PREREQ_RE.test(plain)) hits++;
+    if (_WRAPPER_VIA_RE.test(plain)) hits++;
+    if (_WRAPPER_THIRDPARTY_RE.test(plain)) hits++;
+    if (_WRAPPER_FLOW_RE.test(plain)) hits++;
+    const cleanChannel = _ea ? Number(_ea.clean) > 0 : _WRAPPER_CLEAN_CHANNEL_RE.test(plain);
+    if (hits < (cleanChannel ? 3 : 2) && !_eaAllBad) return mk(false, 0, label, "");
+    return mk(true, 40, label, M("WRAPPER_THIRD_PARTY_01"));
   }
   function detHrefRewrite(data) {
     const n = Number(data.hrefRewrites || 0);
@@ -3992,7 +4188,6 @@ var SFBundle = (() => {
     }
     return mk(true, 20, M("LBL_BRAND_OFFICIAL_CLAIM"), catM([s.detail, M("SPOOF_BRAND_OFFICIAL_CLAIM_01")]));
   }
-  var ICP_PROV_RE = /^(?:京|津|冀|晋|蒙|辽|吉|黑|沪|苏|浙|皖|闽|赣|鲁|豫|鄂|湘|粤|桂|琼|渝|川|贵|云|藏|陕|甘|青|宁|新|兵|教|工信)/;
   function detIcpFormat(data) {
     const icp = data.icp || {};
     const num = String(icp.icpNumber || "").replace(/\s+/g, "");
@@ -4000,7 +4195,6 @@ var SFBundle = (() => {
     const auth = data.icpAuth || {};
     if (auth.queried && auth.hasIcp) return mk(false, 0, M("LBL_ICP_FORMAT"), "");
     const bits = [];
-    if (!ICP_PROV_RE.test(num)) bits.push(M("ICP_ICP_FORMAT_04"));
     const sm = num.match(/备(\d{1,12})号/);
     const serial = sm ? sm[1] : "";
     if (serial && serial.length < 6) bits.push(M("ICP_ICP_FORMAT_03", { p0: serial.length }));
@@ -4021,7 +4215,7 @@ var SFBundle = (() => {
     const icp = data.icp || {};
     let num = String(icp.icpNumber || "").replace(/\s+/g, "");
     if (!num && data.html) {
-      const m = String(data.html).match(/[京津冀晋蒙辽吉黑沪苏浙皖闽赣鲁豫鄂湘粤桂琼渝川贵云藏陕甘青宁新]?\s*ICP\s*[备证]\s*\d{6,12}\s*号(?:\s*-\s*\d+)?/i);
+      const m = String(data.html).match(_ICP_PLACEHOLDER_HTML_RE);
       if (m) num = m[0].replace(/\s+/g, "");
     }
     if (!num) return mk(false, 0, M("LBL_ICP_PLACEHOLDER"), "");
@@ -4064,6 +4258,10 @@ var SFBundle = (() => {
         break;
       }
       if (NOAH_API_RE.lastIndex === nm.index) NOAH_API_RE.lastIndex++;
+    }
+    const extHits = Array.isArray(data.extScriptHits) ? data.extScriptHits : [];
+    if (extHits.length && extHits[0] && extHits[0].host) {
+      hits.push(M("INTEL_BLACKHAT_FINGERPRINT_05", { p0: String(extHits[0].host).slice(0, 80) }));
     }
     if (!hits.length) return mk(false, 0, M("LBL_BLACKHAT_FINGERPRINT"), "");
     return mk(true, 45, M("LBL_BLACKHAT_FINGERPRINT"), M("INTEL_BLACKHAT_MAIN", { p0: joinM(hits, "INTEL_BLACKHAT_FINGERPRINT_01") }));
@@ -4131,7 +4329,8 @@ var SFBundle = (() => {
     "scriptedDownload",
     "blackhatFingerprint",
     "sharedPackage",
-    "tempObjectBucket"
+    "tempObjectBucket",
+    "thirdPartyWrapper"
   ];
   var FEATURE_WEAK = [
     "icpMissing",
@@ -4184,6 +4383,11 @@ var SFBundle = (() => {
   var TEXT_SOFT_CAP = 20;
   var CODE_QUALITY_IDS = ["codeEngineering", "lowQuality"];
   var CODE_QUALITY_CAP = 20;
+  var EVIDENCE_SHARED_GROUPS = [
+    { ids: ["noahKit", "runtimeDownload"], cap: 50 },
+    { ids: ["brandedExe", "brandedSoftSite"], cap: 20 },
+    { ids: ["payloadNamePattern", "doubleExt"], cap: 40 }
+  ];
   function _capDimGroup(objs, cap) {
     const items = (objs || []).filter(function(o) {
       return o && o.weight > 0;
@@ -4313,6 +4517,7 @@ var SFBundle = (() => {
     { id: "icpPlaceholder", fn: detIcpPlaceholder },
     { id: "blackhatFingerprint", fn: detBlackhatFingerprint },
     { id: "antiDeveloper", fn: detAntiDeveloper },
+    { id: "thirdPartyWrapper", fn: detThirdPartyWrapper },
     // ★ 2026-12-23：临时对象存储桶（阿里云 OSS）投递维度；放末尾以便使用前序维度已写入的 features 判背景分
     { id: "tempObjectBucket", fn: detectTempBucket }
   ];
@@ -4486,7 +4691,7 @@ var SFBundle = (() => {
       { ids: DL_CHAIN_IDS, cap: DL_CHAIN_CAP },
       { ids: TEMP_BUCKET_IDS, cap: TEMP_BUCKET_CAP },
       { ids: TEXT_SOFT_IDS, cap: TEXT_SOFT_CAP }
-    ];
+    ].concat(EVIDENCE_SHARED_GROUPS);
     for (const g of _p2Groups) {
       if (options.weights && g.ids.some((id) => typeof options.weights[id] === "number")) continue;
       const _objs = [];
@@ -4530,7 +4735,7 @@ var SFBundle = (() => {
     const cfg = comboConfig(options.sensitivity);
     const strongHits = STRONG.filter((id) => features[id]);
     const hardHits = FEATURE_HARD.filter((id) => features[id]);
-    const mediumHits = MEDIUM.filter((id) => features[id] && id !== "tempObjectBucket");
+    const mediumHits = MEDIUM.filter((id) => features[id] && id !== "tempObjectBucket" && id !== "thirdPartyWrapper");
     const weakHits = WEAK.filter((id) => features[id]);
     const otherCount = mediumHits.length + weakHits.length;
     if (level !== "danger") {
@@ -4590,32 +4795,31 @@ var SFBundle = (() => {
     };
   }
   var CATEGORIES = [
-    // 旧（2026-12-22 P0 前，上限写 60；现改为分层 45/10/5，上限取 45）：
-    // { id: 'domainImpersonation', label: M('LBL_SPOOF'), weight: 60, desc: M('DSC_DOMAIN_IMPERSONATION') },
     { id: "domainImpersonation", label: M("LBL_SPOOF"), weight: 45, desc: M("DSC_DOMAIN_IMPERSONATION") },
+    // perHit = 每出现 1 处 +4 分，weight = 上限 16 分（4 处封顶）
+    { id: "fakeOfficial", label: M("LBL_FAKE_OFFICIAL"), weight: 16, perHit: 4, desc: M("DSC_FAKE_OFFICIAL") },
+    { id: "brandOfficialClaim", label: M("LBL_BRAND_OFFICIAL_CLAIM"), weight: 20, desc: M("DSC_BRAND_OFFICIAL_CLAIM") },
     { id: "icpMissing", label: M("LBL_ICP_MISSING"), weight: 18, desc: M("DSC_ICP_MISSING") },
+    { id: "icpFormat", label: M("LBL_ICP_FORMAT"), weight: 12, desc: M("DSC_ICP_FORMAT") },
+    { id: "icpPlaceholder", label: M("LBL_ICP_PLACEHOLDER"), weight: 30, desc: M("DSC_ICP_PLACEHOLDER") },
     { id: "icpStolen", label: M("LBL_ICP_STOLEN"), weight: 55, desc: M("DSC_ICP_STOLEN") },
-    { id: "codeEngineering", label: M("LBL_CODE_ENGINEERING"), weight: 28, desc: M("DSC_CODE_ENGINEERING") },
+    // ★ 2026-12-23：临时对象存储桶（阿里云 OSS）投递维度（上限 26 = 形态 8 + key 8 + 背景 10）
+    { id: "tempObjectBucket", label: M("LBL_TEMP_OBJECT_BUCKET"), weight: 26, desc: M("DSC_TEMP_OBJECT_BUCKET") },
     /* 2026-12-14：旧值 50 是 2026-10-27 那次重写之前的口径，检测器早已封顶 24
        （占比 +16、外链分散再 +8），设置页却一直写着 50 —— 用户按 50 理解「这一项最多值 50」，
        实际最多只给 24。旧行保留：
        { id: 'linkAnalysis', label: M('LBL_LINK_ANALYSIS'), weight: 50, desc: M('DSC_LINK_ANALYSIS') }, */
     { id: "linkAnalysis", label: M("LBL_LINK_ANALYSIS"), weight: 24, desc: M("DSC_LINK_ANALYSIS") },
+    { id: "cloudDiskDist", label: M("LBL_CLOUD_DISK"), weight: 30, desc: M("DSC_CLOUD_DISK_DIST") },
+    { id: "passwordArchive", label: M("LBL_PASSWORD_ARCHIVE_B"), weight: 26, desc: M("DSC_PASSWORD_ARCHIVE") },
     // perHit = 单价（每条 +10），weight = 上限（2 条封顶 20）；perHit 只作元信息（说明文案与后续界面用），引擎不读它
     { id: "crossDomainDownload", label: M("LBL_CROSS_DOMAIN_DOWNLOAD"), weight: 20, perHit: 10, desc: M("DSC_CROSS_DOMAIN_DOWNLOAD") },
     { id: "blacklistedPayload", label: M("LBL_BLACKLISTED_PAYLOAD"), weight: 45, desc: M("DSC_BLACKLISTED_PAYLOAD") },
+    { id: "redirectIframe", label: M("LBL_REDIRECT"), weight: 12, desc: M("DSC_REDIRECT_IFRAME") },
     { id: "domainAge", label: M("LBL_DOMAIN_AGE"), weight: 60, desc: M("DSC_DOMAIN_AGE") },
+    { id: "codeEngineering", label: M("LBL_CODE_ENGINEERING"), weight: 28, desc: M("DSC_CODE_ENGINEERING") },
     { id: "lowQuality", label: M("LBL_LOW_QUALITY"), weight: 18, desc: M("DSC_LOW_QUALITY") },
     { id: "execDownload", label: M("LBL_EXEC_DOWNLOAD"), weight: 12, desc: M("DSC_EXEC_DOWNLOAD") },
-    { id: "cloudDiskDist", label: M("LBL_CLOUD_DISK"), weight: 30, desc: M("DSC_CLOUD_DISK_DIST") },
-    { id: "obfuscatedJs", label: M("LBL_OBFUSCATED_JS"), weight: 30, desc: M("DSC_OBFUSCATED_JS") },
-    // 旧（2026-12-22 校准前）：{ id: 'vmDetection', label: M('LBL_VM_DETECTION'), weight: 35, desc: M('DSC_VM_DETECTION') },
-    // 新：中档可疑线 40，单条 VM/沙箱探测也应达到可疑线（35 差 5 分永远停在 safe）
-    { id: "vmDetection", label: M("LBL_VM_DETECTION"), weight: 40, desc: M("DSC_VM_DETECTION") },
-    { id: "socialEngineering", label: M("LBL_SOCIAL"), weight: 24, desc: M("DSC_SOCIAL_ENGINEERING") },
-    // perHit = 每出现 1 处 +4 分，weight = 上限 16 分（4 处封顶）
-    { id: "fakeOfficial", label: M("LBL_FAKE_OFFICIAL"), weight: 16, perHit: 4, desc: M("DSC_FAKE_OFFICIAL") },
-    { id: "redirectIframe", label: M("LBL_REDIRECT"), weight: 12, desc: M("DSC_REDIRECT_IFRAME") },
     { id: "noahKit", label: M("LBL_NOAH_KIT"), weight: 50, desc: M("DSC_NOAH_KIT") },
     { id: "downloadRedirector", label: M("LBL_DOWNLOAD_REDIRECTOR"), weight: 45, desc: M("DSC_DOWNLOAD_REDIRECTOR") },
     { id: "runtimeDownload", label: M("LBL_RUNTIME_DOWNLOAD"), weight: 50, desc: M("DSC_RUNTIME_DOWNLOAD") },
@@ -4626,24 +4830,25 @@ var SFBundle = (() => {
     { id: "brandedSoftSite", label: M("LBL_BRANDED_SOFT_SITE"), weight: 10, desc: M("DSC_BRANDED_SOFT_SITE") },
     { id: "badPayloadName", label: M("LBL_BAD_PAYLOAD_NAME"), weight: 45, desc: M("DSC_BAD_PAYLOAD_NAME") },
     { id: "payloadNamePattern", label: M("LBL_PAYLOAD_NAME_PATTERN"), weight: 40, desc: M("DSC_PAYLOAD_NAME_PATTERN") },
-    { id: "passwordArchive", label: M("LBL_PASSWORD_ARCHIVE_B"), weight: 26, desc: M("DSC_PASSWORD_ARCHIVE") },
+    { id: "doubleExt", label: M("LBL_DOUBLE_EXT"), weight: 30, desc: M("DSC_DOUBLE_EXT") },
+    { id: "socialEngineering", label: M("LBL_SOCIAL"), weight: 24, desc: M("DSC_SOCIAL_ENGINEERING") },
     { id: "lureTheme", label: M("LBL_LURE_THEME"), weight: 28, desc: M("DSC_LURE_THEME") },
     { id: "fakeUpdate", label: M("LBL_FAKE_UPDATE"), weight: 22, desc: M("DSC_FAKE_UPDATE") },
     { id: "friendlyLinks", label: M("LBL_FRIENDLY_LINKS"), weight: 30, desc: M("DSC_FRIENDLY_LINKS") },
-    { id: "doubleExt", label: M("LBL_DOUBLE_EXT"), weight: 30, desc: M("DSC_DOUBLE_EXT") },
     // ★ 2026-11-24：以下 8 项吸收自同类扩展（银狐拦截系统 2.0.0）的评分表，
     //   聚焦「诱导下载 / 灰产推广站」的**投递机制**特征（对方的主观文案类与纯 SEO 类规则按对比结论不吸收）。
     { id: "jsVoidDownload", label: M("LBL_JS_VOID_DOWNLOAD"), weight: 18, desc: M("DSC_JS_VOID_DOWNLOAD") },
     { id: "scriptedDownload", label: M("LBL_SCRIPTED_DOWNLOAD"), weight: 34, desc: M("DSC_SCRIPTED_DOWNLOAD") },
     { id: "sharedPackage", label: M("LBL_SHARED_PACKAGE"), weight: 26, desc: M("DSC_SHARED_PACKAGE") },
     { id: "hrefRewrite", label: M("LBL_HREF_REWRITE"), weight: 20, desc: M("DSC_HREF_REWRITE") },
-    { id: "brandOfficialClaim", label: M("LBL_BRAND_OFFICIAL_CLAIM"), weight: 20, desc: M("DSC_BRAND_OFFICIAL_CLAIM") },
-    { id: "icpFormat", label: M("LBL_ICP_FORMAT"), weight: 12, desc: M("DSC_ICP_FORMAT") },
-    { id: "icpPlaceholder", label: M("LBL_ICP_PLACEHOLDER"), weight: 30, desc: M("DSC_ICP_PLACEHOLDER") },
     { id: "blackhatFingerprint", label: M("LBL_BLACKHAT_FINGERPRINT"), weight: 45, desc: M("DSC_BLACKHAT_FINGERPRINT") },
+    { id: "obfuscatedJs", label: M("LBL_OBFUSCATED_JS"), weight: 30, desc: M("DSC_OBFUSCATED_JS") },
+    // 旧（2026-12-22 校准前）：{ id: 'vmDetection', label: M('LBL_VM_DETECTION'), weight: 35, desc: M('DSC_VM_DETECTION') },
+    // 新：中档可疑线 40，单条 VM/沙箱探测也应达到可疑线（35 差 5 分永远停在 safe）
+    { id: "vmDetection", label: M("LBL_VM_DETECTION"), weight: 40, desc: M("DSC_VM_DETECTION") },
     { id: "antiDeveloper", label: M("LBL_ANTI_DEVELOPER"), weight: 20, desc: M("DSC_ANTI_DEVELOPER") },
-    // ★ 2026-12-23：临时对象存储桶（阿里云 OSS）投递维度（上限 26 = 形态 8 + key 8 + 背景 10）
-    { id: "tempObjectBucket", label: M("LBL_TEMP_OBJECT_BUCKET"), weight: 26, desc: M("DSC_TEMP_OBJECT_BUCKET") }
+    // ★ 2026-12-24：第三方下载器/软件市场代装（品牌落地页，不声称官方；不参与组合升级）
+    { id: "thirdPartyWrapper", label: M("LBL_THIRD_PARTY_WRAPPER"), weight: 40, desc: M("DSC_THIRD_PARTY_WRAPPER") }
   ];
   var _CAT_BY_ID = (function() {
     const m = {};
@@ -4655,6 +4860,267 @@ var SFBundle = (() => {
     if (!(base > 0) || typeof raw !== "number" || typeof target !== "number") return target;
     const v = Math.round(raw * target / base);
     return raw < 0 ? -Math.abs(v) : v;
+  }
+
+  // src/domain/net/host.js
+  function stripWww(host) {
+    return String(host || "").replace(/^www\./, "");
+  }
+  var SECOND_LEVEL_SUFFIXES = [
+    "com.cn",
+    "net.cn",
+    "org.cn",
+    "gov.cn",
+    "edu.cn",
+    "co.uk",
+    "com.au",
+    "com.tw",
+    "co.jp"
+  ];
+  function registrableDomain(host) {
+    if (!host) return "";
+    const h = stripWww(String(host).toLowerCase());
+    const parts = h.split(".");
+    if (parts.length <= 2) return h;
+    if (parts.length >= 3 && SECOND_LEVEL_SUFFIXES.indexOf(parts.slice(-2).join(".")) !== -1) {
+      return parts.slice(-3).join(".");
+    }
+    return parts.slice(-2).join(".");
+  }
+
+  // src/data/partner-scope.js
+  var PARTNER_LIMITS = {
+    penalty: 45,
+    // 未收录 → 风险分 +45（仅在仿冒语境下、且无足够正向证据时）
+    trustReduce: 12,
+    // 白名单可信降分上限（仅 fresh + 非 danger + 双源正证）
+    freshDays: 30,
+    // 名单更新日距今 ≤30 天：可用于「可信降分」
+    maxAgeDays: 180,
+    // 超过：整份名单不再参与任何判定（避免过期白名单变成漏报源）
+    minPositiveSources: 2
+    // 双源正证：至少两项彼此独立的本地正向证据
+  };
+  var PARTNER_DENY_APEXES = [
+    // 共享托管 / 用户内容平台
+    "github.io",
+    "githubusercontent.com",
+    "gitlab.io",
+    "gitee.io",
+    "bitbucket.io",
+    "vercel.app",
+    "now.sh",
+    "netlify.app",
+    "netlify.com",
+    "pages.dev",
+    "workers.dev",
+    "herokuapp.com",
+    "herokussl.com",
+    "appspot.com",
+    "web.app",
+    "firebaseapp.com",
+    "glitch.me",
+    "surge.sh",
+    "fly.dev",
+    "onrender.com",
+    "render.com",
+    "railway.app",
+    "replit.dev",
+    "replit.app",
+    "repl.co",
+    "deno.dev",
+    "neocities.org",
+    "blogspot.com",
+    "blogger.com",
+    "wordpress.com",
+    "tumblr.com",
+    "wixsite.com",
+    "wix.com",
+    "weebly.com",
+    "squarespace.com",
+    "medium.com",
+    "substack.com",
+    "notion.site",
+    "notion.so",
+    "telegraph.ph",
+    // 云存储 / CDN / 基础设施根域
+    "cloudfront.net",
+    "amazonaws.com",
+    "azurewebsites.net",
+    "azureedge.net",
+    "cloudapp.net",
+    "aliyuncs.com",
+    "myqcloud.com",
+    "qcloud.com",
+    "qiniudn.com",
+    "bcebos.com",
+    "upyun.com",
+    "upaiyun.com",
+    "cdn77.org",
+    "fastly.net",
+    "akamaized.net",
+    "akamai.net",
+    "cloudflare.com",
+    "cloudflare.net",
+    "cloudflare-dns.com",
+    "googleapis.com",
+    "gstatic.com",
+    "googleusercontent.com",
+    "fbcdn.net",
+    "googlevideo.com",
+    "googletagmanager.com",
+    "domaincontrol.com",
+    // 短链
+    "bit.ly",
+    "bitly.com",
+    "t.co",
+    "tinyurl.com",
+    "tiny.cc",
+    "goo.gl",
+    "ow.ly",
+    "is.gd",
+    "v.gd",
+    "rebrand.ly",
+    "cutt.ly",
+    "shorturl.at",
+    "s.id",
+    "t.cn",
+    "url.cn",
+    "dwz.cn",
+    "suo.im",
+    "mrw.so",
+    "sourl.cn",
+    "b23.tv",
+    // 免费动态域名 / 隧道
+    "ddns.net",
+    "duckdns.org",
+    "no-ip.org",
+    "no-ip.com",
+    "dynu.net",
+    "hopto.org",
+    "zapto.org",
+    "dyndns.org",
+    "freeddns.org",
+    "ngrok.io",
+    "ngrok-free.app",
+    "trycloudflare.com",
+    "localhost.run",
+    "loca.lt",
+    "serveo.net"
+  ];
+
+  // src/domain/intel/partner-list.js
+  var _BARE_PUBLIC_SUFFIXES = [
+    "com.cn",
+    "net.cn",
+    "org.cn",
+    "gov.cn",
+    "edu.cn",
+    "ac.cn",
+    "co.uk",
+    "com.au",
+    "com.tw",
+    "co.jp",
+    "co.kr",
+    "com.hk"
+  ];
+  function partnerHostKey(raw) {
+    let h = String(raw == null ? "" : raw).trim().toLowerCase();
+    if (!h || h.length > 253) return "";
+    if (h.indexOf("://") !== -1 || h.indexOf("/") !== -1 || h.indexOf("*") !== -1) return "";
+    h = stripWww(h);
+    if (h.endsWith(".")) h = h.slice(0, -1);
+    if (!h || h.indexOf("..") !== -1 || h.endsWith("-") || h.startsWith("-")) return "";
+    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(h)) return "";
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return "";
+    return h;
+  }
+  function partnerScopeAllows(raw) {
+    const h = partnerHostKey(raw);
+    if (!h) return false;
+    for (let i = 0; i < PARTNER_DENY_APEXES.length; i++) {
+      const d = PARTNER_DENY_APEXES[i];
+      if (h === d || h.endsWith("." + d)) return false;
+    }
+    const reg = registrableDomain(h);
+    if (!reg || reg.indexOf(".") === -1) return false;
+    if (_BARE_PUBLIC_SUFFIXES.indexOf(h) !== -1 || _BARE_PUBLIC_SUFFIXES.indexOf(reg) !== -1) return false;
+    return true;
+  }
+  function preparePartnerEntries(entries) {
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    const dropped = { invalid: 0, scope: 0, duplicate: 0, nonstring: 0 };
+    if (!Array.isArray(entries)) return { domains: out, dropped };
+    for (let i = 0; i < entries.length; i++) {
+      const raw = entries[i];
+      if (typeof raw !== "string") {
+        dropped.nonstring++;
+        continue;
+      }
+      const k = partnerHostKey(raw);
+      if (!k) {
+        dropped.invalid++;
+        continue;
+      }
+      if (!partnerScopeAllows(k)) {
+        dropped.scope++;
+        continue;
+      }
+      const reg = registrableDomain(k);
+      if (!reg || reg.indexOf(".") === -1) {
+        dropped.invalid++;
+        continue;
+      }
+      if (seen.has(reg)) {
+        dropped.duplicate++;
+        continue;
+      }
+      seen.add(reg);
+      out.push(reg);
+    }
+    return { domains: out, dropped };
+  }
+  function partnerAgeDays(meta, nowMs) {
+    const m = meta || {};
+    const v = String(m.updated || m.version || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    const t = Date.parse(v + "T00:00:00Z");
+    if (!isFinite(t)) return null;
+    const now = typeof nowMs === "number" && isFinite(nowMs) ? nowMs : Date.now();
+    return Math.max(0, Math.floor((now - t) / 864e5));
+  }
+  function partnerFreshness(ageDays) {
+    if (typeof ageDays !== "number" || !isFinite(ageDays) || ageDays < 0) return "expired";
+    if (ageDays <= PARTNER_LIMITS.freshDays) return "fresh";
+    if (ageDays <= PARTNER_LIMITS.maxAgeDays) return "stale";
+    return "expired";
+  }
+  function evaluatePartnerSignal(input) {
+    const x = input || {};
+    const miss = function(gates2) {
+      return { kind: "none", delta: 0, code: "", gates: gates2 };
+    };
+    if (x.member !== true && x.member !== false) return miss(["no_signal"]);
+    if (x.knownBad) return miss(["known_bad"]);
+    if (!x.scopeOk) return miss(["scope"]);
+    const fresh = x.freshness;
+    const pos = typeof x.positiveSources === "number" && isFinite(x.positiveSources) ? x.positiveSources : 0;
+    const gates = [];
+    if (x.member === false) {
+      if (fresh !== "fresh" && fresh !== "stale") gates.push("expired");
+      if (!x.brandContext) gates.push("no_brand_context");
+      if (pos >= PARTNER_LIMITS.minPositiveSources) gates.push("sufficient_positive");
+      if (gates.length) return miss(gates);
+      return { kind: "penalize", delta: PARTNER_LIMITS.penalty, code: "PARTNER_UNLISTED", gates: [] };
+    }
+    if (fresh === "expired") gates.push("expired");
+    else if (fresh !== "fresh") gates.push("stale");
+    if (x.level === "danger") gates.push("danger");
+    else if (x.level !== "warn") gates.push("not_warn");
+    if (pos < PARTNER_LIMITS.minPositiveSources) gates.push("insufficient_positive");
+    if (gates.length) return miss(gates);
+    return { kind: "trust", delta: -PARTNER_LIMITS.trustReduce, code: "PARTNER_TRUSTED", gates: [] };
   }
 
   // src/i18n/legacy-sfdt.js
@@ -4732,6 +5198,11 @@ var SFBundle = (() => {
       zh_CN: (p) => `${p.p0} 个不同平台的 ${p.p1} 个下载按钮指向同一个安装包「${p.p2}」（正规分发不会用一个包冒充多平台）`,
       en_US: (p) => `${p.p1} download buttons across ${p.p0} platforms all point to the same installer "${p.p2}" (legitimate distribution does not pass one package off as several platforms)`
     },
+    // ★ 2026-12-24：多平台入口共用同一无参数下载端点（品牌仿冒语境）
+    DL_SHARED_PACKAGE_03: {
+      zh_CN: (p) => `${p.p0} 个不同平台的 ${p.p1} 个下载按钮共用同一个无参数下载端点「${p.p2}」（集中端点按请求头/参数决定投递物，静态看不到真实载荷）`,
+      en_US: (p) => `${p.p1} download buttons across ${p.p0} platforms share the same parameter-less download endpoint "${p.p2}" (a central endpoint decides the payload at request time, invisible to static scans)`
+    },
     DL_SCRIPTED_DOWNLOAD_03: {
       zh_CN: (p) => `脚本内集中定义了下载地址「${p.p0}」，页面各按钮共用这一个不带文件名的端点（真实载荷由服务端按参数投递，静态扫描看不到）`,
       en_US: (p) => `The script centrally defines the download address "${p.p0}", and every button shares this one filename-less endpoint (the server picks the payload by parameter, so static scanning sees nothing)`
@@ -4744,7 +5215,7 @@ var SFBundle = (() => {
       zh_CN: (p) => `下载链接「${p.p0}」使用双扩展名伪装（银狐常用文档/压缩包外衣藏可执行）`,
       en_US: (p) => `Download link "${p.p0}" uses a double extension (Silver Fox hides executables behind document / archive names)`
     },
-    DL_PASSWORD_ARCHIVE_06: { zh_CN: "压缩包/网盘分发并附「解压密码」，银狐常用加密压缩包规避杀软查杀", en_US: 'Archive / cloud-drive distribution with an "unzip password"; Silver Fox often uses encrypted archives to evade antivirus' },
+    DL_PASSWORD_ARCHIVE_06: { zh_CN: "压缩包文件头已确认加密（或格式无法判定时页面附有「解压密码」线索），银狐常用加密压缩包规避杀软查杀", en_US: 'The archive header confirms encryption (or the format is undetermined and the page shows an "unzip password" cue); Silver Fox often uses encrypted archives to evade antivirus' },
     DL_PAYLOAD_NAME_PATTERN_07: {
       zh_CN: (p) => ` 等 ${p.p0} 个`,
       en_US: (p) => ` and ${p.p0} in total`
@@ -4913,7 +5384,6 @@ var SFBundle = (() => {
       zh_CN: (p) => `备案流水号仅 ${p.p0} 位（法定为 8~10 位）`,
       en_US: (p) => `the filing serial has only ${p.p0} digits (8–10 required)`
     },
-    ICP_ICP_FORMAT_04: { zh_CN: "省份/行业缩写不在已知范围内", en_US: "the province / industry prefix is not a known one" },
     ICP_ICP_STOLEN_05: {
       zh_CN: (p) => `页面展示备案号「${p.p0}」，但权威备案库查询显示本域名并无任何备案记录 —— 该备案号不属于本站，属盗用他人备案伪装合规（钓鱼站典型手法）`,
       en_US: (p) => `The page shows the ICP number "${p.p0}", but the authoritative registry has no record for this domain — that number belongs to someone else, borrowed to fake compliance (a typical phishing trick)`
@@ -4929,10 +5399,20 @@ var SFBundle = (() => {
     INTEL_BLACKHAT_FINGERPRINT_01: { zh_CN: "、", en_US: ", " },
     INTEL_BLACKHAT_FINGERPRINT_03: { zh_CN: "noah 域名的 /api.php（银狐系取链后端）", en_US: "/api.php on a noah domain (a Silver Fox link-fetching backend)" },
     INTEL_BLACKHAT_FINGERPRINT_04: { zh_CN: "adseo.com.cn（黑产 SEO 站群服务）", en_US: "adseo.com.cn (black-hat SEO network service)" },
+    // ★ 2026-12-24：外部脚本源码里引用已知恶意域名（只读扫描结果）
+    INTEL_BLACKHAT_FINGERPRINT_05: {
+      zh_CN: (p) => `外部脚本引用了已知恶意域名 ${p.p0}`,
+      en_US: (p) => `An external script references a known malicious domain: ${p.p0}`
+    },
     INTEL_NOAH_KIT_05: { zh_CN: "内联脚本含 NOAH 下载投递组件特征（运行时从多中继后端动态拉取 download_link 再触发下载，刻意规避静态 URL 检测）", en_US: "Inline script contains the NOAH download-delivery component (it pulls download_link from multiple relay backends at runtime and then triggers the download, deliberately evading static URL checks)" },
     // ── REDIR ──
     REDIR_DOWNLOAD_REDIRECTOR_01: { zh_CN: "页面近乎空白却用 JS/meta 自跳转到下载参数地址（服务端直接吐二进制附件），属银狐「瞬间下载」中转页手法", en_US: 'The page is nearly blank but self-redirects via JS/meta to a download-parameter URL (the server returns a binary attachment directly) — a Silver Fox "instant download" relay page' },
     REDIR_RUNTIME_DOWNLOAD_02: { zh_CN: "内联脚本在运行时从外部中继/配置动态取得下载链接，并创建隐藏锚点触发下载（规避静态 URL 特征检测），属银狐一类「运行时取链」投递手法", en_US: "Inline script obtains the download link from an external relay or config at runtime, then creates a hidden anchor to trigger the download (evading static URL checks) — a Silver Fox style runtime link-fetching delivery" },
+    // ★ 2026-12-24：/api.php 响应含 download_link（页面世界只读观测）
+    REDIR_RUNTIME_DOWNLOAD_03: {
+      zh_CN: (p) => `页面 /api.php 接口响应中出现 download_link 下载地址（${p.p0}），属运行时取链投递（静态 HTML 不含该地址）`,
+      en_US: (p) => `The /api.php response contains a download_link download address (${p.p0}) — runtime link fetching not present in static HTML`
+    },
     REDIR_REDIRECT_03: { zh_CN: "检测到跨域 iframe 嵌套", en_US: "Cross-origin iframe embedding detected" },
     REDIR_REDIRECT_04: { zh_CN: "脚本将页面跳转到外部域名（疑似重定向注入）", en_US: "A script redirects the page to an external domain (possible redirect injection)" },
     REDIR_REDIRECT_05: { zh_CN: "页面 meta refresh 自动跳转到外部域名（疑似重定向注入）", en_US: "Meta refresh auto-redirects to an external domain (possible redirect injection)" },
@@ -5066,7 +5546,7 @@ var SFBundle = (() => {
     LBL_SPOOF: { zh_CN: "域名仿冒官方品牌", en_US: "Domain impersonates an official brand" },
     LBL_TRUSTED_SUFFIX: { zh_CN: "政府/教育/科研机构信任域", en_US: "Trusted government / education / research domain" },
     LBL_SPOOF_VARIANT: { zh_CN: "域名仿冒官方品牌（拼写变体）", en_US: "Domain impersonates an official brand (spelling variant)" },
-    LBL_ICP_MISSING: { zh_CN: "缺备案号(ICP)", en_US: "Missing ICP filing" },
+    LBL_ICP_MISSING: { zh_CN: "缺少备案号（ICP）", en_US: "Missing ICP filing number" },
     LBL_ICP_STOLEN: { zh_CN: "盗用他人备案号", en_US: "Stolen ICP filing number" },
     LBL_LOW_QUALITY: { zh_CN: "低质量/AI生成痕迹", en_US: "Low-quality / AI-generated" },
     LBL_CODE_ENGINEERING: { zh_CN: "代码工程化低", en_US: "Low engineering effort" },
@@ -5102,6 +5582,7 @@ var SFBundle = (() => {
     LBL_JS_VOID_DOWNLOAD: { zh_CN: "占位下载按钮", en_US: "Placeholder download buttons" },
     LBL_SCRIPTED_DOWNLOAD: { zh_CN: "脚本集中下载地址", en_US: "Central download URL in script" },
     LBL_SHARED_PACKAGE: { zh_CN: "多平台共用同一安装包", en_US: "One installer for several platforms" },
+    LBL_THIRD_PARTY_WRAPPER: { zh_CN: "第三方下载器代装", en_US: "Third-party downloader wrapper" },
     LBL_HREF_REWRITE: { zh_CN: "下载链接运行时改写", en_US: "Download links rewritten at runtime" },
     LBL_BRAND_OFFICIAL_CLAIM: { zh_CN: "品牌冒充并声明官方身份", en_US: "Brand impersonation with official claims" },
     LBL_ICP_FORMAT: { zh_CN: "备案号格式可疑", en_US: "Suspicious ICP number format" },
@@ -5122,28 +5603,22 @@ var SFBundle = (() => {
     DSC_DOMAIN_IMPERSONATION: { zh_CN: '域名含品牌词/编辑距离近似，命中任意一个品牌词即加 60 分；非 .cn 站点若同时查不到备案佐证，按 78 分计（原本由「缺备案号」另计的 18 分并入，总分不变）', en_US: 'The domain contains a brand word or is close in edit distance; any brand-word hit adds 60. On non-.cn sites with no filing corroboration it counts as 78 — the 18 points that used to come from a separate “missing ICP” item, merged so the total stays the same' }, */
     // 2026-12-22 P0：仿冒分层（强 45 / 弱 10，title 未声称品牌 5），单条不再直接判危。
     DSC_DOMAIN_IMPERSONATION: { zh_CN: "域名含品牌词/编辑距离近似：强形态（typo、数字形近、段精确匹配等）加 45 分；弱形态（子串包含、短品牌词）加 10 分，页面 title 未声称品牌时只加 5 分。单条仿冒不再直接判危，需与其他可疑信号叠加", en_US: "The domain contains a brand word or is close in edit distance: strong forms (typos, digit homoglyphs, exact segment matches and the like) add 45; weak forms (substring inclusion or short brand words) add 10, or 5 when the page title does not claim the brand. A spoof alone no longer trips danger and must combine with other suspicious signals" },
-    DSC_ICP_MISSING: { zh_CN: "仅对 .cn 域名判断：.cn 属境内注册、依法需要备案，页面却找不到备案号（弱信号，权重 18）。境外域名本来就不需要中国备案，不参与此项", en_US: "Only applies to .cn domains: .cn is a mainland registration and filing is required by law, yet no filing number was found (a weak signal, weight 18). Overseas domains need no mainland filing and are not scored here" },
-    DSC_ICP_STOLEN: { zh_CN: "页面展示备案号但权威备案库查无此域名记录，属盗用他人备案伪装合规", en_US: "The page shows an ICP number, but the authoritative registry has no record for this domain — a borrowed filing number used to look legitimate" },
+    DSC_ICP_MISSING: { zh_CN: "仅对 .cn 域名判断：.cn 属境内注册、依法需要备案，页面内却找不到备案号。境外域名本来就不需要中国备案，不参与此项", en_US: "Only applies to .cn domains: .cn is a mainland registration and filing is required by law, yet the page contains no filing number. Overseas domains need no mainland filing and are not scored here" },
+    DSC_ICP_STOLEN: { zh_CN: "页面展示备案号但权威备案库查无此域名记录，属于盗用他人备案号、伪装合规", en_US: "The page shows an ICP number, but the authoritative registry has no record for this domain — someone else's filing number borrowed to look compliant" },
     DSC_CODE_ENGINEERING: { zh_CN: "DOM 极简、无主流框架、外部资源极少、脚本打包异常，疑似手搓/模板站；与「低质量痕迹」合计最多 +20 分（前端渲染未完成的页面已豁免）", en_US: "Minimal DOM, no mainstream framework, almost no external assets and oddly bundled scripts — looks hand-rolled or templated; combined with low-quality traces, capped at +20 (pages still being rendered client-side are exempt)" },
     /* 2026-12-14：旧文案写「封顶 50 分」，而检测器自 2026-10-27 重写后就封顶 24（占比 +16，外链分散再 +8）。
        设置页显示的上限同步改成 24，说明改成讲清这两档怎么来的。
        旧：{ zh_CN: '外链/下载链接/重复链接/跨域分发等维度综合评分，封顶 50 分（#4 重构后链接来源增多，已下调以防误报）', en_US: 'Scored across outbound, download, duplicate and cross-domain links, capped at 50 (lowered after the #4 refactor added more link sources, to avoid false positives)' }, */
-    DSC_LINK_ANALYSIS: {
-      zh_CN: "按「下载入口占比」与「外链分散度」合成：占比 ≥30% 且至少有一个跨域 / 网盘 / 可疑命名下载入口时 +16 分，外链域名 ≥6 个再 +8 分，最多 +24 分（「权重」= 这项的上限）",
-      en_US: 'Combined from the share of download links (+16 when ≥30% and at least one cross-domain, netdisk or suspiciously named download entry) and link spread (+8 when ≥6 domains), capped at +24 (the "weight" shown is this cap)'
-    },
+    DSC_LINK_ANALYSIS: { zh_CN: "按「下载入口占比」与「外链分散度」合成：占比 ≥30% 且至少有一个跨域 / 网盘 / 可疑命名下载入口时 +16 分，外链域名 ≥6 个再 +8 分，最多 +24 分（设置里的「权重」是这项的上限）", en_US: 'Combined from the share of download links (+16 when ≥30% and at least one cross-domain, netdisk or suspiciously named download entry) and link spread (+8 when ≥6 domains), capped at +24 (the "weight" in settings is this cap)' },
     // 2026-12-14：补上单价/上限，与 DSC_FAKE_OFFICIAL 同口径（「权重」= 上限，按比例缩放单价）
-    DSC_CROSS_DOMAIN_DOWNLOAD: {
-      zh_CN: "下载/可执行链接指向与页面不同的域名：每条 +10 分，最多 +20 分（「权重」= 这项的上限）",
-      en_US: 'A download or executable link points to a different domain than the page: +10 each, capped at +20 (the "weight" shown is this cap)'
-    },
-    DSC_BLACKLISTED_PAYLOAD: { zh_CN: "下载链接指向此前已被拦截过的载荷域名，银狐换落地页不换载荷 CDN 的典型复用特征", en_US: "The download link points to a payload domain that was blocked before — Silver Fox swaps landing pages but reuses the same payload CDN" },
+    DSC_CROSS_DOMAIN_DOWNLOAD: { zh_CN: "下载/可执行链接指向与页面不同的域名：每条 +10 分，最多 +20 分（设置里的「权重」是这项的上限）", en_US: 'A download or executable link points to a different domain than the page: +10 each, capped at +20 (the "weight" in settings is this cap)' },
+    DSC_BLACKLISTED_PAYLOAD: { zh_CN: "下载链接指向此前已被拦截过的载荷域名，这是换落地页不换载荷 CDN 的典型复用特征", en_US: "The download link points to a payload domain that was blocked before — this is the typical reuse pattern of swapping landing pages while keeping the same payload CDN" },
     /* 旧（2026-12-22 P1 前）：
     DSC_DOMAIN_AGE: { zh_CN: '新注册域名 +60 分（异步 WHOIS），老域名 -20 分', en_US: 'A newly registered domain adds 60 (async WHOIS); an old domain subtracts 20' }, */
-    DSC_DOMAIN_AGE: { zh_CN: "新注册域名（<30 天）+60 分（异步 WHOIS）；注册超过 365 天的老域名 -20 分（仅本页命中强证据时失效，2 条中风险不再作废）", en_US: "A newly registered domain (<30 days) adds 60 (async WHOIS); a domain older than 365 days subtracts 20 (voided only when strong evidence is present — two medium-risk signals no longer void it)" },
-    DSC_LOW_QUALITY: { zh_CN: "DOM 极简、emoji 异常，疑似批量复制/AI 生成站；与「代码工程化低」合计最多 +20 分（前端渲染未完成的页面已豁免）", en_US: "Minimal DOM and unusual emoji use — looks bulk-copied or AI-generated; combined with code engineering, capped at +20 (pages still being rendered client-side are exempt)" },
+    DSC_DOMAIN_AGE: { zh_CN: "新注册域名（<30 天）+60 分（异步 WHOIS）；注册超过 365 天的老域名 -20 分（仅本页命中强证据时失效）", en_US: "A newly registered domain (<30 days) adds 60 (async WHOIS); a domain older than 365 days subtracts 20 (voided only when strong evidence is present on this page)" },
+    DSC_LOW_QUALITY: { zh_CN: "DOM 极简、emoji 异常，疑似批量复制/AI 生成站；与「代码工程化低」合计最多 +20 分，前端渲染未完成的页面已豁免", en_US: "Minimal DOM and unusual emoji use — looks bulk-copied or AI-generated; combined with low code engineering, capped at +20; pages still being rendered client-side are exempt" },
     DSC_EXEC_DOWNLOAD: { zh_CN: "页面存在 .exe/.msi 直链（指向 GitHub/官方 CDN 等可信分发平台、以及内容型大站的少量安装包已豁免）", en_US: "The page links straight to .exe/.msi files (exempt when hosted on trusted distribution platforms such as GitHub or official CDNs, and for the few installers offered by large content sites)" },
-    DSC_CLOUD_DISK_DIST: { zh_CN: "通过阿里云盘/百度网盘等网盘跳转分发安装包（需同时存在仿冒、无备案、密码压缩包、诱饵话术或新域名等风险语境才计分；网盘平台本体已整体豁免）", en_US: "Installers are distributed through netdisks such as Aliyun Drive or Baidu Netdisk (scored only with a risk context such as impersonation, missing ICP filing, password-protected archive, lure wording or a newly registered domain; the netdisk sites themselves are fully exempt)" },
+    DSC_CLOUD_DISK_DIST: { zh_CN: "通过阿里云盘/百度网盘等网盘跳转分发安装包（需同时存在仿冒、无备案、带密码压缩包、诱饵话术或新域名等风险语境才计分；网盘平台本体已整体豁免）", en_US: "Installers are distributed through netdisks such as Aliyun Drive or Baidu Netdisk (scored only with a risk context such as impersonation, missing ICP filing, password-protected archive, lure wording or a newly registered domain; the netdisk sites themselves are fully exempt)" },
     DSC_OBFUSCATED_JS: { zh_CN: "内联脚本存在打包/编码混淆", en_US: "Inline scripts are bundled or obfuscated" },
     DSC_VM_DETECTION: { zh_CN: "脚本探测虚拟机/沙箱，或含已知落地载荷特征", en_US: "Scripts probe for virtual machines or sandboxes, or carry known payload signatures" },
     DSC_SOCIAL_ENGINEERING: { zh_CN: "出现「公检法/涉案/安全账户/内部通知」等诈骗剧本话术（软件站业态词与 QQ 群等社群词已降级为弱信号）；仅在存在仿冒 / 跨域分发 / 备案异常 / 新域名背景时计分，与其它文案类弱维度合计最多 +20 分", en_US: "Uses scam script lines such as “police / case involved / safe account / internal notice” (software-site and community terms were downgraded to weak signals); scored only against a background of impersonation, cross-domain distribution, filing anomaly or a new domain, and capped at +20 together with other wording-based weak dimensions" },
@@ -5151,34 +5626,32 @@ var SFBundle = (() => {
        实际是每处 +4、最多 +16（1 处 → 4 分）。现在把计分方式写进说明，并把「权重」的含义说清：
        它是**上限**，改动按比例同时缩放单价与上限。
        旧：{ zh_CN: '非官方域名却使用"官方下载/安全下载"等话术', en_US: 'A non-official domain uses wording such as "official download / safe download"' }, */
-    DSC_FAKE_OFFICIAL: {
-      zh_CN: "非官方域名却使用「官方下载/安全下载」等话术：按出现处数累加，每处 +4 分、最多 +16 分（设置里的「权重」= 这项的上限；调它按比例同时缩放单价与上限）；仅在存在仿冒 / 跨域分发 / 备案异常 / 新域名背景时计分，与其它文案类弱维度合计最多 +20 分",
-      en_US: 'A non-official domain uses wording such as "official download / safe download": +4 per occurrence, capped at +16 (the "weight" shown is this cap; changing it scales both the per-hit value and the cap); scored only against a background of impersonation, cross-domain distribution, filing anomaly or a new domain, and capped at +20 together with other wording-based weak dimensions'
-    },
-    DSC_REDIRECT_IFRAME: { zh_CN: "存在外部 iframe 嵌套或 meta refresh 自动跳转（权重已下调：第三方跨域 iframe 在正规站极常见，仅作辅助信号）", en_US: "External iframes or meta-refresh redirects are present (weight lowered: third-party cross-domain iframes are very common on legitimate sites, so this is only a supporting signal)" },
-    DSC_NOAH_KIT: { zh_CN: "内联脚本含 NOAH 运行时取链投递组件（多中继动态拉取 download_link，规避静态 URL 检测）", en_US: "Inline scripts contain the NOAH runtime link fetcher (it pulls download_link through several relays to dodge static URL checks)" },
+    DSC_FAKE_OFFICIAL: { zh_CN: "非官方域名却使用「官方下载/安全下载」等话术：按出现处数累加，每处 +4 分、最多 +16 分（设置里的「权重」是这项的上限；调整它会按比例同时缩放单价与上限）；仅在存在仿冒 / 跨域分发 / 备案异常 / 新域名背景时计分，与其它文案类弱维度合计最多 +20 分", en_US: 'A non-official domain uses wording such as "official download / safe download": +4 per occurrence, capped at +16 (the "weight" in settings is this cap; changing it scales both the per-hit value and the cap); scored only against a background of impersonation, cross-domain distribution, filing anomaly or a new domain, and capped at +20 together with other wording-based weak dimensions' },
+    DSC_REDIRECT_IFRAME: { zh_CN: "存在外部 iframe 嵌套或 meta refresh 自动跳转；第三方跨域 iframe 在正规站极常见，仅作辅助信号", en_US: "External iframe embeds or meta-refresh redirects are present; third-party cross-domain iframes are very common on legitimate sites, so this is only a supporting signal" },
+    DSC_NOAH_KIT: { zh_CN: "内联脚本含 NOAH 运行时取链投递组件（通过多中继动态拉取 download_link，规避静态 URL 检测）", en_US: "Inline scripts contain the NOAH runtime link-fetching component (it pulls download_link dynamically through multiple relays to dodge static URL checks)" },
     DSC_DOWNLOAD_REDIRECTOR: { zh_CN: "空白页用 JS/meta 自跳转下载参数地址、服务端直接分发二进制附件，属于银狐木马的「瞬间下载」中转页", en_US: "A blank page that redirects itself to a parameterised download URL via JS or meta refresh, or a server that pushes a binary attachment directly — the Silver Fox “instant download” hop page" },
     DSC_RUNTIME_DOWNLOAD: { zh_CN: "内联脚本运行时从外部中继/配置动态拉取下载链接并创建隐藏锚点触发下载，与组件名/落地域名无关，通用识别此类投递手法", en_US: "Inline scripts fetch the download link from an external relay or config at runtime and trigger a download from a hidden anchor; this is detected generically, regardless of the component name or landing domain" },
     DSC_DOMAIN_STRUCTURE: { zh_CN: "使用高风险后缀或含无语义随机字符串段", en_US: "Uses a high-risk suffix or contains a random, meaningless label" },
     /* 旧：
     DSC_BRANDED_EXE: { zh_CN: '下载链接文件名含品牌词且为可执行/压缩包，银狐木马化正版软件投递', en_US: 'The downloaded filename contains a brand word and is an executable or archive — Silver Fox trojanising legitimate software' }, */
     // 2026-12-22 P0：权重 40 → 20，且不再单条判危（需与其他证据叠加）。
-    DSC_BRANDED_EXE: { zh_CN: "下载链接文件名含品牌词且为可执行/压缩包，疑似银狐木马化正版软件投递（已降权为 20 分，单条不再判危，需与其他证据叠加）", en_US: "The downloaded filename contains a brand word and is an executable or archive — likely Silver Fox trojanising legitimate software (lowered to 20; a single hit no longer trips danger and must combine with other evidence)" },
+    DSC_BRANDED_EXE: { zh_CN: "下载链接文件名含品牌词且为可执行文件/压缩包，疑似银狐木马仿冒正版软件投递。单条不判危，需与其他证据叠加", en_US: "The downloaded filename contains a brand word and is an executable or archive — likely Silver Fox trojanising legitimate software. A single hit does not trip danger and must be combined with other evidence" },
     DSC_BRANDED_SOFT_SITE: { zh_CN: "页面以某品牌软件名义提供下载。软件目录站/工具站的正常业态，仅作堆叠时的辅助弱信号", en_US: "The page offers downloads under a branded product's name. Normal for software catalogues and tool sites; only a weak supporting signal when stacked" },
-    DSC_BAD_PAYLOAD_NAME: { zh_CN: "下载链接文件名命中已知银狐木马化安装包、或样本静态分析确认的 IOC", en_US: "The downloaded filename matches a known Silver Fox trojanised installer, or an IOC confirmed by static sample analysis" },
-    DSC_PAYLOAD_NAME_PATTERN: { zh_CN: "下载文件名与 Windows 系统进程同名、双扩展名伪装、纯随机串或中文诱饵命名（正规站不会出现的命名形态）", en_US: "The filename mimics a Windows system process, hides a double extension, is a random string or uses a Chinese lure name — naming that legitimate sites never ship" },
-    DSC_PASSWORD_ARCHIVE: { zh_CN: "网盘/压缩包分发并附解压密码，规避杀软查杀", en_US: "Distributed through a netdisk or archive with an unzip password to slip past antivirus" },
+    DSC_BAD_PAYLOAD_NAME: { zh_CN: "下载链接文件名命中已知银狐木马分发包、或样本静态分析确认的 IOC", en_US: "The downloaded filename matches a known Silver Fox trojanised distribution package, or an IOC confirmed by static sample analysis" },
+    DSC_PAYLOAD_NAME_PATTERN: { zh_CN: "下载文件名与 Windows 系统进程同名、双扩展名伪装、纯随机串或中文诱饵命名等正规站点不会出现的命名形态", en_US: "The filename mimics a Windows system process, hides a double extension, is a random string or uses a Chinese lure name — naming forms that legitimate sites never ship" },
+    DSC_PASSWORD_ARCHIVE: { zh_CN: "直接下载的压缩包经文件头魔数校验确认格式，并按头部加密标志位判定是否加密（ZIP 等；7z/RAR5 等无法判定时辅以页面「解压密码」线索）；网盘分发链接不参与本维度", en_US: 'A directly downloadable archive is verified by its file-header magic bytes and checked for encryption flags (ZIP etc.); for formats whose flag cannot be determined (7z/RAR5 etc.) a "unzip password" cue on the page is used as supporting evidence. Cloud-drive links are not scored here' },
     DSC_LURE_THEME: { zh_CN: "页面含税务稽查/补贴/违规记录等银狐高频投递主题，且含下载入口；仅在存在仿冒 / 跨域分发 / 备案异常 / 新域名背景时计分，与其它文案类弱维度合计最多 +20 分", en_US: "The page uses frequent Silver Fox lures (tax audit, subsidies, violation records) and offers a download entry; scored only against a background of impersonation, cross-domain distribution, filing anomaly or a new domain, and capped at +20 together with other wording-based weak dimensions" },
     DSC_FAKE_UPDATE: { zh_CN: '页面含"版本过低/请更新插件"等伪造更新诱导，疑似银狐手法；仅在存在仿冒 / 跨域分发 / 备案异常 / 新域名背景时计分，与其它文案类弱维度合计最多 +20 分', en_US: 'The page shows fake update lures such as "your version is outdated / please update the plugin" — a likely Silver Fox trick; scored only against a background of impersonation, cross-domain distribution, filing anomaly or a new domain, and capped at +20 together with other wording-based weak dimensions' },
     DSC_FRIENDLY_LINKS: { zh_CN: "页脚友情链接区块含≥3个与本站品牌无关的大牌外链，疑似批量模板站/钓鱼伪装；仅在存在仿冒 / 跨域分发 / 备案异常 / 新域名背景时计分，与其它文案类弱维度合计最多 +20 分", en_US: "The footer link block holds three or more big-brand links unrelated to this site — likely a bulk template site or a phishing disguise; scored only against a background of impersonation, cross-domain distribution, filing anomaly or a new domain, and capped at +20 together with other wording-based weak dimensions" },
     DSC_DOUBLE_EXT: { zh_CN: "下载链接使用 .pdf.exe 等双扩展名伪装成文档/压缩包", en_US: "The download link uses a double extension such as .pdf.exe to look like a document or archive" },
     DSC_JS_VOID_DOWNLOAD: { zh_CN: "≥2 个「下载」按钮用 javascript:void(0)/# 占位，真实地址运行时才写入；需叠加脚本集中下载地址/运行时取链/域名仿冒才计分", en_US: "Two or more “download” buttons use javascript:void(0) or # placeholders and the real URL is written at runtime; scored only together with a central download URL, runtime link fetching or domain impersonation" },
     DSC_SCRIPTED_DOWNLOAD: { zh_CN: "脚本内定义全局下载地址变量（GLOBAL_DOWNLOAD_URL 等），全站按钮共用一个不带文件名的下载端点（需端点为跨域地址，或存在域名仿冒 / 新注册域名语境；本域 CMS 常规下载端点不再单独计分）", en_US: "Scripts define a global download URL (GLOBAL_DOWNLOAD_URL and the like) so every button on the site shares one endpoint with no filename (scored only when the endpoint is cross-domain, or with domain impersonation / a newly registered domain; an ordinary same-domain CMS download endpoint no longer scores on its own)" },
-    DSC_SHARED_PACKAGE: { zh_CN: "同一个 .zip/.exe 被 ≥3 个不同平台标签的下载按钮指向，正规分发不会用同一个包冒充多个平台的产品", en_US: "The same .zip/.exe is offered by three or more platform-labelled buttons; legitimate distribution never ships one package as several platforms' product" },
+    DSC_SHARED_PACKAGE: { zh_CN: "同一个 .zip/.exe 被「≥2 个不同平台类目标签、且至少 3 个下载按钮」指向（平台类目如 Windows / macOS / Linux 等）；正规分发不会用同一个包冒充多个平台的产品", en_US: `The same .zip/.exe is pointed to by "at least 2 different platform-category labels and at least 3 download buttons" (platform categories such as Windows / macOS / Linux); legitimate distribution never ships one package as several platforms' product` },
+    DSC_THIRD_PARTY_WRAPPER: { zh_CN: "页面要求先安装第三方软件市场/下载器/工具箱，再由其安装所指向的品牌软件；正规分发不会先装第三方下载器", en_US: "The page requires installing a third-party software market / downloader / toolbox first and then installing the brand software through it; legitimate distribution does not install a third-party downloader first" },
     DSC_HREF_REWRITE: { zh_CN: "≥2 个「下载」链接的 href 在加载后被脚本从占位值改写为真实地址（点击前才确定投递目标）", en_US: "Two or more download hrefs are rewritten from placeholders to real addresses after load, so the target is only decided at click time" },
     DSC_BRAND_OFFICIAL_CLAIM: { zh_CN: "域名仿冒某品牌，且页面同时以「官方网站/官方下载」身份自居；与其它文案类弱维度合计最多 +20 分", en_US: "The domain impersonates a brand while the page presents itself as the official site or official download; capped at +20 together with other wording-based weak dimensions" },
-    DSC_ICP_FORMAT: { zh_CN: "页面展示的备案号不符合法定格式（省份缩写非法、流水号过短、全同数字或顺子），疑似伪造/占位（权威库确认有备案时不判）", en_US: "The ICP number shown does not follow the legal format (invalid province code, too-short serial, all-same or sequential digits) — likely forged or a placeholder (not flagged when the authoritative registry confirms a filing)" },
-    DSC_ICP_PLACEHOLDER: { zh_CN: "页面展示的备案号命中已知占位/演示假备案号黑名单（31 省 × ICP备/证 × 10000000号 / -1）；该号码不算有效备案，权威库确认确有备案时不判", en_US: "The ICP number shown matches the known placeholder/demo fake-filing blocklist (31 provinces × ICP备/证 × 10000000号 / -1); it does not count as a valid filing, and is not flagged when the authoritative registry confirms a real filing" },
+    DSC_ICP_FORMAT: { zh_CN: "页面展示的备案号不符合法定格式，疑似伪造/占位；权威库确认有备案时不判定", en_US: "The ICP number shown does not follow the legal format — likely forged or a placeholder; not flagged when the authoritative registry confirms a filing" },
+    DSC_ICP_PLACEHOLDER: { zh_CN: "页面展示的备案号命中已知占位/演示假备案号黑名单；该号码不算有效备案，权威库确认确有备案时不判定", en_US: "The ICP number shown matches the known placeholder/demo fake-filing blocklist; it does not count as a valid filing and is not flagged when the authoritative registry confirms a real filing" },
     DSC_BLACKHAT_FINGERPRINT: { zh_CN: "页面引用 adseo.com.cn（黑产 SEO 站群）或 noah 域名的 /api.php（银狐系取链后端）等已知灰产基础设施", en_US: "The page references known grey-market infrastructure such as adseo.com.cn (an SEO spam network) or /api.php on noah domains (the Silver Fox link-fetching backend)" },
     DSC_ANTI_DEVELOPER: { zh_CN: "debugger 死循环、禁用右键、拦截 F12 等阻止用户审查页面的脚本；需本页有下载入口或域名仿冒才计分", en_US: "Scripts that fight inspection (debugger loops, blocked context menu, F12 interception); scored only when the page offers a download entry or impersonates a domain" },
     // ── 临时对象存储桶（阿里云 OSS）：2026-12-23，方案见 New/DEVELOP/DEVELOP2-OSS临时桶评分方案.md ──
@@ -5241,7 +5714,8 @@ var SFBundle = (() => {
     WILD_03B: { zh_CN: "顶级域不可通配：`foo.*`、`*.*`、`*-brand-*.*` 一律丢弃（需要按 TLD 逐条写）。", en_US: "Top-level wildcards are not allowed: `foo.*`, `*.*` and `*-brand-*.*` are all discarded (write them per TLD instead)." },
     WILD_04: { zh_CN: "TLD 位的 `*` 还包含多级后缀（`com.cn` / `co.uk` / `com.hk`），所以 `*.*deepseek-*.*` 能覆盖 `app.vip-deepseek-offical.com.cn`；其它位置的 `*` 仍不跨 `.`。", en_US: "A `*` in the TLD position also covers multi-level suffixes (`com.cn` / `co.uk` / `com.hk`), so `*.*deepseek-*.*` covers `app.vip-deepseek-offical.com.cn`; `*` elsewhere still does not cross “.”." },
     WILD_05A: { zh_CN: "`*` 可跨标签匹配（等价 `.*`）。", en_US: "`*` may cross labels (equivalent to `.*`)." },
-    WILD_05B: { zh_CN: "`*` 不跨标签，跨级要显式多写一段。", en_US: "`*` does not cross labels; write one more segment explicitly to cross levels." }
+    WILD_05B: { zh_CN: "`*` 不跨标签，跨级要显式多写一段。", en_US: "`*` does not cross labels; write one more segment explicitly to cross levels." },
+    WRAPPER_THIRD_PARTY_01: { zh_CN: "页面说明需先安装第三方软件市场/下载器/工具箱，再由其完成品牌软件安装；属于第三方下载器代装或捆绑分发", en_US: "The page states that a third-party software market / downloader / toolbox must be installed first before the branded software is installed through it; this is a third-party downloader wrapper or bundle distribution" }
   };
 
   // src/entries/analyzer.js
@@ -5312,6 +5786,14 @@ var SFBundle = (() => {
     matchHostList,
     isTrustedPlatform,
     detectSpoof: detectSpoofRendered,
+    isBrandClaimHost,
+    // 2026-12-24：合作者官网名单（本地快照 / FoxAPI）的三闸裁决与作用域/时效工具（纯函数）
+    partnerHostKey,
+    partnerScopeAllows,
+    preparePartnerEntries,
+    partnerAgeDays,
+    partnerFreshness,
+    partnerSignal: evaluatePartnerSignal,
     extractIcp,
     classifyLink: DATA.classifyLink,
     thresholds,

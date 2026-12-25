@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：3.22.16
+ *    版本：3.23.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -2193,6 +2193,1065 @@
     return { note, KEY };
   }
 
+  // src/app/content/runtime-probe/index.js
+  var MAX_PROBES = 20;
+  var MAX_LINKS = 20;
+  function createRuntimeProbe(win) {
+    const probes = [];
+    let installed = false;
+    function install() {
+      if (installed || !win || typeof win.addEventListener !== "function") return;
+      installed = true;
+      win.addEventListener("message", function(ev) {
+        try {
+          if (!ev || ev.source !== win) return;
+          const d = ev.data;
+          if (!d || d.source !== "SF_PAGE_API_PROBE") return;
+          if (probes.length >= MAX_PROBES) return;
+          const url = typeof d.url === "string" ? d.url.slice(0, 300) : "";
+          if (!/\/api\.php(?:[?#]|$)/i.test(url)) return;
+          const links = Array.isArray(d.links) ? d.links.filter((x) => typeof x === "string" && /^https?:\/\//i.test(x)).slice(0, MAX_LINKS).map((x) => x.slice(0, 500)) : [];
+          if (d.hasDlLink !== true && !links.length) return;
+          probes.push({ url, hasDlLink: true, links });
+        } catch (e) {
+        }
+      });
+    }
+    function snapshot() {
+      return probes.map((p) => ({ url: p.url, hasDlLink: p.hasDlLink, links: p.links.slice() }));
+    }
+    return { install, snapshot };
+  }
+
+  // src/app/content/ext-script-scan/index.js
+  var MAX_SCRIPTS2 = 6;
+  var MAX_HITS = 5;
+  var MAX_BYTES = 200 * 1024;
+  var FETCH_TIMEOUT_MS = 1200;
+  var MAX_HOSTS_PER_SCRIPT = 40;
+  var URL_RE = /https?:\/\/[^\s'"`<>\\)\]]+/gi;
+  function hostOf(url) {
+    try {
+      return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    } catch (e) {
+      return "";
+    }
+  }
+  function createExtScriptScanner(env) {
+    const e = env || {};
+    const fetchFn = typeof e.fetchFn === "function" ? e.fetchFn : null;
+    const isKnownBad = typeof e.isKnownBad === "function" ? e.isKnownBad : function() {
+      return false;
+    };
+    const now = typeof e.now === "function" ? e.now : function() {
+      return Date.now();
+    };
+    function fetchText(url, timeoutMs) {
+      if (!fetchFn) return Promise.resolve("");
+      let ctrl = null;
+      try {
+        if (typeof AbortController !== "undefined") ctrl = new AbortController();
+      } catch (err) {
+      }
+      const timer = setTimeout(function() {
+        try {
+          if (ctrl) ctrl.abort();
+        } catch (err) {
+        }
+      }, timeoutMs);
+      return Promise.resolve().then(function() {
+        return fetchFn(url, {
+          cache: "force-cache",
+          // 页面已加载过同一脚本时优先命中缓存，减少额外网络
+          credentials: "omit",
+          referrerPolicy: "no-referrer",
+          signal: ctrl ? ctrl.signal : void 0
+        });
+      }).then(function(r) {
+        if (!r || r.ok === false) return "";
+        return typeof r.text === "function" ? r.text() : "";
+      }).then(function(t) {
+        return typeof t === "string" ? t : "";
+      }).catch(function() {
+        return "";
+      }).finally(function() {
+        clearTimeout(timer);
+      });
+    }
+    async function scan(urls, opts) {
+      const o = opts || {};
+      const pageHost = String(o.pageHost || "").toLowerCase().replace(/^www\./, "");
+      const deadline = typeof o.deadline === "number" ? o.deadline : Infinity;
+      const maxScripts = Math.max(1, Number(o.maxScripts) || MAX_SCRIPTS2);
+      const list = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const raw of Array.isArray(urls) ? urls : []) {
+        if (list.length >= maxScripts) break;
+        const u = typeof raw === "string" ? raw.trim() : "";
+        if (!/^https?:\/\//i.test(u) || seen.has(u)) continue;
+        seen.add(u);
+        list.push(u);
+      }
+      const hits = [];
+      let scanned = 0;
+      for (const src of list) {
+        if (hits.length >= MAX_HITS) break;
+        if (now() > deadline) break;
+        const srcHost = hostOf(src);
+        if (srcHost && srcHost !== pageHost && isKnownBad(srcHost)) {
+          hits.push({ script: src, host: srcHost, url: src });
+          continue;
+        }
+        const remain = Math.max(100, Math.min(FETCH_TIMEOUT_MS, deadline - now()));
+        const text = await fetchText(src, remain);
+        if (!text || text.length > MAX_BYTES) continue;
+        scanned++;
+        const found = text.match(URL_RE) || [];
+        const hostSeen = /* @__PURE__ */ new Set();
+        for (const raw of found) {
+          if (hostSeen.size >= MAX_HOSTS_PER_SCRIPT) break;
+          const h = hostOf(raw);
+          if (!h || hostSeen.has(h) || h === pageHost) continue;
+          hostSeen.add(h);
+          if (isKnownBad(h)) {
+            hits.push({ script: src, host: h, url: String(raw).slice(0, 300) });
+            break;
+          }
+        }
+      }
+      return { hits: hits.slice(0, MAX_HITS), scanned };
+    }
+    return { scan };
+  }
+
+  // src/app/content/archive-probe/index.js
+  var MAX_CANDIDATES = 3;
+  var MAX_BYTES2 = 512;
+  var PROBE_TIMEOUT_MS = 1200;
+  function isPrivateHost(host) {
+    const h = String(host || "").toLowerCase();
+    if (!h) return true;
+    if (h === "localhost" || /\.local$/.test(h)) return true;
+    if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^0\./.test(h)) return true;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+    if (h === "::1" || h === "[::1]") return true;
+    return false;
+  }
+  function createArchiveProbe(env) {
+    const e = env || {};
+    const probeFn = typeof e.probeFn === "function" ? e.probeFn : null;
+    const classify = typeof e.classify === "function" ? e.classify : function() {
+      return "other";
+    };
+    const now = typeof e.now === "function" ? e.now : function() {
+      return Date.now();
+    };
+    async function probe(links, opts) {
+      if (!probeFn) return [];
+      const o = opts || {};
+      const baseUrl = typeof o.baseUrl === "string" ? o.baseUrl : "";
+      const deadline = typeof o.deadline === "number" ? o.deadline : Infinity;
+      const maxCandidates = Math.max(1, Number(o.maxCandidates) || MAX_CANDIDATES);
+      const picked = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const l of Array.isArray(links) ? links : []) {
+        if (picked.length >= maxCandidates) break;
+        const raw = String(l && l.href || "").trim();
+        if (!raw) continue;
+        let absUrl = "";
+        try {
+          const u = new URL(raw, baseUrl || void 0);
+          if (u.protocol !== "http:" && u.protocol !== "https:") continue;
+          absUrl = u.href;
+        } catch (err) {
+          continue;
+        }
+        if (!/^https?:\/\//i.test(absUrl)) continue;
+        let cls = "other";
+        try {
+          const c1 = classify(raw);
+          const c2 = classify(absUrl);
+          cls = c1 === "archive" || c2 === "archive" ? "archive" : c1 === "cloud" || c2 === "cloud" ? "cloud" : "other";
+        } catch (err) {
+          cls = "other";
+        }
+        if (cls !== "archive") continue;
+        let host = "";
+        try {
+          host = new URL(absUrl).hostname.toLowerCase();
+        } catch (err) {
+        }
+        if (isPrivateHost(host)) continue;
+        if (seen.has(absUrl)) continue;
+        seen.add(absUrl);
+        picked.push({ href: raw, url: absUrl });
+      }
+      if (!picked.length) return [];
+      const results = new Array(picked.length);
+      await Promise.all(picked.map(function(c, idx) {
+        if (now() > deadline) {
+          results[idx] = { href: c.href, url: c.url, ok: false };
+          return Promise.resolve();
+        }
+        const remain = Math.max(50, Math.min(PROBE_TIMEOUT_MS, deadline - now()));
+        let timer = null;
+        const timeoutP = new Promise(function(resolve) {
+          timer = setTimeout(function() {
+            resolve(null);
+          }, remain);
+        });
+        return Promise.race([
+          Promise.resolve().then(function() {
+            return probeFn(c.url);
+          }).catch(function() {
+            return null;
+          }),
+          timeoutP
+        ]).then(function(r) {
+          if (timer) {
+            try {
+              clearTimeout(timer);
+            } catch (err) {
+            }
+          }
+          if (!r || r.ok !== true || !Array.isArray(r.bytes) || !r.bytes.length) {
+            results[idx] = { href: c.href, url: c.url, ok: false };
+            return;
+          }
+          const bytes = [];
+          for (let i = 0; i < r.bytes.length && bytes.length < MAX_BYTES2; i++) {
+            const v = r.bytes[i];
+            if (typeof v !== "number" || !isFinite(v) || v < 0 || v > 255) {
+              results[idx] = { href: c.href, url: c.url, ok: false };
+              return;
+            }
+            bytes.push(v | 0);
+          }
+          results[idx] = bytes.length ? { href: c.href, url: c.url, ok: true, bytes } : { href: c.href, url: c.url, ok: false };
+        });
+      }));
+      return results.filter(function(x) {
+        return !!x;
+      });
+    }
+    return { probe };
+  }
+
+  // src/data/entry-audit-data.js
+  var ENTRY_WRAPPER_VENDORS = [
+    {
+      key: "360",
+      hosts: ["360safe.com", "360.cn", "360.com", "qihu.com"],
+      words: ["360", "安全卫士", "360杀毒", "360软件管家", "安全浏览器"]
+    },
+    {
+      key: "kingsoft",
+      hosts: ["duba.net", "ijinshan.com", "kingsoft.com"],
+      words: ["金山", "毒霸", "duba", "kingsoft", "wps"]
+    },
+    {
+      key: "tencent",
+      hosts: ["qq.com", "tencent.com", "gtimg.cn", "qpic.cn"],
+      words: ["腾讯", "qq", "微信", "wechat", "weixin", "企业微信", "wegame", "qq音乐", "腾讯视频"]
+    },
+    {
+      key: "2345",
+      hosts: ["2345.com", "2345.cc"],
+      words: ["2345"]
+    },
+    {
+      key: "ludashi",
+      hosts: ["ludashi.com"],
+      words: ["鲁大师", "驱动精灵", "驱动人生", "ludashi"]
+    }
+  ];
+  var ENTRY_WRAPPER_ROLE_RE_SRC = "软件市场|软件管家|软件商店|软件中心|软件库|应用商店|应用市场|下载器|安装器|安装助手|下载助手|装机助手|装机工具|一键装机|工具箱|软件盒子|应用盒子|安装盒子";
+  var ENTRY_WRAPPER_CTA_RE_SRC = "高速下载|安全下载|极速下载|一键下载|急速下载";
+  var ENTRY_CLEAN_LABEL_RE_SRC = "本地下载|普通下载|普通网络下载|通用网络下载|直接下载|本地直链";
+  var ENTRY_WRAPPER_PATH_RE_SRC = "(?:[?&](?:t|type|channel|from|pos|mode)=[^&#\\s]*(?:downloader|dlmgr|softmgr|manager|p2p))|(?:[?&][^#\\s&]*(?:downloader|dlmgr|softmgr))|(?:/(?:downloader|dlmgr|softmgr)(?:[/?.]|$))|(?:[?&]module=soft(?:&|$))";
+  var ENTRY_FILE_EXT_RE_SRC = "\\.(?:exe|msi|msix|msixbundle|msp|dmg|pkg|apk|apks|xapk|deb|rpm|appimage|zip|rar|7z|tgz|iso|jar)(?:[?#\\s]|$)";
+  var ENTRY_AD_HOSTS = [
+    "doubleclick.net",
+    "googlesyndication.com",
+    "adsterra.com",
+    "propellerads.com",
+    "popads.net",
+    "popcash.net",
+    "exoclick.com",
+    "clickadu.com",
+    "trafficfactory.biz",
+    "mgid.com",
+    "adservice.google.com"
+  ];
+
+  // src/domain/entry-audit/index.js
+  var WRAPPER_ROLE_RE = new RegExp(ENTRY_WRAPPER_ROLE_RE_SRC, "i");
+  var WRAPPER_CTA_RE = new RegExp(ENTRY_WRAPPER_CTA_RE_SRC, "i");
+  var CLEAN_LABEL_RE = new RegExp(ENTRY_CLEAN_LABEL_RE_SRC, "i");
+  var WRAPPER_PATH_RE = new RegExp(ENTRY_WRAPPER_PATH_RE_SRC, "i");
+  var FILE_EXT_RE = new RegExp(ENTRY_FILE_EXT_RE_SRC, "i");
+  var _VENDORS = (ENTRY_WRAPPER_VENDORS || []).map(function(v) {
+    return {
+      key: String(v.key || ""),
+      hosts: (v.hosts || []).map(function(h) {
+        return String(h).toLowerCase();
+      }),
+      words: (v.words || []).map(function(w) {
+        return String(w).toLowerCase();
+      })
+    };
+  });
+  var _AD_HOSTS = (ENTRY_AD_HOSTS || []).map(function(h) {
+    return String(h).toLowerCase();
+  });
+  var _MULTI_SUFFIX = [
+    "com.cn",
+    "net.cn",
+    "org.cn",
+    "gov.cn",
+    "edu.cn",
+    "co.cn",
+    "ac.cn",
+    "go.cn",
+    "com.hk",
+    "com.tw",
+    "com.mo",
+    "org.hk",
+    "net.hk",
+    "co.uk",
+    "org.uk",
+    "me.uk",
+    "com.au",
+    "co.jp",
+    "or.jp",
+    "ne.jp",
+    "com.br",
+    "co.za",
+    "com.sg",
+    "com.my"
+  ];
+  function cleanHost(host) {
+    return String(host || "").toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+  }
+  function hostUnder(host, domain) {
+    if (!host || !domain) return false;
+    return host === domain || host.slice(-(domain.length + 1)) === "." + domain;
+  }
+  function registrable(host) {
+    const h = cleanHost(host);
+    const labels = h.split(".");
+    if (labels.length <= 2) return h;
+    const last2 = labels.slice(-2).join(".");
+    if (_MULTI_SUFFIX.indexOf(last2) !== -1) return labels.slice(-3).join(".");
+    return last2;
+  }
+  function sameSite(a, b) {
+    if (!a || !b) return false;
+    return a === b || registrable(a) === registrable(b) || hostUnder(a, b) || hostUnder(b, a);
+  }
+  function vendorOfHost(host) {
+    const h = cleanHost(host);
+    if (!h) return null;
+    for (let i = 0; i < _VENDORS.length; i++) {
+      const v = _VENDORS[i];
+      for (let j = 0; j < v.hosts.length; j++) {
+        if (hostUnder(h, v.hosts[j])) return v;
+      }
+    }
+    return null;
+  }
+  function vendorMentions(textLower, vendor) {
+    if (!vendor) return false;
+    for (let i = 0; i < vendor.words.length; i++) {
+      if (textLower.indexOf(vendor.words[i]) !== -1) return true;
+    }
+    return false;
+  }
+  function isAdHost(host) {
+    const h = cleanHost(host);
+    if (!h) return false;
+    for (let i = 0; i < _AD_HOSTS.length; i++) {
+      if (hostUnder(h, _AD_HOSTS[i])) return true;
+    }
+    return false;
+  }
+  function auditEntry(input) {
+    const s = input || {};
+    const flags = s.flags || {};
+    const label = String(s.label || "").toLowerCase();
+    const rawHref = String(s.href || "").trim();
+    const pageHost = cleanHost(s.pageHost);
+    const pageTitle = String(s.pageTitle || "").toLowerCase();
+    let host = "";
+    let pathQuery = "";
+    if (rawHref) {
+      try {
+        const u = new URL(rawHref);
+        if (u.protocol === "http:" || u.protocol === "https:") {
+          host = cleanHost(u.hostname);
+          pathQuery = (u.pathname + u.search).toLowerCase();
+        }
+      } catch (e) {
+      }
+    }
+    const lowerHref = rawHref.toLowerCase();
+    const linkClass = String(s.linkClass || "other");
+    const destVendor = vendorOfHost(host);
+    const pageVendor = vendorOfHost(pageHost);
+    const titleAndLabel = pageTitle + " " + label;
+    const vendorSelf = !!destVendor && (!!pageVendor && pageVendor.key === destVendor.key || vendorMentions(titleAndLabel, destVendor));
+    const adHost = isAdHost(host);
+    const evidence = [];
+    if (flags.hidden) evidence.push("hidden_element");
+    if (flags.zeroOpacity) evidence.push("zero_opacity");
+    if (flags.overlayCovered) evidence.push("overlay_covered");
+    if (flags.adContainer) evidence.push("ad_container");
+    if (adHost) evidence.push("ad_host");
+    if (evidence.length) {
+      return { category: "fake", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+    }
+    const directFile = linkClass === "exec" || linkClass === "archive" || FILE_EXT_RE.test(pathQuery) || FILE_EXT_RE.test(lowerHref);
+    const wrapperPath = !!pathQuery && WRAPPER_PATH_RE.test(pathQuery) && !vendorSelf;
+    const wrapperHost = !!destVendor && !vendorSelf;
+    const roleLabel = WRAPPER_ROLE_RE.test(label);
+    const ctaLabel = WRAPPER_CTA_RE.test(label);
+    const cleanLabel = CLEAN_LABEL_RE.test(label);
+    const crossSite = !!host && !sameSite(host, pageHost);
+    if (wrapperPath) evidence.push("wrapper_path");
+    if (wrapperHost) evidence.push("wrapper_host");
+    if (cleanLabel && (wrapperPath || wrapperHost)) evidence.push("label_dest_mismatch");
+    if (roleLabel && !directFile) evidence.push("wrapper_label");
+    if (ctaLabel && !directFile && crossSite && !vendorSelf && !wrapperPath && !wrapperHost) {
+      evidence.push("wrapper_cta_cross_domain");
+    }
+    const isWrapper = wrapperPath || wrapperHost || roleLabel && !directFile || ctaLabel && !directFile && crossSite && !vendorSelf;
+    if (isWrapper) {
+      return { category: "wrapper", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+    }
+    if (vendorSelf && (directFile || linkClass === "download" || linkClass === "other")) {
+      evidence.push("vendor_official");
+      if (directFile) evidence.push("direct_file");
+      return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+    }
+    if (directFile) {
+      evidence.push("direct_file");
+      if (!crossSite) evidence.push("same_site");
+      return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+    }
+    if (!host) {
+      if (cleanLabel) evidence.push("clean_label_unresolved");
+      evidence.push(flags.jsPseudo ? "js_pseudo" : "no_href");
+      return { category: "unknown", evidence, host: "", destVendor: "" };
+    }
+    if (linkClass === "download" && !crossSite) {
+      evidence.push("same_site_download");
+      return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+    }
+    return { category: "unknown", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+  }
+  function summarize(results) {
+    const arr = Array.isArray(results) ? results : [];
+    let direct = 0, wrapper = 0, fake = 0, unknown = 0, maybeClean = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const c = arr[i] && arr[i].category;
+      if (c === "direct") direct++;
+      else if (c === "wrapper") wrapper++;
+      else if (c === "fake") fake++;
+      else {
+        unknown++;
+        const ev = arr[i] && arr[i].evidence || [];
+        if (ev.indexOf("clean_label_unresolved") !== -1) maybeClean++;
+      }
+    }
+    const total = arr.length;
+    const bad = wrapper + fake;
+    const clean = direct;
+    const allBad = total > 0 && clean === 0 && maybeClean === 0 && (bad >= 2 || bad >= 1 && bad === total);
+    return {
+      total,
+      direct,
+      clean,
+      wrapper,
+      fake,
+      unknown,
+      bad,
+      allBad
+    };
+  }
+
+  // src/app/content/entry-audit/index.js
+  var MAX_CANDIDATES2 = 40;
+  var MAX_LABEL = 80;
+  var CAT_ATTR = "data-sf-entry-cat";
+  var BADGE_ATTR = "data-sf-entry-badge";
+  var CANDIDATE_RE = /下载|download|安装包|安装程序|客户端|电脑版|pc版|setup|install/i;
+  var URL_HINT_RE = /download|\.exe|\.msi|\.dmg|\.apk|\.zip|\.rar|\.7z|\.tgz|\.tar\.gz|installer|setup/i;
+  var ATTR_URLS = ["data-url", "data-href", "data-download", "data-link", "data-src", "data-file", "formaction"];
+  var AD_CONTAINER_RE = /(?:^|[-_\s])(?:ads?|advert|advertisement|sponsor|sponsored|promo|guanggao)(?:[-_\s]|$)|adsbygoogle/i;
+  function createEntryAudit(env) {
+    const e = env || {};
+    const doc = e.doc;
+    const win = e.win || {};
+    const loc = e.loc || {};
+    const classify = typeof e.classify === "function" ? e.classify : function() {
+      return "other";
+    };
+    const isSfUiElement = typeof e.isSfUiElement === "function" ? e.isSfUiElement : function() {
+      return false;
+    };
+    const t = typeof e.t === "function" ? e.t : function(zh) {
+      return zh;
+    };
+    const setTO = typeof e.setTimeout === "function" ? e.setTimeout : function(fn, ms) {
+      return setTimeout(fn, ms);
+    };
+    const clrTO = typeof e.clearTimeout === "function" ? e.clearTimeout : function(id) {
+      clearTimeout(id);
+    };
+    const MO = e.MutationObserver || win.MutationObserver || null;
+    const baseHref = String(loc.href || "");
+    let installed = false;
+    let observer = null;
+    let mutateTimer = null;
+    let scanning = false;
+    let hasScanned = false;
+    let decoratePref = true;
+    let mutateCount = 0;
+    let marked = [];
+    let lastSummary = null;
+    let confirmEl = null;
+    let pendingEntry = null;
+    let allowReplay = null;
+    function textOf(el) {
+      let s = "";
+      try {
+        s += (el.innerText || el.textContent || "") + " ";
+        s += (el.getAttribute("title") || "") + " ";
+        s += (el.getAttribute("aria-label") || "") + " ";
+        s += (el.getAttribute("alt") || "") + " ";
+        if (String(el.tagName || "").toUpperCase() === "INPUT") s += (el.value || el.getAttribute("value") || "") + " ";
+      } catch (err) {
+      }
+      return s.toLowerCase().replace(/\s+/g, " ").trim();
+    }
+    function resolveUrl(raw) {
+      if (!raw) return "";
+      const s = String(raw).trim();
+      if (!s || /^(?:javascript:|#|mailto:|tel:|data:|blob:)/i.test(s)) return "";
+      try {
+        return new URL(s, baseHref || void 0).href;
+      } catch (err) {
+        return "";
+      }
+    }
+    function extractHref(el) {
+      let rawAttr = "";
+      try {
+        rawAttr = String(el.getAttribute("href") || "");
+      } catch (err) {
+      }
+      const absHref = resolveUrl(rawAttr);
+      if (absHref) return { raw: rawAttr, abs: absHref, jsPseudo: false };
+      for (let i = 0; i < ATTR_URLS.length; i++) {
+        let v = "";
+        try {
+          v = String(el.getAttribute(ATTR_URLS[i]) || "");
+        } catch (err) {
+        }
+        const abs = resolveUrl(v);
+        if (abs) return { raw: v, abs, jsPseudo: false };
+      }
+      try {
+        const oc = String(el.getAttribute("onclick") || "");
+        if (oc) {
+          let m = oc.match(/https?:\/\/[^\s'"`<>]+/i);
+          let candidate = m ? m[0] : "";
+          if (!candidate) {
+            const m2 = oc.match(/(?:location(?:\.href)?|location\.assign|location\.replace|window\.open)\s*\(?\s*['"]([^'"]+)['"]/i);
+            if (m2) candidate = m2[1];
+          }
+          const abs = resolveUrl(candidate);
+          if (abs) return { raw: candidate, abs, jsPseudo: false };
+        }
+      } catch (err) {
+      }
+      try {
+        if (el.href && typeof el.href === "string" && !/^javascript:/i.test(el.href)) {
+          const abs = resolveUrl(el.href);
+          if (abs) return { raw: el.href, abs, jsPseudo: false };
+        }
+      } catch (err) {
+      }
+      const isPseudo = /^(?:javascript:|#)/i.test(rawAttr) || !rawAttr;
+      return { raw: rawAttr, abs: "", jsPseudo: isPseudo };
+    }
+    function inspectDom(el) {
+      const out = {
+        visible: false,
+        inNav: false,
+        adContainer: false,
+        overlayCovered: false,
+        zeroOpacity: false
+      };
+      let rect = null;
+      try {
+        rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      } catch (err) {
+      }
+      let cs = null;
+      try {
+        cs = win.getComputedStyle ? win.getComputedStyle(el) : null;
+      } catch (err) {
+      }
+      const opacity = cs && cs.opacity !== "" && cs.opacity != null ? parseFloat(cs.opacity) : 1;
+      const display = cs ? String(cs.display || "") : "";
+      const visibility = cs ? String(cs.visibility || "") : "";
+      const w = rect ? Number(rect.width) || 0 : 0;
+      const h = rect ? Number(rect.height) || 0 : 0;
+      if (display === "none" || visibility === "hidden" || visibility === "collapse") {
+        return out;
+      }
+      if (w < 2 || h < 2) return out;
+      if (opacity < 0.05) {
+        out.zeroOpacity = true;
+        return out;
+      }
+      out.visible = true;
+      try {
+        let nv = el, nd = 0;
+        while (nv && nv.nodeType === 1 && nd < 8) {
+          const tag = String(nv.tagName || "").toLowerCase();
+          if (tag === "nav" || tag === "header" || tag === "footer") {
+            out.inNav = true;
+            break;
+          }
+          let ncls = String(nv.getAttribute && nv.getAttribute("class") || nv.className || "") + " " + String(nv.id || "");
+          if (/(?:^|[-_\s])(?:nav|navbar|menu|footer|header|breadcrumb|breadcrumbs|crumb)(?:[-_\s]|$)/i.test(ncls)) {
+            out.inNav = true;
+            break;
+          }
+          nv = nv.parentElement;
+          nd++;
+        }
+      } catch (err) {
+      }
+      if (out.inNav) return out;
+      let p = el, depth = 0;
+      while (p && p.nodeType === 1 && depth < 6) {
+        let cls = "";
+        try {
+          cls = String(p.getAttribute && p.getAttribute("class") || p.className || "") + " " + String(p.id || "");
+        } catch (err) {
+        }
+        cls = cls.toLowerCase();
+        if (cls && AD_CONTAINER_RE.test(cls)) {
+          out.adContainer = true;
+          break;
+        }
+        p = p.parentElement;
+        depth++;
+      }
+      try {
+        const vw = Number(win.innerWidth) || 0;
+        const vh = Number(win.innerHeight) || 0;
+        if (doc.elementFromPoint && vw > 0 && vh > 0) {
+          const cx = (Number(rect.left) || 0) + w / 2;
+          const cy = (Number(rect.top) || 0) + h / 2;
+          if (cx >= 0 && cy >= 0 && cx <= vw && cy <= vh) {
+            const topEl = doc.elementFromPoint(cx, cy);
+            if (topEl && topEl !== el && !el.contains(topEl)) {
+              let clickTarget = null, q = topEl, d2 = 0;
+              while (q && q.nodeType === 1 && d2 < 3) {
+                const tag = String(q.tagName || "").toUpperCase();
+                const role = q.getAttribute && q.getAttribute("role");
+                if (tag === "A" || tag === "BUTTON" || role === "button") {
+                  clickTarget = q;
+                  break;
+                }
+                q = q.parentElement;
+                d2++;
+              }
+              if (clickTarget && !isSfUiElement(clickTarget)) {
+                const myHref = String(el.getAttribute && el.getAttribute("href") || "");
+                const topHref = String(clickTarget.getAttribute && clickTarget.getAttribute("href") || "");
+                if (clickTarget.tagName === "BUTTON" || myHref !== topHref && topHref !== "") {
+                  out.overlayCovered = true;
+                }
+              }
+            }
+          }
+        }
+      } catch (err) {
+      }
+      return out;
+    }
+    function removeOneMark(m) {
+      if (!m) return;
+      try {
+        if (m.badge && m.badge.parentNode) m.badge.parentNode.removeChild(m.badge);
+      } catch (err) {
+      }
+      try {
+        if (m.el && m.el.removeAttribute) {
+          m.el.removeAttribute(CAT_ATTR);
+        }
+      } catch (err) {
+      }
+    }
+    function cleanupMarks() {
+      for (let i = 0; i < marked.length; i++) removeOneMark(marked[i]);
+      marked = [];
+      try {
+        const strayBadges = doc.querySelectorAll("[" + BADGE_ATTR + '="1"]');
+        for (let i = 0; i < strayBadges.length; i++) {
+          const b = strayBadges[i];
+          if (b && b.parentNode) b.parentNode.removeChild(b);
+        }
+        const strayMarks = doc.querySelectorAll("[" + CAT_ATTR + "]");
+        for (let i = 0; i < strayMarks.length; i++) {
+          try {
+            strayMarks[i].removeAttribute(CAT_ATTR);
+          } catch (err) {
+          }
+        }
+      } catch (err) {
+      }
+    }
+    function closeConfirm() {
+      try {
+        if (confirmEl && confirmEl.parentNode) confirmEl.parentNode.removeChild(confirmEl);
+      } catch (err) {
+      }
+      confirmEl = null;
+      pendingEntry = null;
+    }
+    function scan(opts) {
+      if (!doc || scanning) return lastSummary;
+      if (opts && typeof opts.decorate === "boolean") decoratePref = opts.decorate;
+      scanning = true;
+      try {
+        if (observer) observer.disconnect();
+      } catch (err) {
+      }
+      closeConfirm();
+      cleanupMarks();
+      const pageHost = String(loc.hostname || "").toLowerCase();
+      const pageTitle = String(doc.title || "");
+      const results = [];
+      let candidates = [];
+      try {
+        const nodes = doc.querySelectorAll ? doc.querySelectorAll('a, button, input[type="button"], input[type="submit"], [role="button"]') : [];
+        const limit = Math.min(nodes.length, 3e3);
+        for (let i = 0; i < limit && candidates.length < MAX_CANDIDATES2; i++) {
+          const el = nodes[i];
+          if (!el || el.nodeType !== 1) continue;
+          if (isSfUiElement(el)) continue;
+          const label = textOf(el);
+          const hrefInfo = extractHref(el);
+          const downloadish = CANDIDATE_RE.test(label) || hrefInfo.abs && (CANDIDATE_RE.test(hrefInfo.abs) || URL_HINT_RE.test(hrefInfo.abs));
+          if (!downloadish) continue;
+          candidates.push({ el, label: label.slice(0, MAX_LABEL), hrefInfo });
+        }
+      } catch (err) {
+        candidates = [];
+      }
+      if (candidates.length > 1) {
+        const outer = [];
+        for (let i = 0; i < candidates.length; i++) {
+          const c = candidates[i];
+          let dup = false;
+          let anc = c.el.parentElement, g = 0;
+          while (anc && g++ < 6) {
+            for (let j = 0; j < candidates.length; j++) {
+              if (candidates[j].el === anc) {
+                dup = true;
+                break;
+              }
+            }
+            if (dup) break;
+            anc = anc.parentElement;
+          }
+          if (!dup) outer.push(c);
+        }
+        candidates = outer;
+      }
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        const dom = inspectDom(c.el);
+        if (!dom.visible || dom.inNav) continue;
+        const linkClass = c.hrefInfo.abs ? String(classify(c.hrefInfo.abs) || "other") : "other";
+        const audit = auditEntry({
+          pageHost,
+          pageTitle,
+          label: c.label,
+          href: c.hrefInfo.abs || "",
+          linkClass,
+          flags: {
+            overlayCovered: dom.overlayCovered,
+            adContainer: dom.adContainer,
+            zeroOpacity: dom.zeroOpacity,
+            jsPseudo: c.hrefInfo.jsPseudo,
+            noHref: !c.hrefInfo.abs
+          }
+        });
+        results.push({ el: c.el, label: c.label, href: c.hrefInfo.abs, audit, linkClass });
+      }
+      const summary = summarize(results.map(function(r) {
+        return r.audit;
+      }));
+      lastSummary = summary;
+      if (decoratePref) decorate(results, summary);
+      scanning = false;
+      mutateCount = 0;
+      hasScanned = true;
+      try {
+        if (observer) observer.observe(doc.documentElement || doc, { childList: true, subtree: true });
+      } catch (err) {
+      }
+      return summary;
+    }
+    function makeBadge(cat, labelText, titleText) {
+      let b;
+      try {
+        b = doc.createElement("span");
+      } catch (err) {
+        return null;
+      }
+      b.className = "sf-entry-badge sf-entry-badge-" + cat;
+      b.setAttribute("data-sf-ui", "1");
+      b.setAttribute(BADGE_ATTR, "1");
+      b.textContent = labelText;
+      if (titleText) b.title = titleText;
+      return b;
+    }
+    function decorate(results, summary) {
+      const hasBad = summary.bad > 0;
+      for (let i = 0; i < results.length; i++) {
+        const r = results[i];
+        const cat = r.audit && r.audit.category;
+        if (cat !== "wrapper" && cat !== "fake" && !(cat === "direct" && hasBad)) continue;
+        if (!r.el || !r.el.parentNode) continue;
+        let badge = null;
+        if (cat === "wrapper") {
+          badge = makeBadge(
+            "wrapper",
+            t("第三方下载器", "Third-party downloader"),
+            t(
+              "该按钮经第三方下载器或安全软件分发，可能捆绑安装其他软件；点击前会再次确认。",
+              "This button goes through a third-party downloader or security suite and may bundle other software. You will be asked before proceeding."
+            )
+          );
+        } else if (cat === "fake") {
+          badge = makeBadge(
+            "fake",
+            t("疑似虚假下载", "Suspicious button"),
+            t(
+              "该按钮疑似广告或虚假下载入口，点击可能被引向第三方下载器或无关内容。",
+              "This button looks like an ad or fake download entry. Clicking may lead to a third-party downloader or unrelated content."
+            )
+          );
+        } else if (cat === "direct") {
+          badge = makeBadge(
+            "direct",
+            t("直链下载", "Direct link"),
+            t("该入口指向直接下载地址，不经过第三方下载器。", "This entry points directly to the download.")
+          );
+        }
+        try {
+          r.el.setAttribute(CAT_ATTR, cat);
+          if (badge) r.el.parentNode.insertBefore(badge, r.el.nextSibling);
+          marked.push({ el: r.el, badge, cat });
+          if (marked.length >= MAX_CANDIDATES2 * 2) break;
+        } catch (err) {
+        }
+      }
+    }
+    function findMarkedEntry(target) {
+      let p = target, guard = 0;
+      while (p && p.nodeType === 1 && guard++ < 10) {
+        try {
+          if (p.getAttribute && p.getAttribute(CAT_ATTR)) return p;
+        } catch (err) {
+        }
+        p = p.parentElement;
+      }
+      return null;
+    }
+    function findResult(el) {
+      try {
+        if (!el) return null;
+        for (let i = 0; i < marked.length; i++) if (marked[i].el === el) return marked[i];
+      } catch (err) {
+      }
+      return null;
+    }
+    function hostOf2(el) {
+      const info = extractHref(el);
+      if (!info.abs) return "";
+      try {
+        return new URL(info.abs).hostname.toLowerCase();
+      } catch (err) {
+        return "";
+      }
+    }
+    function showConfirm(entry, cat) {
+      closeConfirm();
+      const host = doc.documentElement || doc.body;
+      if (!host || !doc.createElement) return;
+      const box = doc.createElement("div");
+      box.className = "sf-entry-confirm sf-entry-confirm-" + cat;
+      box.setAttribute("data-sf-ui", "1");
+      box.setAttribute("role", "dialog");
+      const title = doc.createElement("div");
+      title.className = "sf-ec-title";
+      const desc = doc.createElement("div");
+      desc.className = "sf-ec-desc";
+      const hostLine = doc.createElement("div");
+      hostLine.className = "sf-ec-host";
+      const row = doc.createElement("div");
+      row.className = "sf-ec-row";
+      const cancel = doc.createElement("button");
+      cancel.type = "button";
+      cancel.className = "sf-ec-cancel";
+      cancel.textContent = t("取消", "Cancel");
+      const go = doc.createElement("button");
+      go.type = "button";
+      go.className = "sf-ec-go";
+      go.textContent = t("仍要继续", "Continue anyway");
+      if (cat === "fake") {
+        title.textContent = t("疑似虚假/广告下载按钮", "Likely fake or ad download button");
+        desc.textContent = t(
+          "该按钮可能是广告或虚假下载入口，点击后可能被引向第三方下载器、无关页面或其他软件。",
+          "This button may be an ad or fake download entry. It could lead to a third-party downloader, unrelated page, or other software."
+        );
+      } else {
+        title.textContent = t("此按钮经第三方下载器分发", "This button uses a third-party downloader");
+        desc.textContent = t(
+          "该入口通过第三方下载器或安全软件下载，可能在未经你确认的情况下安装其他软件。建议改用本地直链下载。",
+          "This entry downloads through a third-party downloader or security suite and may install other software without your consent. Prefer a local direct download link."
+        );
+      }
+      const h = hostOf2(entry);
+      hostLine.textContent = h ? t("目标主机：", "Target host: ") + h : "";
+      if (!h) hostLine.style.display = "none";
+      cancel.addEventListener("click", function(ev) {
+        try {
+          ev.preventDefault();
+          ev.stopPropagation();
+        } catch (err) {
+        }
+        closeConfirm();
+      });
+      go.addEventListener("click", function(ev) {
+        try {
+          ev.preventDefault();
+          ev.stopPropagation();
+        } catch (err) {
+        }
+        const targetEl = pendingEntry;
+        closeConfirm();
+        if (!targetEl) return;
+        allowReplay = targetEl;
+        try {
+          targetEl.click();
+        } catch (err) {
+          allowReplay = null;
+        }
+        setTO(function() {
+          if (allowReplay === targetEl) allowReplay = null;
+        }, 600);
+      });
+      row.appendChild(cancel);
+      row.appendChild(go);
+      box.appendChild(title);
+      box.appendChild(desc);
+      box.appendChild(hostLine);
+      box.appendChild(row);
+      try {
+        host.appendChild(box);
+      } catch (err) {
+        return;
+      }
+      confirmEl = box;
+      pendingEntry = entry;
+    }
+    function onClickCapture(ev) {
+      if (!decoratePref) return;
+      const target = ev.target;
+      if (!target || target.nodeType !== 1) return;
+      if (isSfUiElement(target)) return;
+      if (allowReplay) {
+        let p = target, guard = 0;
+        while (p && p.nodeType === 1 && guard++ < 10) {
+          if (p === allowReplay) {
+            allowReplay = null;
+            return;
+          }
+          p = p.parentElement;
+        }
+      }
+      const entry = findMarkedEntry(target);
+      if (!entry) return;
+      let cat = "";
+      try {
+        cat = String(entry.getAttribute(CAT_ATTR) || "");
+      } catch (err) {
+      }
+      if (cat !== "wrapper" && cat !== "fake") return;
+      try {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      } catch (err) {
+      }
+      showConfirm(entry, cat);
+      return false;
+    }
+    function scheduleRescan() {
+      if (scanning || !hasScanned || mutateTimer) return;
+      if (mutateCount >= 12) return;
+      mutateTimer = setTO(function() {
+        mutateTimer = null;
+        if (scanning || !hasScanned) return;
+        mutateCount++;
+        try {
+          scan({ decorate: decoratePref });
+        } catch (err) {
+        }
+      }, 900);
+    }
+    function install() {
+      if (installed) return;
+      installed = true;
+      try {
+        doc.addEventListener("click", onClickCapture, true);
+      } catch (err) {
+      }
+      try {
+        if (MO) {
+          observer = new MO(function() {
+            if (scanning) return;
+            scheduleRescan();
+          });
+          observer.observe(doc.documentElement || doc, { childList: true, subtree: true });
+        }
+      } catch (err) {
+      }
+    }
+    function rescan() {
+      return scan({ decorate: decoratePref });
+    }
+    function getSummary() {
+      return lastSummary || { total: 0, direct: 0, clean: 0, wrapper: 0, fake: 0, unknown: 0, bad: 0, allBad: false };
+    }
+    return {
+      install,
+      scan,
+      rescan,
+      getSummary
+    };
+  }
+
   // src/data/oss-endpoints.js
   var OSS_PUBLIC_ENDPOINTS = [
     // ── 公共云 · 亚太-中国（外网）──
@@ -2395,9 +3454,9 @@
   ];
 
   // src/domain/engine/temp-bucket.js
-  var MAX_CANDIDATES = 240;
-  var MAX_LINKS = 200;
-  var MAX_SCRIPTS2 = 30;
+  var MAX_CANDIDATES3 = 240;
+  var MAX_LINKS2 = 200;
+  var MAX_SCRIPTS3 = 30;
   var MAX_SCRIPT_CHARS2 = 2e4;
   var MAX_HTML_CHARS = 3e5;
   var ENDPOINTS = OSS_PUBLIC_ENDPOINTS.map((s) => String(s).toLowerCase()).sort((a, b) => b.length - a.length);
@@ -2532,13 +3591,13 @@
   function _collectCandidates(data) {
     const out = [];
     const push = function(raw, kind, text) {
-      if (!raw || out.length >= MAX_CANDIDATES) return;
+      if (!raw || out.length >= MAX_CANDIDATES3) return;
       const s = String(raw).trim();
       if (!s) return;
       out.push({ raw: s, kind, text: String(text || "") });
     };
     const links = data.links || [];
-    for (let i = 0; i < links.length && i < MAX_LINKS; i++) {
+    for (let i = 0; i < links.length && i < MAX_LINKS2; i++) {
       const l = links[i] || {};
       push(l.href, "link", l.text || "");
     }
@@ -2551,8 +3610,8 @@
     }
     const scripts = data.scripts || [];
     const fromScript = [];
-    for (let i = 0; i < scripts.length && i < MAX_SCRIPTS2; i++) {
-      _extractFromText(String(scripts[i] || "").slice(0, MAX_SCRIPT_CHARS2), "script", fromScript, MAX_CANDIDATES);
+    for (let i = 0; i < scripts.length && i < MAX_SCRIPTS3; i++) {
+      _extractFromText(String(scripts[i] || "").slice(0, MAX_SCRIPT_CHARS2), "script", fromScript, MAX_CANDIDATES3);
     }
     fromScript.forEach(function(x) {
       push(x.raw, x.kind, "");
@@ -4034,6 +5093,23 @@
     const DLINK_URL_RE = /https?:\/\/[^\s"'<>（）()【】\[\]{}|\\^`]+/gi;
     const TXT_EXT_RE = /\.txt(?:[?#]|$)/i;
     const _COLLECT = window.SF_COLLECT;
+    const RUNTIME_PROBE = createRuntimeProbe(window);
+    const EXT_SCRIPT_SCANNER = createExtScriptScanner({
+      fetchFn: function(url, init) {
+        return fetch(url, init);
+      },
+      isKnownBad: function(h) {
+        return !!(SF && typeof SF.isKnownBad === "function" && SF.isKnownBad(h));
+      }
+    });
+    const ARCHIVE_PROBE = createArchiveProbe({
+      probeFn: function(url) {
+        return sendMsg({ type: "sf-archive-probe", url });
+      },
+      classify: function(h) {
+        return SF && typeof SF.classifyLink === "function" ? SF.classifyLink(h) : "other";
+      }
+    });
     const _UI = window.SF_UI;
     function isDlLink(u) {
       return _COLLECT ? _COLLECT.isDownloadLink(u) : false;
@@ -4081,6 +5157,8 @@
         enabled: false,
         providers: { virustotal: { enabled: false, apiKey: "" }, urlhaus: { enabled: false }, netapi: { enabled: false }, googlesafebrowsing: { enabled: false, apiKey: "" }, foxapi: { enabled: false, apiKey: "" } }
       },
+      // 合作者官网名单的本地快照（随扩展分发，默认开启；与 threatIntel / FoxAPI 开关相互独立）
+      partnerSnapshot: { enabled: true },
       // 社区维护的本地黑名单总开关（默认关）：关着时五个名单一律不查询、不渲染横幅
       communityLists: { enabled: false },
       // OpenPhish 本地钓鱼黑名单：启用后与本地静态域名名单比对，命中即渲染横幅
@@ -4769,7 +5847,12 @@
       if (_COLLECT) _COLLECT.installHrefWatch();
     }
     function collectCore() {
-      return _COLLECT ? _COLLECT.collectCore() : { links: [], scripts: [], iframeSrcs: [], metaRefreshUrls: [], hostname: location.hostname, title: document.title || "", html: "", _seen: /* @__PURE__ */ new Set(), hrefRewrites: 0 };
+      const base = _COLLECT ? _COLLECT.collectCore() : { links: [], scripts: [], iframeSrcs: [], metaRefreshUrls: [], hostname: location.hostname, title: document.title || "", html: "", _seen: /* @__PURE__ */ new Set(), hrefRewrites: 0 };
+      try {
+        base.apiProbes = RUNTIME_PROBE.snapshot();
+      } catch (e) {
+      }
+      return base;
     }
     function needIcpVerify(settings, data) {
       if (!settings || settings.icpApiVerify === false) return false;
@@ -4837,10 +5920,11 @@
         if (r && typeof r.days === "number") data.domainAgeDays = r.days;
       }).catch(() => {
       }));
-      const _fxOn = !!(settings && settings.threatIntel && settings.threatIntel.enabled && settings.threatIntel.providers && settings.threatIntel.providers.foxapi && settings.threatIntel.providers.foxapi.enabled);
+      const _psOn = !!(settings && settings.partnerSnapshot && settings.partnerSnapshot.enabled !== false);
+      const _fxOn = _psOn || !!(settings && settings.threatIntel && settings.threatIntel.enabled && settings.threatIntel.providers && settings.threatIntel.providers.foxapi && settings.threatIntel.providers.foxapi.enabled);
       if (_fxOn) {
         jobs.push(sendMsg({ type: "sf-foxapi-lookup", hostname: location.hostname }).then((r) => {
-          if (r && r.ok) data.foxapi = r;
+          if (r && (r.ok || r.reason === "scope")) data.foxapi = r;
         }).catch(() => {
         }));
       }
@@ -4899,6 +5983,40 @@
               data.links.push({ href: u, text: "(.txt 文件内嵌下载链接)" });
               changed = true;
             }
+          }
+        } catch (e) {
+        }
+      }
+      const _remA = _left();
+      if (_remA > 0 && Array.isArray(data.links) && data.links.length) {
+        try {
+          const _dlA = Date.now() + Math.min(1e3, Math.max(120, _remA));
+          const _ap = await ARCHIVE_PROBE.probe(data.links, {
+            baseUrl: location.href,
+            deadline: _dlA,
+            maxCandidates: 3
+          });
+          if (gen != null && gen !== runGen) return changed;
+          if (Array.isArray(_ap) && _ap.length) {
+            data.archiveProbes = _ap;
+            changed = true;
+          }
+        } catch (e) {
+        }
+      }
+      const _remS = _left();
+      if (_remS > 0 && Array.isArray(data.scriptSrcs) && data.scriptSrcs.length) {
+        try {
+          const _deadline = Date.now() + Math.min(1500, Math.max(100, _remS));
+          const _sres = await EXT_SCRIPT_SCANNER.scan(data.scriptSrcs, {
+            pageHost: location.hostname,
+            deadline: _deadline,
+            maxScripts: 6
+          });
+          if (gen != null && gen !== runGen) return changed;
+          if (_sres && Array.isArray(_sres.hits) && _sres.hits.length) {
+            data.extScriptHits = _sres.hits.slice(0, 5);
+            changed = true;
           }
         } catch (e) {
         }
@@ -5100,6 +6218,32 @@
       },
       scan: findUnlistedOssTargets
     });
+    const ENTRY_AUDIT = createEntryAudit({
+      doc: document,
+      win: window,
+      loc: location,
+      MutationObserver,
+      classify: function(u) {
+        return SF && typeof SF.classifyLink === "function" ? SF.classifyLink(u) : "other";
+      },
+      isSfUiElement,
+      t: SFBI,
+      setTimeout: PORT_TIMEOUT,
+      clearTimeout: PORT_CLEAR_TIMEOUT,
+      now: function() {
+        return Date.now();
+      }
+    });
+    function installEntryAudit() {
+      ENTRY_AUDIT.install();
+    }
+    function attachEntryAudit(data, settings) {
+      try {
+        const sum = ENTRY_AUDIT.scan({ decorate: !settings || settings.showWarning !== false });
+        if (sum) data.entryAudit = sum;
+      } catch (e) {
+      }
+    }
     function probeHiddenDownloadResolvers() {
       return PROBE.run();
     }
@@ -5635,6 +6779,7 @@
         reportVerdict("safe");
         return;
       }
+      attachEntryAudit(data, settings);
       const _hostNow = location.hostname;
       const _hrefNow = location.href;
       const _tier = resolveListTier(settings, _hostNow, _hrefNow);
@@ -5726,17 +6871,75 @@
           }
         }
         const _fx = data && data.foxapi;
-        if (_fx && _fx.ok && _fx.official === false) {
-          result.score = Math.min(100, (result.score || 0) + 45);
-          result.foxapiUnlisted = true;
-          pushReason(result, {
-            label: SF.pick("合作者黑名单", "Partner blocklist"),
-            detail: SF.pick(
-              "该域名不受 SilverFox Guard 云端信任。（合作者云端名单未收录，风险分 +45）",
-              "This domain is not trusted by the SilverFox Guard cloud list. (Not listed on the partner cloud list; +45 risk score)"
-            ),
-            weight: 45
-          });
+        if (_fx && !_fx.ok && _fx.reason === "scope") {
+          result.partnerRef = {
+            source: _fx.via === "api" ? "api" : "local",
+            version: String(_fx.version || ""),
+            ageDays: typeof _fx.ageDays === "number" && isFinite(_fx.ageDays) ? _fx.ageDays : null,
+            freshness: _fx.freshness || "expired",
+            member: null,
+            brandContext: false,
+            positiveSources: 0,
+            state: "none",
+            delta: 0,
+            gates: ["scope"]
+          };
+        }
+        if (_fx && _fx.ok) {
+          const _pHost = location.hostname || "";
+          const _pFeat = result.features || {};
+          const _pIcpAuth = !!(data && data.icpAuth && data.icpAuth.hasIcp);
+          const _pIcpPage = !!(data && data.icp && data.icp.hasIcpNumber && !_pFeat.icpPlaceholder && !_pFeat.icpStolen && !_pFeat.icpFormat);
+          const _pOld = !!(data && typeof data.domainAgeDays === "number" && data.domainAgeDays > 365);
+          const _pOfficial = !!(SF.isOfficialDomain && SF.isOfficialDomain(_pHost));
+          const _pPositive = (_pIcpAuth || _pIcpPage ? 1 : 0) + (_pOld ? 1 : 0) + (_pOfficial ? 1 : 0);
+          const _pFresh = _fx.via === "api" ? "fresh" : _fx.freshness || "expired";
+          const _pBrand = _fx.official !== true && (!!(SF.isBrandClaimHost && SF.isBrandClaimHost(_pHost)) || !!result.spoof || !!(_pFeat.domainImpersonation || _pFeat.fakeOfficial || _pFeat.brandOfficialClaim));
+          const _pSig = (SF.partnerSignal ? SF.partnerSignal({
+            member: _fx.official === true ? true : _fx.official === false ? false : null,
+            scopeOk: !!(SF.partnerScopeAllows && SF.partnerScopeAllows(_pHost)),
+            knownBad: !!_pFeat.knownBad,
+            brandContext: _pBrand,
+            positiveSources: _pPositive,
+            level: result.level,
+            freshness: _pFresh
+          }) : null) || { kind: "none", delta: 0, gates: ["no_signal"] };
+          result.partnerRef = {
+            source: _fx.via === "api" ? "api" : "local",
+            version: String(_fx.version || ""),
+            ageDays: typeof _fx.ageDays === "number" && isFinite(_fx.ageDays) ? _fx.ageDays : null,
+            freshness: _pFresh,
+            member: _fx.official === true ? true : _fx.official === false ? false : null,
+            brandContext: !!_pBrand,
+            positiveSources: _pPositive,
+            state: _pSig.kind,
+            // 'penalize' | 'trust' | 'none'
+            delta: _pSig.delta || 0,
+            gates: Array.isArray(_pSig.gates) ? _pSig.gates.slice() : []
+          };
+          if (_pSig.kind === "penalize") {
+            result.score = Math.min(100, (result.score || 0) + _pSig.delta);
+            result.foxapiUnlisted = true;
+            pushReason(result, {
+              label: SF.pick("合作者官网名单未收录", "Partner official list: not listed"),
+              detail: SF.pick(
+                "未收录（official:false）且本页处于仿冒语境、本地独立正向证据不足两项 → 风险分 +45（未收录本身不等于恶意）。",
+                "Not listed (official:false), the page is in an impersonation context and has fewer than two independent local positive signals → +45 risk score (being unlisted alone does not mean malicious)."
+              ),
+              weight: _pSig.delta
+            });
+          } else if (_pSig.kind === "trust") {
+            result.score = Math.max(0, (result.score || 0) + _pSig.delta);
+            result.foxapiTrusted = true;
+            pushReason(result, {
+              label: SF.pick("合作者官网名单（双源核验）", "Partner official list (two-source verified)"),
+              detail: SF.pick(
+                "已收录（official:true）、名单新鲜、本页处于可疑区间且本地已有两项独立正向证据 → 仅在可疑区间限幅降分 -12，不改变危险判定。",
+                "Listed (official:true), the list is fresh, the page is in the suspicious band and has two independent local positive signals → bounded -12 only within the suspicious band; never overrides a danger verdict."
+              ),
+              weight: _pSig.delta
+            });
+          }
         }
         recomputeLevel(result, settings.sensitivity);
         if (chained && result.level !== "danger") {
@@ -6263,6 +7466,10 @@
       }
       clearPageUi();
       try {
+        ENTRY_AUDIT.rescan();
+      } catch (e) {
+      }
+      try {
         if (Array.isArray(lastResult.rawReasons) && SF && typeof SF.narrateReasons === "function") {
           lastResult.reasons = SF.narrateReasons(lastResult.rawReasons);
         }
@@ -6373,7 +7580,12 @@
     }
     installInbox();
     installHardGuards();
+    installEntryAudit();
     installDownloadHrefWatch();
+    try {
+      RUNTIME_PROBE.install();
+    } catch (e) {
+    }
     installGestureBeacon();
     startAnalyzingDim();
     installCloudUpdateLazyWatch();

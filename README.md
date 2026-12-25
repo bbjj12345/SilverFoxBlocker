@@ -2,9 +2,9 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.22.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.23.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
-**检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 39 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
+**检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 40 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
 **无需账号、无遥测、无广告**：不保存、不上传浏览历史（只在评分时读当前这一页的 URL 与 DOM），不注入参数，不加载任何远程代码。会联网的部分只有查询与取名单，且只发**域名或 URL**，绝不发页面正文、Cookie、表单内容或任何标识符——完整清单见《[网络请求清单](#-网络请求清单)》。
 
@@ -21,7 +21,43 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.22.16**，以 `m
 
 ---
 
-## 🆕 本次更新（v3.22.16）：内置名单扩容：ICP 豁免、假备案号黑名单、品牌官网与关键词 / Expanded built-in lists: ICP exemptions, fake filing blocklist, brand domains and keywords
+## 🆕 本次更新（v3.23.16）：合作者官网名单快照、第三方下载器代装与入口审计、加密压缩包探测、共享评分上限、自动学习文件名修正 / Partner official-site snapshot, third-party downloader signal, entry audit, archive probe, shared scoring caps and auto-learned filename fix
+
+**中文**
+
+- **随包官网名单快照**：新增 `partner/official-domains.json`（由 2026-10-24 快照清洗：250,603 → 249,763 条，剔除通配 / 平台根域 / 共享托管 / CDN / 短链 / 泛域名与重复项），随扩展分发，只读本地、不联网。新增独立开关「本地官网快照（合作者名单，无需 Key）」（`partnerSnapshot.enabled`，默认开启），与「威胁情报 API」总开关、FoxAPI 子开关互不依赖。
+- **三闸评分**：`src/domain/intel/partner-list.js` 统一裁决 —— ① 作用域：仅可注册域，平台根域 / 共享托管 / 短链 / 泛域不生效；② 已知恶意一票否决；③ 方向与时效：未收录（official:false）仅在仿冒语境且本地正向证据不足两项时 +45 分；已收录（official:true）不推翻本地 warn / danger，仅在快照新鲜（≤30 天）、可疑区间且本地已有两项独立正向证据（有效 ICP / 注册超过一年 / 内置官方域，任两项）时限幅 -12 分；快照 >30 天仅可加分，>180 天停用。
+- **FoxAPI 与本地快照独立**：开启 FoxAPI 时优先在线 API（`via:'api'`）；未配 Key、超时、限流或鉴权失败时，若本地快照开启则回退本地（`via:'local'`）；两者都关才不查询。API 结果同样走三闸，不覆盖黑名单硬拦。
+- **可解释性**：结果新增独立 `partnerRef`（来源 / 版本 / 天数 / 成员 / 正证数 / 状态 / 增量 / 未生效闸门），弹窗单列「第三方官网名单（参考）」区块，与本地评分依据（reasons）分开；逐页说明 official:false 的 +45 依据、official:true 的 -12 含义，以及未生效（过期 / 危险 / 正证不足 / 非仿冒语境 / 已拉黑 / 作用域外）的原因。旧判据「合作者黑名单」更名为「合作者官网名单未收录」。
+- **测试与门禁**：新增 `tools/test-partner-gates.js`（97 项：作用域、条目清洗、时效、裁决矩阵与 gates、端到端 deepseek.net → 45 warn / deepseek.cn → 100、弹窗参考区中英格式化、加载器缓存与刷新、接线护栏）。Chromium 门禁 **122/122**、FF **85/85**。**不新增权限、不新增第三方、不新增上送字段**；随包快照只读本地，唯一新增本地键 `sfPartnerOfficial` 只在（尚未启用的）镜像刷新成功时写入。
+- **新增第 40 个评分维度「第三方下载器代装」**（权重 40，可疑级，不计入组合升级；`src/data/wrapper-terms.js`）：页面标题含品牌词、非官方域 / 非信任下载平台 / 未命中域名仿冒、存在下载入口，且四类语义证据（先安装中转 / 通过中转完成 / 页面自述第三方下载服务 / 下载流程含自动调起或安装）命中至少 2 类即命中 40 分；不枚举厂商名，只认角色词（软件市场 / 软件管家 / 下载器 / 工具箱 / 安装器等）。带「本地下载 / 普通下载 / 普通网络下载 / 通用网络下载 / 直接下载」等清洁通道文案时门槛升至 3 类，不做整条豁免；官方域与官网仍由门控跳过。
+- **下载入口按钮级审计（仅本机 DOM）**：新增 `src/domain/entry-audit/index.js`、`src/app/content/entry-audit/index.js` 与 `src/data/entry-audit-data.js`——按「按钮文案是线索、真实落点是主证」把可见下载入口分为直链 `direct` / 第三方中转 `wrapper` / 疑似虚假 `fake` / 未知 `unknown`，识别中转路径参数（如 `t=downloader`、`pos=downloader_rel`）、跨厂商落点（网盘页 → 腾讯 CDN、普通下载 → 360 CDN）、广告容器、覆盖层（`elementFromPoint`）与 JS 伪链接；同厂商自链接（360 官网 → 360 CDN、微信页 → 腾讯 CDN）判直链。结果作为本次分析的域名摘要（`entryAudit`，不落盘、不上传），**白名单站点（华军、ZOL 等）照常扫描**：`wrapper` 标橙「第三方下载器」、`fake` 标红「疑似虚假下载」、混合页的直链标绿「直链下载」；点击 `wrapper` / `fake` 先在页面内确认（取消 / 仍要继续），确认后只放行该次点击。无确认直链且坏入口为主的模板页（`allBad`）直接触发 40 分可疑，不再依赖文案正则。
+- **加密压缩包改为「文件头探测 + 加密标志」**：`detPasswordArchive` 不再凭整页「解压密码 / 提取码」文本命中。仅对页面自身**直链**压缩包（跳过网盘与内网地址，每页最多 3 个），后台发一次 `Range: bytes=0-511` 只读 GET（不带 Cookie / Referer、1.2 秒超时、读到前 512 字节即取消剩余响应体），本地验 ZIP / RAR4 / 7z / RAR5 / GZIP 魔数与加密标志（ZIP bit0、RAR4 0x0080 / 0x0004）；网盘提取码交回「网盘分发」维度。
+- **三组证据重叠维度改为共享评分上限**：`noahKit` + `runtimeDownload` 共享 50、`brandedExe` + `brandedSoftSite` 共享 20、`payloadNamePattern` + `doubleExt` 共享 40（按比例缩放，逐条和仍等于总分）；单项命中分数、权重、开关与组合升级不变。
+- **维度顺序与判据文案**：40 个维度按文档顺序排列并统一说明口径（含「权重即该项上限」）；设置页文案收敛：ICP 判据去掉括号细则，本地官网快照与 FoxAPI 说明去掉字段标签。
+- **随包名单**：合作者官网快照仍为 2026-10-24 清洗后的 249,763 条（与新下载快照逐字节一致）。
+- **测试与门禁**：新增 `tools/test-entry-audit.js`（21 项）、`tools/test-archive-probe.js`（21 项）；`test-grayware` 48 项、`test-score-semantics` 33 项、`test-msg-schema` 入站消息 39 条；Chromium 门禁 **122/122**。**不新增权限（仍 7 项 API 与 `<all_urls>`）、不新增第三方、不新增上送字段、不新增本地存储键**；唯一新增联网行为是对页面自身直链压缩包的一次 512 字节范围读取。
+- **自动学习下载黑名单文件名修正**：入库前先把 URL 编码的文件名解码（`setup%e7%bd%91…` → `setup网易云音乐…`），超长时按「保留扩展名」截断（上限 80 字符：`前段….exe`），中文文件名不再出现 `.exe` 被截成 `.ex` 的情况；旧条目在被真实拦截（`updateFrom`）时顺带修正 sample，嗅探重复命中不覆盖；只改本地 `dlBlacklist` 条目的 `sample` 字段，不影响命中与拦截。
+- 版本号同步到 **v3.23.16**。
+
+**English**
+
+- **Bundled official-site snapshot**: adds `partner/official-domains.json` (cleaned from the 2026-10-24 snapshot: 250,603 → 249,763 entries; wildcards, platform roots, shared hosting, CDN, shorteners, wildcard domains and duplicates dropped), shipped with the extension and read locally with no network request. New independent switch "Local official-site snapshot (partner list, no key required)" (`partnerSnapshot.enabled`, on by default), independent of the Threat Intelligence master switch and the FoxAPI sub-switch.
+- **Three gates**: `src/domain/intel/partner-list.js` decides alone — ① scope (registrable domains only; platform roots / shared hosting / shorteners / wildcard domains never apply); ② known-bad veto; ③ direction and freshness: not listed (official:false) adds +45 only in an impersonation context with fewer than two local positive signals; listed (official:true) never overrides a local warn/danger and applies a bounded -12 only when the snapshot is fresh (≤30 days), the page is in the suspicious band and two independent local positive signals exist (valid ICP / registered over a year / built-in official domain, any two); older than 30 days it can only add, older than 180 days it is disabled.
+- **FoxAPI and local snapshot are independent**: with FoxAPI on, the online API is preferred (`via:'api'`); on missing key, timeout, rate limit or auth failure it falls back to the local snapshot when that is on (`via:'local'`); only when both are off is no lookup sent. API results pass the same gates and never override a hard blocklist hit.
+- **Explainability**: results carry a separate `partnerRef` (source / version / age / membership / positive-signal count / state / delta / unmet gates), and the popup shows a separate "Third-party official-site list (reference)" block apart from local scoring reasons. It explains the +45 basis for official:false, the -12 meaning for official:true, and why no change applied (stale / danger / insufficient positive signals / not an impersonation context / already blacklisted / out of scope). The old "collaborator blocklist" label is renamed to "partner official list: not listed".
+- **Tests and gates**: new `tools/test-partner-gates.js` (97 checks). Chromium gates **122/122**, Firefox **85/85**. **No new permissions, no third parties, no new uploaded fields**; the bundled snapshot is local-only, and the one new local key `sfPartnerOfficial` is written only by a successful (not yet enabled) mirror refresh.
+- **New 40th signal, "third-party downloader wrapper"** (weight 40, suspicious tier, excluded from combination escalation; `src/data/wrapper-terms.js`): a page whose title names a brand, is not the official domain / a trusted download platform / not already flagged for domain impersonation, has a download entry, and matches at least two of four semantic evidence classes (install-the-wrapper-first, completion via a wrapper, page self-describes a third-party download service, download flow invokes or installs automatically) scores 40. Vendor names are not enumerated — only role words (software market / manager / downloader / toolbox / installer etc.). Clean-channel wording such as "local download / normal download / direct download" raises the bar to three classes, with no blanket exemption; official domains are already skipped by the gate.
+- **Button-level download entry audit (local DOM only)**: new `src/domain/entry-audit/index.js`, `src/app/content/entry-audit/index.js` and `src/data/entry-audit-data.js` classify each visible download entry as direct / wrapper / fake / unknown by "the label is a clue, the real destination is the proof", detecting redirect parameters (`t=downloader`, `pos=downloader_rel`), cross-vendor destinations (a netdisk page → Tencent CDN, "normal download" → 360 CDN), ad containers, overlays (`elementFromPoint`) and JS pseudo links; same-vendor self-links (360's own site → 360 CDN, WeChat page → Tencent CDN) count as direct. Results become a per-domain summary for this analysis (`entryAudit`, never stored or uploaded), and **whitelisted sites such as Huajun and ZOL are scanned as well**: wrapper entries are marked orange "third-party downloader", fake ones red "suspected fake download", direct links on mixed pages green "direct download"; clicking a wrapper or fake entry asks for an in-page confirmation first (cancel / continue) and only that click is released. Template pages with no confirmed direct link and mostly bad entries (`allBad`) score 40 without any wording regex.
+- **Encrypted archives judged by file header**: `detPasswordArchive` no longer fires on whole-page "extraction password / code" text. For a page's own **direct** archive links only (netdisks and private addresses skipped, at most three per page), the background sends one read-only `Range: bytes=0-511` GET (no cookies, no Referer, 1.2 s timeout, the rest of the body cancelled after 512 bytes) and verifies ZIP / RAR4 / 7z / RAR5 / GZIP magic bytes and encryption flags (ZIP bit0, RAR4 0x0080 / 0x0004) locally; netdisk extraction codes go back to the netdisk-distribution signal.
+- **Shared scoring caps for three evidence-overlapping groups**: `noahKit` + `runtimeDownload` share 50, `brandedExe` + `brandedSoftSite` share 20, `payloadNamePattern` + `doubleExt` share 40 (proportionally scaled, the item sum still equals the total); single-signal scores, weights, switches and combination escalation are unchanged.
+- **Signal order and copy**: the 40 signals follow the documented order with unified wording ("weight is the cap for this signal"); Settings copy drops parenthetical formulas from the ICP notes and field labels from the snapshot / FoxAPI notes.
+- **Bundled list**: the partner official-site snapshot is still the 249,763-entry clean from 2026-10-24 (byte-identical to the newly downloaded snapshot).
+- **Tests and gates**: new `tools/test-entry-audit.js` (21 checks) and `tools/test-archive-probe.js` (21 checks); `test-grayware` 48 checks, `test-score-semantics` 33, inbound messages 39; Chromium gates **122/122**. **No new permissions (still 7 APIs + `<all_urls>`), no new third parties, no new uploaded fields, no new local storage keys**; the only new network behaviour is a single 512-byte range read of a direct archive link on the page itself.
+- **Auto-learned download blocklist filename fix**: the stored file sample is percent-decoded before saving (`setup%e7%bd%91…` → `setup网易云音乐…`) and, when too long, shortened with the extension kept (80-character cap: `head….exe`), so a Chinese-named `.exe` is no longer cut to `.ex`; legacy entries are refreshed when the domain is really blocked again (`updateFrom`) and repeated sniff hits leave the sample alone; only the local `dlBlacklist` `sample` field changes — matching and blocking are untouched.
+- Version bumped to **v3.23.16**.
+
+## 🕘 上一版（v3.22.16）：内置名单扩容：ICP 豁免、假备案号黑名单、品牌官网与关键词 / Expanded built-in lists: ICP exemptions, fake filing blocklist, brand domains and keywords
 
 **中文**
 
@@ -211,7 +247,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 
 | 模块 | 你能看到的功能 | 默认状态 | 是否联网 |
 |---|---|---|---|
-| **本地检测引擎** | 37 个加权检测维度（全部可独立开关、可调权重）：域名仿冒（333 条品牌关键词，走「精确匹配 / 编辑距离」与「重排 / 插字 / 分片拼接 / 数字形近」两条独立判定线）、缺/盗用/伪造 ICP 备案、域名年龄、代码工程化程度、AI 生成痕迹、链接跨域、双扩展名、密码压缩包、NOAH 投递组件、运行时取链、伪造更新、钓鱼话术，以及 2026-11-24 新增的 8 项「诱导下载 / 灰产推广」维度（占位下载按钮、脚本集中下载地址、多平台共用同一安装包、下载链接运行时改写、品牌冒充并声明官方身份、备案号格式可疑、黑产基础设施指纹、反开发者/反审查）；给出风险分与逐项理由 | 开启 | 否（纯本地） |
+| **本地检测引擎** | 40 个加权检测维度（全部可独立开关、可调权重）：域名仿冒（333 条品牌关键词，走「精确匹配 / 编辑距离」与「重排 / 插字 / 分片拼接 / 数字形近」两条独立判定线）、缺/盗用/伪造 ICP 备案、域名年龄、代码工程化程度、AI 生成痕迹、链接跨域、双扩展名、密码压缩包、NOAH 投递组件、运行时取链、伪造更新、钓鱼话术，以及 2026-11-24 新增的 8 项「诱导下载 / 灰产推广」维度（占位下载按钮、脚本集中下载地址、多平台共用同一安装包、下载链接运行时改写、品牌冒充并声明官方身份、备案号格式可疑、黑产基础设施指纹、反开发者/反审查）；给出风险分与逐项理由 | 开启 | 否（纯本地） |
 | **拦截与处置** | 按风险分分三级（安全 / 可疑 / 危险）：页面顶部横幅、警告浮层、**禁用页面全部下载与跳转链接**、系统通知；任意元素（`a`/`button`/`div`）上的下载入口拦截，含 `window.open`、`a.click`、`blob:`、`location` 跳转、`meta refresh`、`Content-Disposition: attachment` 自动下载；拦截浮层给三个出口：离开此网站 / 继续访问（仍拦截下载）/ **访问正确的页面** | 开启 | 否 |
 | **分析闸门（判定前默认拒绝）** | 页面加载完成但判定尚未出来时，本页下载与下载跳转**先被阻止**（页面顶部常驻一条提示横幅），已进入浏览器的下载先**暂停**（条目留在下载栏、显示「已暂停」，不是取消），页面上的下载入口同时置灰（降低误点冲动），顶部横幅为深红警示色；判定安全则**自动恢复同一条下载**（继续传输，不重新发请求），判定危险则取消并擦除，判定超时（11 秒未出结论）则保持暂停、由你在下载栏自行恢复或删除。**不依赖「自动拦截下载」开关**。SPA（`pushState` 换路由）也会重新起闸并重判，旧路由的迟到结论按代数丢弃 | 开启 | 否 |
 | **下载授权（每页 / 每站首次确认）** | 高危文件（exe / msi / zip / dmg / 网盘）**不再享受白名单豁免**：没有对应点击就自己开始的下载先暂停，并在右下角弹一条不阻塞页面的确认条（保持拦截 / 继续下载），「继续下载」是**恢复同一条下载**（续传，不重新发请求、文件名与 Referer 都保持原样）；本页确认一次即授权整页（刷新即失效），同站**第一次**下载可执行文件时必须再确认一次（按注册域记账、本机保存 180 天、点「保持拦截」不记账）；鉴定为「用户意图」而放行时，左下角显示一条 10 秒自动关闭的轻提示（可点「知道了」提前关），让你知道扩展看见了这次下载 | 开启 | 否 |
@@ -234,7 +270,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 - **名单优先级（宁可杀错，不可放过）**：**任意黑名单 > 任意白名单**；同色内部按 **云端 > 扩展内置 > 自定义** 归因。即同一域名只要出现在任一黑名单里就判危并拦截，即使同时出现在白名单里也不豁免——避免远端可变的云端白名单被误加或投毒后开出一条绕过样本 IOC 的通道。该顺序在页面判定、评分引擎、下载拦截三条链路上完全一致。
 - **三层「例外」（2026-11-23）**：白名单只能「在没有任何黑名单命中时」生效，压不住误报；例外则是**能主动推翻黑名单**的放行层，判定顺序为 **云端例外 > 云端黑名单 > 扩展内置例外 > 扩展内置黑名单 > 自定义例外 > 自定义黑名单 > 三档白名单**。三层各管一件事：**云端例外**由作者随云端名单下发，用来热修「云端通配误伤知名企业官网」这类大面积误报（不必等发版）；**内置例外**写死在 `rules/iocs.js` 的 `EXCEPTION_DOMAINS`，处理内置黑名单的已知冲突；**自定义例外**在「规则与名单 → 自定义恶意域名黑名单」页里由用户自己填，用来拯救被自己写错的黑名单误伤的站点。刻意**不**让用户例外推翻云端/内置黑名单——否则钓鱼站只要诱导用户点一次「信任」就能突破整条防线。例外同样支持精确 / 后缀 / 通配 /（云端例外还支持）路径，但不允许通配顶级域：它是放行侧，一条写宽的例外等于给半个互联网开免检通道。三种途径的具体写法、操作步骤与排查方法见下文《🩹 如何添加例外》。
 - **名单粒度（域名 / 链接两级）**：云端黑、白名单都支持纯主机名（`example.com`，覆盖该域名及其全部子域）与「主机名/路径」（`wwavz.lanzout.com/b01gigjayb`）两种写法，后者只对匹配的链接及其子路径生效（前缀须落在 `/` 边界，`/b01gigjayb2` 不命中；只比对 pathname，忽略查询串与锚点）。路径条目在**页面判定与下载拦截**两条链路上同时生效，适合「只信任某个网盘分享链接、同站其它页面照常检测」的场景。
-- **多维加权评分**：官方域名早期退出、ICP 备案核验、域名仿冒检测（编辑距离 / 去连字符比对）、代码工程化与 AI 生成痕迹评估、诱导下载链路（占位按钮 / 脚本集中下载地址 / 多平台共用安装包 / 运行时改写）等 37 个可独立开关的检测维度。
+- **多维加权评分**：官方域名早期退出、ICP 备案核验、域名仿冒检测（编辑距离 / 去连字符比对）、代码工程化与 AI 生成痕迹评估、诱导下载链路（占位按钮 / 脚本集中下载地址 / 多平台共用安装包 / 运行时改写）等 40 个可独立开关的检测维度。
 - **域名仿冒：两条独立判定线（v1.13.6）**：判定顺序为「例外域名 / 官方域 / UGC 托管免判 → 品牌方自有域名豁免 → 权威备案跳过 → **basic**（段精确匹配、子串包含、编辑距离 typo、去连字符；最准，60 分；段精确匹配对「通用行业缩写 + 裸域」不计分，见下一条）→ **变体分支**（同一批品牌词另算字母多重集：纯重排、品牌词 + 2~3 个非构词词缀的字母、被连字符拆开的品牌词拼接后一致；45 分）→ **子串包含**（品牌词整段嵌在更长的标签里、前后只是填充片段；30 分）」。三级是**取最高并短路**的关系：basic 命中就不再跑后两级，一页只会出现一条「域名仿冒」理由，从结构上排除「两条线各加一次分」的双计。后两级一律标记为 soft，**不参与**「强特征组合升级」，所以单条近似拼写不会直接把页面判死（`webchat.com`、`deepseeker.com` 这类英文词撞车因此仍是 0 分）。两条线共用**同一道豁免闸门**（例外域名 / 官方域 / 内置白名单通配 / UGC 托管）与**同一份英文词排除表**，改一处两边同时生效；变体分支**不是独立维度**，跟随「域名仿冒」这一个开关，控制面板里没有单独入口。
 - **数字形近（v1.13.6）**：把数字当成「一个字符的多种读法」而不是固定置换 —— `1` 既可以是 `l`、也可以是 `i`，`5`→`s`、`3`→`e`、`4`→`a`、`0`→`o`、`7`→`t`、`2`→`z`、`6`/`9`→`g`、`8`→`b`。判据很紧：**与品牌词等长 + 非数字位置逐字相同 + 数字顶替 1~2 处**，命中按 typo 计 60 分。修的是 `ba1du.com` 这类漏报：旧逻辑只把 `1` 折成 `l`，得到 `baldu`，与 `baidu` 首尾都咬不住（LCP/LCS 均 2），typo 的 `max(lcp,lcs) ≥ 4` 与变体分支的 `lcp ≥ 3` 双双失效，结果为 0 分；现在 `ba1du` / `b41du` / `al1pay` / `x1aomi` / `app1e` 均判危。反向不认：`hao123` / `51job` / `12306` 这类自带数字的品牌或普通域名不受影响（品牌词自己的数字位不参与替换）。它与 typo 同属「拼写对不上」，「访问正确的页面」照旧能反查官网（`ba1du.com` 会直接给出 `baidu.com`）。
 - **本轮顺带修掉的四个既有问题（v1.13.6）**：① `normalizeHomoglyph` 会把 `deepseek10` 折成 `deepseeklo`、`deepseek2026` 折成 `deepseek2o26`，原本「品牌词 + 数字」的子串判定在剥掉数字后只剩 `lo` / `2o26` 这种**假剩余**，整条规则失效（只剩变体分支的 45 分）—— 改为**原始标签与形近折叠标签各扫一遍**（两组相同时只扫一遍，不做双倍开销），`deepseek10` 回到 60 分；② 剥首尾词缀的判断用了严格 `>`，`deepseekcn` / `deepseekapp` / `deepseekvip` 剥完与品牌词等长却被判「没有变化」而停在 45 分，改成 `>=` 后回到 60 分；③ typo 分支的两条结构护栏（`lcp ≥ 2`、`d=2` 要求两端咬合）实测把 900 个单字符变异样本漏掉 205 条（23%，含 `eepseek` / `aipay` / `penai` / `wchatpay`），**全部撤回**，改用「常用英文词排除表」治理 `discard.com` / `webchat.com` 这类真英文词误报：词表由 `tools/test-brand-variant.js` 拿 9424 个 google-10000-english 词离线扫描生成，只收**实测撞上**的词（当前 69 个），跑完 0 误报；④ 窗口拼接把 `my-deep-seek-app` 这类「品牌词 + 站点性质词」判成 45 分，改为按「品牌词之外还剩什么」分档 —— 只剩 `my` / `the` / `app` / `tool` / `open` / `fan` 这类词时降为 **30 分**（单独够不到可疑线 42），有实义词（`cnds-deep-seek-harness`）仍是 45 分。
@@ -501,7 +537,7 @@ SilverFoxBlocker/
 │   └── content.css            # 页面内注入样式（浮层、横幅、按钮）
 ├── rules/
 │   ├── iocs.js                # 特征库：官方域名表、恶意域名、可疑 TLD、话术词表、分类器
-│   ├── analyzer.js            # 评分引擎：37 个检测维度（含域名仿冒的双线判定）+ 名单清洗/通配/路径匹配 + 结论护栏
+│   ├── analyzer.js            # 评分引擎：40 个检测维度（含域名仿冒的双线判定）+ 名单清洗/通配/路径匹配 + 结论护栏
 │   └── resource-resolver.js   # 下载发现层：BFS 解析脚本/文本/跳转/iframe 中的直链
 ├── ui/
 │   ├── popup.html/.js/.css    # 工具栏弹窗：当前站点评分、近期拦截、一键上报入口
@@ -572,7 +608,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v3.22.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v3.23.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -612,6 +648,7 @@ SilverFoxBlocker/
 | 2 | `uapis.cn` / `cn.apihz.cn`（ICP 备案查询） | 未命中名单，且：页面出现备案号需验真伪 / `.cn` 域名未找到备案号 / **`.cn` 且已检出域名仿冒**（境外域名不查：本来就不需要中国备案） | 域名；可在设置 → 检测维度关闭 |
 | 3 | 当前页面已引用的资源 | 下载发现层解析脚本跳转、`.txt` 藏链、meta refresh、iframe 时 | 无（只在页面上下文内按需读取，不发往作者服务器、不带跨域凭据） |
 | 3b | 该**已判危**页面自己的同源跳转端点（以及它 302 到的新域名） | 页面判危、下载入口被禁用后自动触发（后台只读 fetch 跟随，**不打开标签页、不导航、不触发下载**）；每页 ≤2 个、6 秒超时、1 分钟去重 | 无新增第三方：请求发往该页自己的地址，不带 Cookie / 登录凭据；不附带参数、标识或本地数据，只读取最终落点；可在「拦截行为 → 运行时取链探测」关闭 |
+| 3c | 当前页面自身**直链**指向的压缩包（跳过网盘与内网地址） | 下载入口审计发现直链压缩包时（每页最多 3 个） | 无（后台发一次带 `Range: bytes=0-511` 的只读 GET：不带 Cookie / 登录凭据、不带 Referer、1.2 秒超时，读到前 512 字节即取消剩余响应体；不整包下载、不落盘、不上传，只在本机读取压缩格式与加密标志） |
 
 ### 可选增强（默认关闭）
 
@@ -899,10 +936,10 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v3.22.16 (`manifest.json` is the source of truth) |
+| Current version | v3.23.16 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
-| Detection | 38 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
+| Detection | 40 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
 | Accounts | none — there is nothing to sign in to |
 | Telemetry / analytics / ads | none |
 | Remote code | none; `script-src 'self'` is enforced by the CSP |
@@ -914,7 +951,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Module | What you get | Default | Network |
 |---|---|---|---|
-| **Local detection engine** | 37 independently switchable, individually weighted signals: domain impersonation (333 brand keywords, matched by exact hit, edit distance, letter shuffling, character insertion, fragment concatenation and digit look-alikes), missing, stolen or forged ICP filing numbers, domain age, code-engineering traces, AI-generation traces, cross-domain links, double extensions, password-protected archives, NOAH delivery components, runtime link resolution, fake update prompts, phishing wording, plus eight "lure to download / grey-market promotion" signals (placeholder download buttons, scripted download endpoints, one installer shared across platforms, download links rewritten at runtime, brand impersonation that claims official status, malformed filing numbers, criminal-infrastructure fingerprints, anti-developer / anti-review behaviour). Output: a risk score with a per-signal explanation | on | no |
+| **Local detection engine** | 40 independently switchable, individually weighted signals: domain impersonation (333 brand keywords, matched by exact hit, edit distance, letter shuffling, character insertion, fragment concatenation and digit look-alikes), missing, stolen or forged ICP filing numbers, domain age, code-engineering traces, AI-generation traces, cross-domain links, double extensions, password-protected archives, NOAH delivery components, runtime link resolution, fake update prompts, phishing wording, plus eight "lure to download / grey-market promotion" signals (placeholder download buttons, scripted download endpoints, one installer shared across platforms, download links rewritten at runtime, brand impersonation that claims official status, malformed filing numbers, criminal-infrastructure fingerprints, anti-developer / anti-review behaviour). Output: a risk score with a per-signal explanation | on | no |
 | **Verdict and response** | Three levels (safe / suspicious / dangerous). Depending on the level: top banner, warning overlay, **all download and outbound links on the page disabled**, system notification. Blocks download entries on any element (`a`, `button`, `div`), including `window.open`, `a.click`, `blob:`, `location` redirects, `meta refresh` and `Content-Disposition: attachment` auto-downloads. The overlay offers three exits: leave the site / continue browsing (downloads stay blocked) / **go to the correct official site** | on | no |
 | **Analysis gate (deny before verdict)** | While a verdict is pending, downloads from that page are held: entries already in the browser's download list are **paused** (they stay visible, marked paused — not cancelled) and page-level download entries are greyed out. A safe verdict resumes the very same download; a dangerous verdict cancels and erases it; a timeout (11 s) leaves it paused for you to resume or delete. Works independently of the "automatically block downloads" switch. SPA route changes (`pushState`) restart the gate and discard late verdicts from the previous route | on | no |
 | **Download authorisation** | High-risk files (exe / msi / zip / dmg / cloud-drive) lose allow-list exemptions. A download that starts without a matching real user click is paused and a non-blocking bar appears with *keep blocking* / *continue*; continuing resumes the same entry (file name and Referer preserved). One confirmation covers that page until it reloads, and the **first** executable download on each site needs one confirmation per site (keyed by registrable domain, kept 180 days locally). Downloads released as genuine user intent get a 10-second corner notice | on | no |

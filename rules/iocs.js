@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/iocs.js（+ src/data/**、src/domain/lists/{builtin-catalog,correct-site,link-classify}）
  *    构建：node build/build.mjs
- *    版本：3.22.16
+ *    版本：3.23.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleIocs = (() => {
@@ -75,7 +75,8 @@ var SFBundleIocs = (() => {
       // 新（2026-11-22）：云端 correct_sites 迁入，整站放行
       ["Chromium", "chromium.org", "Chromium 开源项目官网，Chrome / Edge 的上游"],
       ["官网表补录", "vivaldi.net yandex.ru", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
-      ["品牌官网目录", "android.com chromereleases.googleblog.com chromium.googlesource.com chrome.com", ""]
+      ["品牌官网目录", "android.com chromereleases.googleblog.com chromium.googlesource.com chrome.com", ""],
+      ["品牌官网目录", "catsxp.com tabbit.com api.wkbrowser.com", ""]
     ]],
     // ========== IM 与社交类 ==========
     ["IM与社交类", [
@@ -94,7 +95,8 @@ var SFBundleIocs = (() => {
       ["豆瓣", "douban.com douban.fm ruguoapp.com mtime.com", "豆瓣 / 豆瓣FM / 即刻 / 时光网"],
       ["社区论坛", "tianya.cn hupu.com", "天涯 / 虎扑"],
       ["官网表补录", "larksuite.com okjike.com", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
-      ["品牌官网目录", "tencent.com.cn", ""]
+      ["品牌官网目录", "tencent.com.cn", ""],
+      ["品牌官网目录", "line.me messenger.com t.me wa.me", ""]
     ]],
     // ========== 输入法类 ==========
     ["输入法类", [
@@ -121,7 +123,8 @@ var SFBundleIocs = (() => {
       ["腾讯会议", "meeting.tencent.com voovmeeting.com", "腾讯会议 / 国际版 VooV"],
       ["金山词霸 / 金山软件", "iciba.com kingsoft.com", "金山词霸（iciba）与金山软件集团站（kingsoft.com）"],
       ["官网表补录", "azure.cn zoom.com", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
-      ["品牌官网目录", "autodesk.com autodesk.com.cn zwsoft.com zwsoft.cn blender.org youdao.com dict.youdao.com fanyi.youdao.com top.youdao.com", ""]
+      ["品牌官网目录", "autodesk.com autodesk.com.cn zwsoft.com zwsoft.cn blender.org youdao.com dict.youdao.com fanyi.youdao.com top.youdao.com", ""],
+      ["品牌官网目录", "u-tools.cn foxitsoftware.cn tools.pdf24.org gilisoft.com lightpdf.cn edraw.wondershare.cn wjx.cn photopea.com capcut.cn", ""]
     ]],
     // ========== 影音娱乐类 ==========
     ["影音娱乐类", [
@@ -143,7 +146,8 @@ var SFBundleIocs = (() => {
       ["图片与二次元", "meitu.com meituinc.com xima.tv acfun.cn", "美图（meituinc.com 为母公司站）/ 喜马拉雅（xima.tv 301 到 ximalaya.com）/ AcFun"],
       ["网络文学", "qidian.com yuewen.com zhangyue.com duokan.com cmread.com sfacg.com", "起点 / 阅文 / 掌阅 / 多看 / 咪咕阅读 / SFACG"],
       ["音视频工具", "adobe.com photoshop.com adobe.io videolan.org obsproject.com audacityteam.org ffmpeg.org", "Adobe / VLC / OBS / Audacity / FFmpeg"],
-      ["官网表补录", "wetv.vip jianying.com joyy.com kwai.com fanqienovel.com obsproject.org potplayer.daum.net", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"]
+      ["官网表补录", "wetv.vip jianying.com joyy.com kwai.com fanqienovel.com obsproject.org potplayer.daum.net", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
+      ["品牌官网目录", "qqmusic.com gequhai.com iysdq.tv ieway.cn foobar2000.org", ""]
     ]],
     // ========== 云盘与存储类 ==========
     ["云盘与存储类", [
@@ -189,7 +193,8 @@ var SFBundleIocs = (() => {
       ["传输工具", "putty.org winscp.net filezilla-project.org", "PuTTY / WinSCP / FileZilla"],
       ["下载站", "pcsoft.com.cn onlinedown.net duote.com crsky.com zol.com.cn skycn.com xiazaiba.com a67.com greenxf.com rj.baidu.com software.qq.com mydown.com znds.com", "太平洋 / 华军 / 多特 / 中关村在线 / 智能电视网等"],
       ["官网表补录", "bc.36102025.xyz cometbbs.com peazip.github.io ultraiso.com ezbsystems.com", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
-      ["品牌官网目录", "7-zip.cn", ""]
+      ["品牌官网目录", "7-zip.cn", ""],
+      ["品牌官网目录", "wandoujia.com", ""]
     ]],
     // ========== 系统工具类 ==========
     ["系统工具类", [
@@ -198,7 +203,8 @@ var SFBundleIocs = (() => {
       ["驱动与硬件检测", "drivergenius.com ludashi.com cpuid.com cpu-z.com hwmonitor.com aida64.com crystaldiskmark.info crystaldiskinfo.info prime95.com geek3d.com memtest86.com techpowerup.com gpuz.com afterburner.com tbtool.cn", "驱动精灵 / 鲁大师 / CPU-Z / AIDA64 / 图吧工具箱 等（2026-11-12 修正：furmark.com 实为皮草行业站，已换为 FurMark 官网 geek3d.com；2026-12-14 补 tbtool.cn＝图吧工具箱官网）"],
       ["整机与主板", "dell.com hp.com acer.com asus.com xiaomi.com gigabyte.com msi.com asrock.com corsair.com kingston.com logitech.com razer.com coolermaster.com noctua.at nzxt.com seasonic.com antec.com phanteks.com lian-li.com gskill.com teamgroupinc.com adata.com crucial.com micron.com lenovo.com lenovo.com.cn", "Dell / HP / 华硕 / 微星 / 联想 / 金士顿 等"],
       ["存储与外设", "samsung.com westerndigital.com seagate.com toshiba.com", "三星 / 西数 / 希捷 / 东芝"],
-      ["官网表补录", "160.com hwinfo.com crystalmark.info mersenne.org diskgenius.cn diskgenius.com disktool.cn aomeitech.com rufus.ie ventoy.net voidtools.com ccleaner.com wepe.com.cn asus.com.cn msi.cn gigabyte.cn acer.com.cn logitechg.com razer.com.cn", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"]
+      ["官网表补录", "160.com hwinfo.com crystalmark.info mersenne.org diskgenius.cn diskgenius.com disktool.cn aomeitech.com rufus.ie ventoy.net voidtools.com ccleaner.com wepe.com.cn asus.com.cn msi.cn gigabyte.cn acer.com.cn logitechg.com razer.com.cn", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
+      ["品牌官网目录", "i4.cn sysceo.com 51dzt.com firpe.cn hotpe.top itsk.com speedtest.cn zh.snipaste.com dabaicai.com 01xitong.com rapoo.cn", ""]
     ]],
     // ========== 电商与支付类 ==========
     ["电商与支付类", [
@@ -213,7 +219,8 @@ var SFBundleIocs = (() => {
       ["支付平台", "alipay.com alipayplus.com open.alipay.com p.alipay.com zhifubao.com unionpay.com unionpayintl.com up.com.cn chinapay.com 95516.com", "支付宝 / 银联 / 银联国际 / 中国银联在线"],
       ["微信支付", "pay.weixin.qq.com api.mch.weixin.qq.com api2.mch.weixin.qq.com payapp.weixin.qq.com api.wechatpay.cn api2.wechatpay.cn", "支付中转页 / 商户 API"],
       ["官网表补录", "tmall.hk temu.com sephora.com uniqlo.cn zara.cn nike.com.cn adidas.com", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
-      ["品牌官网目录", "thunderobot.com", ""]
+      ["品牌官网目录", "thunderobot.com", ""],
+      ["品牌官网目录", "h5.weidian.com", ""]
     ]],
     // ========== 地图与出行类 ==========
     ["地图与出行类", [
@@ -244,7 +251,8 @@ var SFBundleIocs = (() => {
       ["文档站", "readthedocs.io gitbook.io", ""],
       ["编辑器与 IDE", "notepad-plus-plus.org sublimetext.com jetbrains.com code.visualstudio.com visualstudio.com atom.io", ""],
       ["官网表补录", "w3schools.com go.dev react.dev wordpress.com gitbook.com", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
-      ["品牌官网目录", "github.blog github.akams.cn ccswitch.io ccswitch.ai", ""]
+      ["品牌官网目录", "github.blog github.akams.cn ccswitch.io ccswitch.ai", ""],
+      ["品牌官网目录", "namesilo.com", ""]
     ]],
     // ========== 游戏与加速器类 ==========
     ["游戏与加速器类", [
@@ -257,7 +265,8 @@ var SFBundleIocs = (() => {
       ["游戏社区", "curseforge.com cngal.org bangumi.tv bgm.tv animenewsnetwork.com myanimelist.net acg.178.com 17173.com duowan.com nga.cn wowar.com wowhead.com mcmod.cn battlelog.battlefield.com", "NGA / 多玩 / 17173 / CurseForge / MC百科 等"],
       ["加速器", "uu.163.com xunyou.com leigod.com qiyou.cn yuelun.com xianniu.com jiasu.bohe.com fnjiasu.com golinkcn.com xiaoheihe.cn acc.xiaoheihe.cn tmgalite.qq.com nn.com akspeedy.com", "UU / 迅游 / 雷神 / 奇游 / 小黑盒 等"],
       ["官网表补录", "steamcommunity.com nintendo.com.hk miyoushe.com", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
-      ["品牌官网目录", "ldmnq.com leidian.co memuplay.com xyaz.cn bluestacks.cn bluestacks.com 4399.com 4399.cn mitce.io mitce.com clash.wiki clash.guide clashofficial.com clashverge.dev flclashx.com clashsource.com clash.la", ""]
+      ["品牌官网目录", "ldmnq.com leidian.co memuplay.com xyaz.cn bluestacks.cn bluestacks.com 4399.com 4399.cn mitce.io mitce.com clash.wiki clash.guide clashofficial.com clashverge.dev flclashx.com clashsource.com clash.la", ""],
+      ["品牌官网目录", "91ajs.com quickq.io letsvpn.world lightxtremevpn.com protonvpn.com proton.me cybercubevpn.com ikuuu.de ikuuu.pw ikuuu.top meteorclient.com", ""]
     ]],
     // ========== 新闻与搜索类 ==========
     ["新闻与搜索类", [
@@ -269,7 +278,8 @@ var SFBundleIocs = (() => {
       ["综合互联网", "guokr.com mozhua.net jiakaobaodian.com", "果壳 / 墨花 / 驾考宝典（2026-11-12 移除 zhangyu.com：掌阅官网是 zhangyue.com，此域归属未确认）"],
       ["地方媒体", "bjnews.com.cn bjd.com.cn eastday.com news365.com.cn southcn.com gdtoday.com zjol.com.cn jschina.com.cn yangtse.com sdnews.com.cn dzwww.com qlwb.com.cn dahe.cn hnby.com.cn hebnews.cn yzdsb.com.cn voc.com.cn hnrednet.cn cnhubei.com scol.com.cn sctv.com fjsen.com sxdaily.com.cn cnwest.com ahwang.cn anhuinews.com jxnews.com.cn lnrb.com.cn hljnews.cn hrbrent.com.cn jlnews.com.cn gog.cn gzdaily.com.cn yunnan.cn hinews.cn hndaily.cn gansudaily.com.cn gscn.com.cn qhnews.com.cn nxnet.cn nxdaily.com ts.cn nmgnews.com.cn nmrb.com.cn gxnews.com.cn gxrb.com.cn sxrb.com sxgov.cn cqnews.net cqwb.cn tjnews.cn enorth.com.cn tibet.cn nbweekly.com", "各省党报 / 都市报 / 新闻网"],
       ["官网表补录", "yahoo.co.jp cgtn.com yicaiglobal.com caixinglobal.com kr-asia.com", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
-      ["品牌官网目录", "msn.cn", ""]
+      ["品牌官网目录", "msn.cn", ""],
+      ["品牌官网目录", "search.chongbuluo.com", ""]
     ]],
     // ========== 教育与考试类 ==========
     ["教育与考试类", [
@@ -288,7 +298,8 @@ var SFBundleIocs = (() => {
       ["保险与基金", "china-life.com.cn picc.com piccnet.com.cn cpic.com cpic.com.cn taikang.com taikang.com.cn pingan.com pa18.com ccic-net.com.cn sinosig.com sunlife.com.cn metlife.com.cn aia.com.cn allianz.com.cn generali.com.cn chubb.com fwd.com manulife.com.cn prudential.com.hk pru.com.hk chinaamc.com eestone.com jjmmw.com fund.eastmoney.com tiantianfunds.com licai.com chinafund.cn csfunds.com.cn wtfund.com ourku.com", "国寿 / 人保 / 太保 / 平安 / 泰康 / 华夏基金 等（2026-11-12：中国大地保险原写 ccic.com.cn，那是中国检验认证集团，已换为 ccic-net.com.cn）"],
       ["期货与交易所", "cffex.com.cn shfe.com.cn dce.com.cn czce.com.cn ine.com.cn cme.com", "中金所 / 上期所 / 大商所 / 郑商所 / 能源中心"],
       ["资管与 AMC", "huarong.com amc.cinda.com gxfc.com.cn", "华融（已更名中信金融资产）/ 信达 / 国海证券（gxfc 原归在此，实为券商）"],
-      ["官网表补录", "icbcasia.com bochk.com hsbc.com hangseng.com gtht.com chinalife.com.cn cinda.com.cn", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"]
+      ["官网表补录", "icbcasia.com bochk.com hsbc.com hangseng.com gtht.com chinalife.com.cn cinda.com.cn", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
+      ["品牌官网目录", "okx.com 10jqka.com.cn", ""]
     ]],
     // ========== 企业机构类 ==========
     ["企业机构类", [
@@ -316,7 +327,8 @@ var SFBundleIocs = (() => {
       ["人机验证与前端 CDN", "hcaptcha.com recaptcha.net gstatic.com googleapis.com", "reCAPTCHA / hCaptcha / Google 静态资源"],
       ["项目自有站点", "silverfoxguard.dpdns.org silverfoxguard.top workbuddy.cn", "SilverFox Guard 分发页 / WorkBuddy 官网"],
       ["开发者个人站", "cloud.gjhdr.xyz", "个人开发者凯德荣官方域"],
-      ["官网表补录", "globalsign.cn workbuddy.ai", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"]
+      ["官网表补录", "globalsign.cn workbuddy.ai", "来源：CORRECT_SITE_CATALOG 同名大类（2026-11-21 两表合并），均为官网表已核实的官方主机名"],
+      ["品牌官网目录", "app.zhipin.com", ""]
     ]],
     // ========== 用户反馈与个人站点类 ==========
     ["用户反馈与个人站点类", [
@@ -3306,7 +3318,86 @@ var SFBundleIocs = (() => {
     "clashbox",
     "头条",
     "jinritoutiao",
-    "msn"
+    "msn",
+    // ---- 2026-12-24：品牌目录补充（浏览器 / 影音 / 系统工具 / 加速器 / 输入法等品牌与紧凑写法）----
+    "猫眼浏览器",
+    "爱思",
+    "罗技",
+    "爱加速",
+    "飞鸟加速",
+    "图拉丁吧工具箱",
+    "驱动总裁",
+    "驱动大师",
+    "驱动人生",
+    "金山打字通",
+    "卡巴斯基",
+    "卡巴",
+    "腾讯会议",
+    "联想驱动",
+    "蓝奏云优享版",
+    "微PE",
+    "微pe",
+    "IT天空",
+    "优启通",
+    "歌曲海",
+    "欧易",
+    "测速网",
+    "网速测试",
+    "影视大全",
+    "遨游浏览器",
+    "大白菜",
+    "福昕PDF",
+    "魔方加速器",
+    "问卷星",
+    "剪映",
+    "微店",
+    "小白一键重装系统",
+    "万兴图示",
+    "亿图图示",
+    "豌豆荚",
+    "BOSS直聘",
+    "微信输入法",
+    "360系统急救箱",
+    "360急救箱",
+    "EV录屏",
+    "同花顺",
+    "雷柏驱动",
+    "海康威视",
+    "快手",
+    "波点音乐",
+    "稻壳阅读器",
+    "应用宝",
+    "悟空浏览器",
+    "虫部落快搜",
+    "轻闪PDF",
+    "catsxp",
+    "tabbit",
+    "qishuimusic",
+    "163music",
+    "aijiasu",
+    "kuailian",
+    "quickq",
+    "protonvpn",
+    "lightxtremevpn",
+    "firpe",
+    "hotpe",
+    "weipe",
+    "utools",
+    "okx",
+    "snipaste",
+    "musify",
+    "pdf24",
+    "pdf24creator",
+    "v2rayn",
+    "namesilo",
+    "ikuuu",
+    "taptap",
+    "meteorclient",
+    "fluxdown",
+    "photopea",
+    "foobar2000",
+    "videoeditorpro",
+    "lightpdf"
   ];
   var BRAND_QUALIFIER_COMMON = [
     "tool",
@@ -3707,7 +3798,11 @@ var SFBundleIocs = (() => {
     "town",
     "city",
     "run",
-    "live"
+    "live",
+    // 2026-12-24：新并入官方域后，避免 line / messenger / proton 被自动派生为仿冒词造成误报
+    "line",
+    "messenger",
+    "proton"
   ];
   var FRIENDLY_LINK_BRANDS = [
     "baidu",
