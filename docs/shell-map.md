@@ -45,30 +45,30 @@
 | 1583 | `_dlRegDomain(h)` | `BG.NET_PURE.registrableDomain(h)` | 可别名 |
 | 1585 | `_isSharedStorageHost(host)` | `_dlBlPure.isSharedStorageHost(host)` | 可别名 |
 | 1586 | `_dlKeyFor(host)` | `_dlBlPure.keyFor(host, _dlRegDomain)` | 可别名 |
-| 1659 | `_dlBlLoad()` | `DL_BL.store.load()` | 可别名 |
-| 1661 | `_dlBlPrune()` | `DL_BL.store.prune()` | 可别名 |
-| 1662 | `_dlLearnLog(kind, url, host, note)` | `DL_BL.learnLog(kind, url, host, note)` | 可别名 |
-| 1681 | `_dlLearn(url, meta)` | `DL_BL.learn(url, meta)` | 可别名 |
-| 1682 | `dlBlacklistAdd(host, meta)` | `DL_BL.add(host, meta)` | 可别名 |
-| 1684 | `dlBlacklistHas(host)` | `DL_BL.store.has(host, _dlKeyFor, _dlRegDomain); } */` | 可别名 |
-| 1696 | `dlBlacklistDomains()` | `DL_BL.store.domains()` | 可别名 |
-| 1697 | `learnPayloadHosts(msg)` | `DL_BL.learnPayloadHosts(msg)` | 可别名 |
-| 1704 | `_dlRedirectLearnCandidate(d)` | `_dlBlPure.redirectLearnCandidate(d, _dlRegDomain)` | 可别名 |
-| 1789 | `queryIcp(domain)` | `_icp.query(domain)` | 必须包装（TDZ） |
-| 2004 | `updateStats(data, hostnameFromMsg, sender)` | `_stats.record(data, hostnameFromMsg, sender)` | 必须包装（TDZ） |
-| 2013 | `_analyzingTabBySource(item)` | `_gate.analyzingTabBySource(item)` | 必须包装（TDZ） |
-| 2014 | `holdDownload(tabId, item)` | `_gate.hold(tabId, item)` | 必须包装（TDZ） |
-| 2015 | `flushHeld(tabId)` | `_gate.flush(tabId)` | 必须包装（TDZ） |
-| 2016 | `dropHeld(tabId, reason)` | `_gate.drop(tabId, reason)` | 必须包装（TDZ） |
-| 2017 | `keepHeldPaused(tabId)` | `_gate.keepPaused(tabId)` | 必须包装（TDZ） |
-| 2018 | `resolveAnalysis(tabId, level)` | `_gate.resolve(tabId, level)` | 必须包装（TDZ） |
-| 2019 | `armAnalysis(tabId)` | `_gate.arm(tabId)` | 必须包装（TDZ） |
-| 2227 | `cancelDownload(id, host, tabIds, url, filename, extBlock)` | `_dlActions.cancelDownload(id, host, tabIds, url, filename, extBlock)` | 必须包装（TDZ） |
-| 2308 | `sfUpdateBadgeApply(latest, local)` | `AUTO_BADGE.apply(latest, local)` | 可别名 |
-| 2309 | `sfUpdateBadgeRestore()` | `AUTO_BADGE.restore()` | 可别名 |
-| 2322 | `sfUpdateNotify(latest, local)` | `AUTO_NOTIFY.fire(latest, local)` | 可别名 |
-| 2323 | `sfUpdateNotifyOpen(nid)` | `AUTO_NOTIFY.open(nid)` | 可别名 |
-| 2421 | `sfAutoMarkRun(key)` | `AUTO_FLAGS.markRun(key)` | 可别名 |
+| 1675 | `_dlBlLoad()` | `DL_BL.store.load()` | 可别名 |
+| 1677 | `_dlBlPrune()` | `DL_BL.store.prune()` | 可别名 |
+| 1678 | `_dlLearnLog(kind, url, host, note)` | `DL_BL.learnLog(kind, url, host, note)` | 可别名 |
+| 1697 | `_dlLearn(url, meta)` | `DL_BL.learn(url, meta)` | 可别名 |
+| 1698 | `dlBlacklistAdd(host, meta)` | `DL_BL.add(host, meta)` | 可别名 |
+| 1700 | `dlBlacklistHas(host)` | `DL_BL.store.has(host, _dlKeyFor, _dlRegDomain); } */` | 可别名 |
+| 1712 | `dlBlacklistDomains()` | `DL_BL.store.domains()` | 可别名 |
+| 1713 | `learnPayloadHosts(msg)` | `DL_BL.learnPayloadHosts(msg)` | 可别名 |
+| 1720 | `_dlRedirectLearnCandidate(d)` | `_dlBlPure.redirectLearnCandidate(d, _dlRegDomain)` | 可别名 |
+| 1805 | `queryIcp(domain)` | `_icp.query(domain)` | 必须包装（TDZ） |
+| 2020 | `updateStats(data, hostnameFromMsg, sender)` | `_stats.record(data, hostnameFromMsg, sender)` | 必须包装（TDZ） |
+| 2029 | `_analyzingTabBySource(item)` | `_gate.analyzingTabBySource(item)` | 必须包装（TDZ） |
+| 2030 | `holdDownload(tabId, item)` | `_gate.hold(tabId, item)` | 必须包装（TDZ） |
+| 2031 | `flushHeld(tabId)` | `_gate.flush(tabId)` | 必须包装（TDZ） |
+| 2032 | `dropHeld(tabId, reason)` | `_gate.drop(tabId, reason)` | 必须包装（TDZ） |
+| 2033 | `keepHeldPaused(tabId)` | `_gate.keepPaused(tabId)` | 必须包装（TDZ） |
+| 2034 | `resolveAnalysis(tabId, level)` | `_gate.resolve(tabId, level)` | 必须包装（TDZ） |
+| 2035 | `armAnalysis(tabId)` | `_gate.arm(tabId)` | 必须包装（TDZ） |
+| 2243 | `cancelDownload(id, host, tabIds, url, filename, extBlock)` | `_dlActions.cancelDownload(id, host, tabIds, url, filename, extBlock)` | 必须包装（TDZ） |
+| 2324 | `sfUpdateBadgeApply(latest, local)` | `AUTO_BADGE.apply(latest, local)` | 可别名 |
+| 2325 | `sfUpdateBadgeRestore()` | `AUTO_BADGE.restore()` | 可别名 |
+| 2338 | `sfUpdateNotify(latest, local)` | `AUTO_NOTIFY.fire(latest, local)` | 可别名 |
+| 2339 | `sfUpdateNotifyOpen(nid)` | `AUTO_NOTIFY.open(nid)` | 可别名 |
+| 2458 | `sfAutoMarkRun(key)` | `AUTO_FLAGS.markRun(key)` | 可别名 |
 
 ## 判据
 

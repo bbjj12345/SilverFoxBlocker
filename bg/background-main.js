@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：3.23.16
+ *    版本：3.24.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -597,7 +597,9 @@ var SFBundleBackground = (() => {
         if (held && held.length) {
           held.forEach(function(h) {
             try {
-              dlLearn(h.url, { filename: h.filename, from: lastTopUrl[tabId] ? parseHost(lastTopUrl[tabId]) : "" });
+              const info = { filename: h.filename, from: lastTopUrl[tabId] ? parseHost(lastTopUrl[tabId]) : "" };
+              if (lastTopUrl[tabId]) info.fromPage = lastTopUrl[tabId];
+              dlLearn(h.url, info);
             } catch (e) {
             }
             try {
@@ -871,6 +873,8 @@ var SFBundleBackground = (() => {
     { type: "sf-check-chain", dir: "in", async: true, domain: "verdict", handler: "verdict" },
     { type: "sf-clear-chain", dir: "in", async: false, domain: "verdict", handler: "verdict" },
     { type: "sf-release", dir: "in", async: false, domain: "verdict", handler: "verdict" },
+    /* 2026-12-25：模板站 / 流量池灰名单（同域多品牌聚类；只记本机、仅 warn） */
+    { type: "sf-brand-pool", dir: "in", async: true, domain: "verdict", handler: "verdict" },
     { type: "sf-leave", dir: "in", async: false, domain: "tabs", handler: "tabs" },
     { type: "sf-gesture", dir: "in", async: false, domain: "download", handler: "download" },
     { type: "sf-exe-deny", dir: "in", async: false, domain: "download", handler: "download" },
@@ -1175,10 +1179,16 @@ var SFBundleBackground = (() => {
     CLOUD_ALARM: () => CLOUD_ALARM,
     CLOUD_API: () => CLOUD_API,
     CLOUD_API_KEY: () => CLOUD_API_KEY,
+    CLOUD_GRAY_API_TIMEOUT: () => CLOUD_GRAY_API_TIMEOUT,
+    CLOUD_GRAY_KEY: () => CLOUD_GRAY_KEY,
+    CLOUD_GRAY_MIRROR_TIMEOUT: () => CLOUD_GRAY_MIRROR_TIMEOUT,
     CLOUD_KEYS: () => CLOUD_KEYS,
+    CLOUD_MIRROR: () => CLOUD_MIRROR,
     CLOUD_PERIOD: () => CLOUD_PERIOD,
     DUE_RATIO: () => DUE_RATIO,
+    GRAY_PERIOD: () => GRAY_PERIOD,
     LAST_CLOUD_KEY: () => LAST_CLOUD_KEY,
+    LAST_GRAY_KEY: () => LAST_GRAY_KEY,
     LAST_VER_KEY: () => LAST_VER_KEY,
     NOTIFIED_VER_KEY: () => NOTIFIED_VER_KEY,
     NOTIFY_UPDATE_KEY: () => NOTIFY_UPDATE_KEY,
@@ -1193,6 +1203,7 @@ var SFBundleBackground = (() => {
     createCloudSync: () => createCloudSync,
     createFetchJson: () => createFetchJson,
     createFlags: () => createFlags,
+    createGraySync: () => createGraySync,
     createNotify: () => createNotify
   });
 
@@ -1214,6 +1225,28 @@ var SFBundleBackground = (() => {
     correct: "sfCloudCorrect",
     exception: "sfCloudException",
     meta: "sfCloudListMeta"
+  };
+  var CLOUD_GRAY_KEY = "sfCloudGray";
+  var LAST_GRAY_KEY = "sfAutoLastRunGray";
+  var GRAY_PERIOD = 1440;
+  var CLOUD_GRAY_API_TIMEOUT = 8e3;
+  var CLOUD_GRAY_MIRROR_TIMEOUT = 6e3;
+  var CLOUD_MIRROR = {
+    repo: "bbjj12345/SilverFoxBlocker",
+    branch: "main",
+    dir: "Cloud",
+    file: "graylist.json.enc",
+    giteeBase: "https://gitee.com/bbjj12345/SilverFoxBlocker/raw/main/Cloud/",
+    proxies: [
+      { name: "gh-proxy.com", prefix: "https://gh-proxy.com/" },
+      { name: "ghfast.top", prefix: "https://ghfast.top/" },
+      { name: "ghproxy.net", prefix: "https://ghproxy.net/" },
+      { name: "ghfile.geekertao.top", prefix: "https://ghfile.geekertao.top/" },
+      { name: "gh.geekertao.top", prefix: "https://gh.geekertao.top/" },
+      { name: "ghproxy.cc", prefix: "https://ghproxy.cc/" }
+    ],
+    encryptPass: "aYGJ_rskoMvjXBjKCqQDqTjKMjMRNyH-",
+    encryptTag: "sfenc1"
   };
   var VER_AUTO_KEYS = { github: "autoCheckGithub", edge: "autoCheckEdge", chrome: "autoCheckChrome" };
   var VER_NOTIFY_KEYS = { github: "notifyGithub", edge: "notifyEdge", chrome: "notifyChrome" };
@@ -1892,6 +1925,212 @@ var SFBundleBackground = (() => {
       if (!force && !await flags.due(LAST_CLOUD_KEY2, cloudPeriod)) {
         return { skipped: "not-due" };
       }
+      inFlight = syncInner(force);
+      try {
+        return await inFlight;
+      } finally {
+        inFlight = null;
+      }
+    }
+    return { pull, run, isBusy: function() {
+      return !!inFlight;
+    } };
+  }
+
+  // src/app/autoupdate/gray.js
+  function cleanDomains(arr) {
+    const out = [];
+    const seen = /* @__PURE__ */ Object.create(null);
+    const list = Array.isArray(arr) ? arr : [];
+    for (let i = 0; i < list.length; i++) {
+      let d = String(list[i] == null ? "" : list[i]).trim().toLowerCase();
+      if (!d) continue;
+      d = d.replace(/^https?:\/\//, "").split("/")[0].split("?")[0].split("#")[0].replace(/:\d+$/, "");
+      d = d.replace(/^\.+/, "").replace(/\.+$/, "");
+      if (!d || d.indexOf(" ") !== -1 || d.length > 253) continue;
+      if (!/^[a-z0-9.-]+$/.test(d) || d.indexOf("..") !== -1) continue;
+      if (seen[d]) continue;
+      seen[d] = 1;
+      out.push(d);
+    }
+    return out;
+  }
+  function createGraySync(port) {
+    const p = port || {};
+    const flags = p.flags;
+    const fetchJson = p.fetchJson;
+    const storage = p.storage;
+    const runtime = p.runtime;
+    const decryptSnapshot = p.decryptSnapshot;
+    const CLOUD_API2 = p.CLOUD_API;
+    const CLOUD_API_KEY2 = p.CLOUD_API_KEY;
+    const CLOUD_KEY = p.CLOUD_KEY;
+    const LAST_KEY = p.LAST_KEY;
+    const period = p.grayPeriod;
+    const mirror = p.mirror || {};
+    const apiTimeout = p.apiTimeout || 8e3;
+    const mirrorTimeout = p.mirrorTimeout || 6e3;
+    const cloudVersionOfFn = p.cloudVersionOf || cloudVersionOf;
+    const cloudStoredVersionFn = p.cloudStoredVersion || cloudStoredVersion;
+    const cloudVersionOlderFn = p.cloudVersionOlder || cloudVersionOlder;
+    const log = p.log || function() {
+    };
+    const warn = p.warn || function() {
+    };
+    const now = p.now || function() {
+      return Date.now();
+    };
+    let inFlight = null;
+    function respHeader(json, name) {
+      try {
+        const meta = json && json.__sfMeta;
+        const h = meta && meta.headers;
+        return h && typeof h.get === "function" ? h.get(name) : null;
+      } catch (e) {
+        return null;
+      }
+    }
+    function newer(a, b) {
+      if (!a) return b || "";
+      if (!b) return a;
+      return cloudVersionOlderFn(a, b) ? b : a;
+    }
+    function mirrorCandidates() {
+      const repo = mirror.repo || "";
+      const branch = mirror.branch || "main";
+      const dir = mirror.dir || "Cloud";
+      const file = mirror.file || "graylist.json.enc";
+      const raw = "https://raw.githubusercontent.com/" + repo + "/" + branch + "/" + dir + "/" + file;
+      const out = [{ name: "GitHub 镜像", url: raw + "?_=" + now() }];
+      const proxies = Array.isArray(mirror.proxies) ? mirror.proxies : [];
+      for (let i = 0; i < proxies.length; i++) {
+        out.push({ name: proxies[i].name + " 代理", url: proxies[i].prefix + raw });
+      }
+      if (mirror.giteeBase) {
+        out.push({ name: "Gitee 镜像", url: mirror.giteeBase + file + "?_=" + now() });
+      }
+      return out;
+    }
+    async function pullApi() {
+      const url = CLOUD_API2 + "?type=gray&_=" + now();
+      const json = await fetchJson(url, { headers: { "X-API-Key": CLOUD_API_KEY2 } }, apiTimeout);
+      if (String(respHeader(json, "X-Data-Stale") || "") === "1") {
+        throw new Error("服务端返回旧缓存副本（X-Data-Stale），已拒绝写入");
+      }
+      const ver = newer(
+        newer(cloudVersionOfFn(json), cloudVersionOfFn(respHeader(json, "X-List-Version"))),
+        cloudVersionOfFn(respHeader(json, "Last-Modified"))
+      );
+      const raws = extractDomains(json);
+      if (!raws) throw new Error("返回的结构无法识别（找不到域名数组）");
+      return { domains: cleanDomains(raws), version: ver, source: "云端接口" };
+    }
+    async function pullMirror(apiErr) {
+      const cands = mirrorCandidates();
+      const errs = [];
+      for (let i = 0; i < cands.length; i++) {
+        const c = cands[i];
+        try {
+          const body = await fetchJson(c.url, {}, mirrorTimeout);
+          const envVersion = body && typeof body === "object" ? cloudVersionOfFn(body.version) : "";
+          const envAt = body && typeof body === "object" ? cloudVersionOfFn(body.at) : "";
+          let json = body;
+          if (json && typeof json === "object" && json._enc) {
+            if (typeof decryptSnapshot !== "function") throw new Error("缺少解密端口");
+            json = await decryptSnapshot(json);
+          }
+          const raws = extractDomains(json);
+          if (!raws) throw new Error("返回的结构无法识别（找不到域名数组）");
+          const ver = newer(newer(cloudVersionOfFn(json), envVersion), envAt);
+          return { domains: cleanDomains(raws), version: ver, source: c.name };
+        } catch (e) {
+          const msg = e && e.message ? e.message : "网络错误";
+          errs.push(c.name + "：" + (/abort/i.test(msg) ? "超时" : msg));
+        }
+      }
+      const head = errs.slice(0, 3).join("；");
+      throw new Error("云端接口失败（" + (apiErr && apiErr.message ? apiErr.message : apiErr) + "），加密镜像亦不可用（" + head + (errs.length > 3 ? " 等" : "") + "）");
+    }
+    async function pull() {
+      try {
+        return await pullApi();
+      } catch (e) {
+        warn("[SilverFoxBlocker][灰名单] 云端接口失败，回退加密镜像：", e && e.message ? e.message : e);
+        return await pullMirror(e);
+      }
+    }
+    async function syncInner(force) {
+      const enabled = await readFlag();
+      if (!enabled && !force) return { skipped: "off" };
+      let cand;
+      try {
+        cand = await pull();
+      } catch (e) {
+        warn("[SilverFoxBlocker][灰名单] 本轮跳过：", e && e.message ? e.message : e);
+        return { ok: false, error: String(e && e.message ? e.message : e) };
+      }
+      try {
+        const cur = await new Promise(function(resolve) {
+          storage.local.get({ [CLOUD_KEY]: null }, resolve);
+        });
+        const prev = cur && cur[CLOUD_KEY] && typeof cur[CLOUD_KEY] === "object" ? cur[CLOUD_KEY] : null;
+        const prevVer = prev ? cloudStoredVersionFn(prev) || cloudVersionOfFn(prev.version) : "";
+        if (prevVer) {
+          if (!cand.version) {
+            const msg = "灰名单缺少分发日期，无法确认不早于上次更新的 " + prevVer + "，已拒绝写入";
+            warn("[SilverFoxBlocker][灰名单] " + msg);
+            return { ok: false, error: msg, rejected: "older" };
+          }
+          if (cloudVersionOlderFn(cand.version, prevVer)) {
+            const msg = "灰名单分发日期 " + cand.version + " 早于上次更新的 " + prevVer + "，已拒绝写入";
+            warn("[SilverFoxBlocker][灰名单] " + msg);
+            return { ok: false, error: msg, rejected: "older" };
+          }
+          const eq = !cloudVersionOlderFn(cand.version, prevVer) && !cloudVersionOlderFn(prevVer, cand.version);
+          if (eq && !sameList(prev.domains || [], cand.domains)) {
+            const msg = "灰名单同一时间戳 " + cand.version + " 但内容与上次同步不同，疑似旧快照或冲突，已拒绝写入";
+            warn("[SilverFoxBlocker][灰名单] " + msg);
+            return { ok: false, error: msg, rejected: "conflict" };
+          }
+        }
+        const prevDomains = prev && Array.isArray(prev.domains) ? prev.domains : [];
+        if (prev && sameList(prevDomains, cand.domains) && (!cand.version || cand.version === prevVer)) {
+          flags.markRun(LAST_KEY);
+          log("[SilverFoxBlocker][灰名单] 无变化（" + cand.domains.length + " 条）");
+          return { ok: true, gray: cand.domains.length, version: cand.version || "", unchanged: true, source: cand.source };
+        }
+        const payload = {
+          version: cand.version || "",
+          domains: cand.domains,
+          source: cand.source || "云端接口",
+          updated: now()
+        };
+        await new Promise(function(resolve) {
+          storage.local.set({ [CLOUD_KEY]: payload }, resolve);
+        });
+        if (runtime && runtime.lastError) throw new Error(runtime.lastError.message || "写入失败");
+        flags.markRun(LAST_KEY);
+        log("[SilverFoxBlocker][灰名单] 已同步 " + cand.domains.length + " 条（来源：" + payload.source + (payload.version ? "，版本 " + payload.version : "") + "）");
+        return { ok: true, gray: cand.domains.length, version: payload.version, source: payload.source };
+      } catch (e) {
+        warn("[SilverFoxBlocker][灰名单] 写入失败：", e && e.message ? e.message : e);
+        return { ok: false, error: String(e && e.message ? e.message : e) };
+      }
+    }
+    function readFlag() {
+      return new Promise(function(r) {
+        try {
+          flags.read(function(f) {
+            r(!!(f && f.autoCloud));
+          });
+        } catch (e) {
+          r(true);
+        }
+      });
+    }
+    async function run(force) {
+      if (inFlight) return { skipped: "busy" };
+      if (!force && !await flags.due(LAST_KEY, period)) return { skipped: "not-due" };
       inFlight = syncInner(force);
       try {
         return await inFlight;
@@ -5059,6 +5298,25 @@ var SFBundleBackground = (() => {
     return s.slice(0, room) + "…" + ext;
   }
 
+  // src/domain/dl-learn/page.js
+  var DL_BL_PAGE_MAX = 120;
+  function normalizePageUrl(raw, max) {
+    const maxLen = typeof max === "number" && max > 0 ? Math.floor(max) : DL_BL_PAGE_MAX;
+    let u;
+    try {
+      u = new URL(String(raw == null ? "" : raw));
+    } catch (e) {
+      return "";
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    const host = String(u.host || "").toLowerCase();
+    if (!host) return "";
+    const path = u.pathname && u.pathname !== "/" ? u.pathname : "";
+    let s = host + path;
+    if (s.length > maxLen) s = s.slice(0, maxLen - 1) + "…";
+    return s;
+  }
+
   // src/app/dl-learn/store.js
   function createDlBlacklist(p) {
     const storage = p.storage;
@@ -5108,13 +5366,18 @@ var SFBundleBackground = (() => {
         cur.last = t;
         cur.hits = (cur.hits || 1) + 1;
         if (o.updateFrom && meta && meta.from && cur.from !== meta.from) cur.from = meta.from;
+        if (o.updateFrom && meta && meta.fromPage) {
+          const fp2 = normalizePageUrl(meta.fromPage, DL_BL_PAGE_MAX);
+          if (fp2 && cur.fromPage !== fp2) cur.fromPage = fp2;
+        }
         if (o.updateFrom && meta && meta.sample) {
           const s = clampSample(meta.sample, DL_BL_SAMPLE_MAX);
           if (s && cur.sample !== s) cur.sample = s;
         }
         return false;
       }
-      map[key] = {
+      const fp = meta && meta.fromPage ? normalizePageUrl(meta.fromPage, DL_BL_PAGE_MAX) : "";
+      const rec = {
         first: t,
         last: t,
         hits: 1,
@@ -5122,6 +5385,8 @@ var SFBundleBackground = (() => {
         from: meta && meta.from ? String(meta.from).slice(0, 120) : "",
         via: meta && meta.via ? String(meta.via).slice(0, 16) : ""
       };
+      if (fp) rec.fromPage = fp;
+      map[key] = rec;
       return true;
     }
     function has(host, keyFor2, regDomain, accept) {
@@ -5276,6 +5541,7 @@ var SFBundleBackground = (() => {
         store.upsert(dom, {
           sample: meta && meta.filename ? String(meta.filename) : "",
           from: meta && meta.from ? String(meta.from) : "",
+          fromPage: meta && meta.fromPage ? String(meta.fromPage) : "",
           via: meta && meta.via ? String(meta.via) : ""
         }, { updateFrom: true });
         store.prune();
@@ -5301,7 +5567,7 @@ var SFBundleBackground = (() => {
       const dec = p.decodeTarget(raw, fromReg);
       if (dec) {
         learnLog("decode", raw, dec.host, "从跳转端点解出真实分发域");
-        return Promise.resolve(add(dec.host, { filename: m.filename || "", from: fromHost, via: "goto-decode" })).then(function() {
+        return Promise.resolve(add(dec.host, { filename: m.filename || "", from: fromHost, fromPage: m.fromPage || "", via: "goto-decode" })).then(function() {
           return dec.host;
         });
       }
@@ -5321,7 +5587,7 @@ var SFBundleBackground = (() => {
             return "";
           }
           learnLog("fetch", raw, fh, "跟随跳转取到真实分发域");
-          return Promise.resolve(add(fh, { filename: m.filename || "", from: fromHost, via: "fetch-resolve" })).then(function() {
+          return Promise.resolve(add(fh, { filename: m.filename || "", from: fromHost, fromPage: m.fromPage || "", via: "fetch-resolve" })).then(function() {
             return fh;
           });
         });
@@ -5332,7 +5598,7 @@ var SFBundleBackground = (() => {
         return Promise.resolve("");
       }
       learnLog("add", raw, host, m.filename ? "文件名 " + String(m.filename).slice(0, 60) : "");
-      return Promise.resolve(add(host, { filename: m.filename || "", from: fromHost, via: m.via || "" })).then(function() {
+      return Promise.resolve(add(host, { filename: m.filename || "", from: fromHost, fromPage: m.fromPage || "", via: m.via || "" })).then(function() {
         return host;
       });
     }
@@ -5395,6 +5661,7 @@ var SFBundleBackground = (() => {
           const isNew = store.upsert(key, {
             sample: p.fileOfUrl(urlEff) || "",
             from: pageHost,
+            fromPage: msg && msg.pageUrl ? String(msg.pageUrl) : "",
             via: "sniff"
           }, { updateFrom: false });
           if (isNew) {
@@ -5414,6 +5681,447 @@ var SFBundleBackground = (() => {
       });
     }
     return { learnPayloadHosts };
+  }
+
+  // src/app/brand-pool/index.js
+  var brand_pool_exports = {};
+  __export(brand_pool_exports, {
+    createBrandPoolStore: () => createBrandPoolStore
+  });
+
+  // src/data/brand-pool.js
+  var BRAND_POOL_LIMITS = {
+    ttlDays: 30,
+    // 最近 N 天内声称过的品牌才参与聚类
+    maxHosts: 300,
+    // 灰名单最多保留的主机数（按最近出现淘汰）
+    maxVendorsPerHost: 16,
+    // 单个主机最多保留的 vendor 数
+    minVendors: 2,
+    // 至少 2 个**不同厂商**才判为模板站 / 流量池
+    warnScore: 44
+    // 旧口径参考值；实际按当前灵敏度的 warn 线抬升（见 content/main.js）
+  };
+  var BRAND_POOL_DENY_APEXES = [
+    "github.io",
+    "githubusercontent.com",
+    "gitlab.io",
+    "gitee.io",
+    "bitbucket.io",
+    "vercel.app",
+    "now.sh",
+    "netlify.app",
+    "pages.dev",
+    "workers.dev",
+    "herokuapp.com",
+    "appspot.com",
+    "web.app",
+    "firebaseapp.com",
+    "glitch.me",
+    "surge.sh",
+    "fly.dev",
+    "onrender.com",
+    "railway.app",
+    "replit.dev",
+    "repl.co",
+    "deno.dev",
+    "neocities.org",
+    "blogspot.com",
+    "blogger.com",
+    "wordpress.com",
+    "tumblr.com",
+    "wixsite.com",
+    "wix.com",
+    "weebly.com",
+    "squarespace.com",
+    "medium.com",
+    "substack.com",
+    "notion.site",
+    "telegraph.ph",
+    "cloudfront.net",
+    "amazonaws.com",
+    "azurewebsites.net",
+    "azureedge.net",
+    "aliyuncs.com",
+    "myqcloud.com",
+    "qcloud.com",
+    "qiniudn.com",
+    "bcebos.com",
+    "upyun.com",
+    "upaiyun.com",
+    "cdn77.org",
+    "fastly.net",
+    "akamaized.net",
+    "cloudflare.com",
+    "googleapis.com",
+    "gstatic.com",
+    "googleusercontent.com",
+    "bit.ly",
+    "bitly.com",
+    "t.co",
+    "tinyurl.com",
+    "goo.gl",
+    "rebrand.ly",
+    "cutt.ly",
+    "t.cn",
+    "url.cn",
+    "dwz.cn",
+    "suo.im",
+    "mrw.so",
+    "sourl.cn",
+    "b23.tv",
+    "ddns.net",
+    "duckdns.org",
+    "no-ip.org",
+    "no-ip.com",
+    "dynu.net",
+    "hopto.org",
+    "zapto.org",
+    "dyndns.org",
+    "freeddns.org",
+    "ngrok.io",
+    "ngrok-free.app",
+    "trycloudflare.com",
+    "loca.lt",
+    "serveo.net"
+  ];
+  var BRAND_POOL_INSTALLER_EXT = [
+    "exe",
+    "msi",
+    "msix",
+    "apk",
+    "dmg",
+    "pkg",
+    "zip",
+    "rar",
+    "7z",
+    "tar",
+    "gz"
+  ];
+  var BRAND_POOL_DOWNLOAD_TEXT_SRC = "下载|安装包|安装程序|客户端|电脑版|pc版|安装器|download|installer|setup";
+
+  // src/domain/brand-pool/index.js
+  var BRAND_POOL_KEY = "sfBrandPool";
+  var INSTALLER_RE = new RegExp("\\.(?:" + BRAND_POOL_INSTALLER_EXT.join("|") + ")(?:[?#]|$)", "i");
+  var DOWNLOAD_TEXT_RE = new RegExp(BRAND_POOL_DOWNLOAD_TEXT_SRC, "i");
+  var IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+  var DAY_MS = 864e5;
+  function isPoolScopeHost(host) {
+    const h = String(host || "").toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
+    if (!h || h.indexOf(".") === -1) return false;
+    if (IPV4_RE.test(h) || h.indexOf(":") !== -1) return false;
+    for (let i = 0; i < BRAND_POOL_DENY_APEXES.length; i++) {
+      const apex = BRAND_POOL_DENY_APEXES[i];
+      if (h === apex || h.endsWith("." + apex)) return false;
+    }
+    return true;
+  }
+  function observeClaim(map, key, claim, now, limits) {
+    const L = limits || BRAND_POOL_LIMITS;
+    const empty = { changed: false, pool: false, vendors: [], brands: [] };
+    if (!map || typeof map !== "object" || !key || !claim || !claim.vendor || !claim.brand) return empty;
+    const t = typeof now === "number" && isFinite(now) ? now : 0;
+    const ttlMs = (Number(L.ttlDays) || 30) * DAY_MS;
+    const maxVendors = Math.max(1, Number(L.maxVendorsPerHost) || 16);
+    let changed = false;
+    let rec = map[key];
+    if (!rec || typeof rec !== "object") {
+      rec = { first: t, last: t, vendors: {} };
+      map[key] = rec;
+      changed = true;
+    }
+    if (!rec.vendors || typeof rec.vendors !== "object") {
+      rec.vendors = {};
+      changed = true;
+    }
+    Object.keys(rec.vendors).forEach(function(v) {
+      const e = rec.vendors[v];
+      const last = e && typeof e.last === "number" ? e.last : 0;
+      if (!e || t - last > ttlMs) {
+        delete rec.vendors[v];
+        changed = true;
+      }
+    });
+    const vendor = String(claim.vendor);
+    const brand = String(claim.brand);
+    const cur = rec.vendors[vendor];
+    if (!cur) {
+      rec.vendors[vendor] = { brand, first: t, last: t, hits: 1 };
+      changed = true;
+      const vs = Object.keys(rec.vendors);
+      if (vs.length > maxVendors) {
+        vs.sort(function(a, b) {
+          return (rec.vendors[a].last || 0) - (rec.vendors[b].last || 0);
+        });
+        while (Object.keys(rec.vendors).length > maxVendors) {
+          delete rec.vendors[vs.shift()];
+          changed = true;
+        }
+      }
+    } else {
+      cur.brand = brand;
+      cur.last = t;
+      cur.hits = (cur.hits || 1) + 1;
+      changed = true;
+    }
+    if (!rec.first) rec.first = t;
+    rec.last = t;
+    const active = Object.keys(rec.vendors).sort(function(a, b) {
+      return (rec.vendors[b].last || 0) - (rec.vendors[a].last || 0);
+    });
+    const brands = active.map(function(v) {
+      return rec.vendors[v].brand;
+    });
+    const pool = active.length >= Math.max(2, Number(L.minVendors) || 2);
+    changed = pruneBrandPool(map, t, L) || changed;
+    return { changed, pool, vendors: active, brands };
+  }
+  function pruneBrandPool(map, now, limits) {
+    if (!map || typeof map !== "object") return false;
+    const L = limits || BRAND_POOL_LIMITS;
+    const t = typeof now === "number" && isFinite(now) ? now : 0;
+    const ttlMs = (Number(L.ttlDays) || 30) * DAY_MS;
+    const maxHosts = Math.max(1, Number(L.maxHosts) || 300);
+    let changed = false;
+    const keys = Object.keys(map);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const rec = map[k];
+      if (!rec || typeof rec !== "object") {
+        delete map[k];
+        changed = true;
+        continue;
+      }
+      const last = typeof rec.last === "number" ? rec.last : 0;
+      if (t - last > ttlMs) {
+        delete map[k];
+        changed = true;
+        continue;
+      }
+      if (rec.vendors && typeof rec.vendors === "object") {
+        const vs = Object.keys(rec.vendors);
+        for (let j = 0; j < vs.length; j++) {
+          const e = rec.vendors[vs[j]];
+          const vl = e && typeof e.last === "number" ? e.last : 0;
+          if (!e || t - vl > ttlMs) {
+            delete rec.vendors[vs[j]];
+            changed = true;
+          }
+        }
+      }
+    }
+    const rest = Object.keys(map);
+    if (rest.length > maxHosts) {
+      rest.sort(function(a, b) {
+        return (map[a].last || 0) - (map[b].last || 0);
+      });
+      while (Object.keys(map).length > maxHosts) {
+        delete map[rest.shift()];
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  // src/app/brand-pool/index.js
+  var SNAPSHOT_PATH = "gray/template-sites.json";
+  var CLOUD_GRAY_KEY2 = "sfCloudGray";
+  function createBrandPoolStore(p) {
+    const storage = p.storage;
+    const now = p.now || function() {
+      return 0;
+    };
+    const regDomain = p.regDomain;
+    const KEY3 = p.key || BRAND_POOL_KEY;
+    let map = null;
+    let loading = null;
+    let snapshot = null;
+    let snapshotLoading = null;
+    function save() {
+      try {
+        storage.local.set({ [KEY3]: map || {} });
+      } catch (e) {
+      }
+    }
+    function load() {
+      if (map) return Promise.resolve(map);
+      if (loading) return loading;
+      loading = new Promise(function(resolve) {
+        try {
+          storage.local.get({ [KEY3]: {} }, function(r) {
+            map = r && r[KEY3] || {};
+            pruneBrandPool(map, now(), BRAND_POOL_LIMITS);
+            resolve(map);
+          });
+        } catch (e) {
+          map = {};
+          resolve(map);
+        }
+      });
+      return loading;
+    }
+    function parseSnapshot(text) {
+      let j = null;
+      try {
+        j = typeof text === "string" ? JSON.parse(text) : text;
+      } catch (e) {
+        return null;
+      }
+      if (!j || typeof j !== "object" || !Array.isArray(j.domains)) return null;
+      const version = String(j.version || "").slice(0, 32);
+      const set = /* @__PURE__ */ new Set();
+      for (let i = 0; i < j.domains.length; i++) {
+        const d = String(j.domains[i] || "").trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "");
+        if (!d || d.indexOf("/") !== -1 || d.indexOf(" ") !== -1) continue;
+        set.add(d);
+      }
+      return { version, set };
+    }
+    function loadSnapshot() {
+      if (snapshot) return Promise.resolve(snapshot);
+      if (snapshotLoading) return snapshotLoading;
+      if (typeof p.loadSnapshotText !== "function") return Promise.resolve(null);
+      let url = "";
+      try {
+        url = typeof p.getUrl === "function" ? String(p.getUrl(SNAPSHOT_PATH) || "") : "";
+      } catch (e) {
+        url = "";
+      }
+      if (!url) return Promise.resolve(null);
+      snapshotLoading = Promise.resolve().then(function() {
+        return p.loadSnapshotText(url);
+      }).then(function(text) {
+        return parseSnapshot(text);
+      }, function() {
+        return null;
+      }).then(function(snap) {
+        snapshotLoading = null;
+        if (snap) snapshot = snap;
+        return snap;
+      });
+      return snapshotLoading;
+    }
+    function loadCloudSnapshot() {
+      return new Promise(function(resolve) {
+        try {
+          storage.local.get({ [CLOUD_GRAY_KEY2]: null }, function(r) {
+            const raw = r && r[CLOUD_GRAY_KEY2];
+            resolve(raw ? parseSnapshot(raw) : null);
+          });
+        } catch (e) {
+          resolve(null);
+        }
+      });
+    }
+    function matchSnapshot(snap, host) {
+      if (!snap || !snap.set || !snap.set.size) return { hit: false, version: snap ? snap.version : "" };
+      const h = String(host || "").toLowerCase().replace(/:\d+$/, "").replace(/\.+$/, "");
+      if (!h) return { hit: false, version: snap.version };
+      const hNoWww = h.replace(/^www\./, "");
+      const hit = snap.set.has(h) || snap.set.has(hNoWww);
+      if (hit) return { hit: true, version: snap.version };
+      const parts = hNoWww.split(".");
+      for (let i = 1; i < parts.length - 1; i++) {
+        if (snap.set.has(parts.slice(i).join("."))) return { hit: true, version: snap.version };
+      }
+      return { hit: false, version: snap.version };
+    }
+    function observe(host, claim) {
+      const jobs = [load(), loadSnapshot(), loadCloudSnapshot()];
+      if (typeof p.getSettings === "function") {
+        try {
+          jobs.push(Promise.resolve(p.getSettings()));
+        } catch (e) {
+          jobs.push(Promise.resolve(null));
+        }
+      } else {
+        jobs.push(Promise.resolve(null));
+      }
+      return Promise.all(jobs).then(function(arr) {
+        const m = arr[0];
+        const snap = arr[1];
+        const cloudSnap = arr[2];
+        const settings = arr[3];
+        const h = String(host || "").toLowerCase().replace(/:\d+$/, "");
+        if (!h) return { ok: false, error: "no_host" };
+        const cg = matchSnapshot(cloudSnap, h);
+        const bg = matchSnapshot(snap, h);
+        const gh = {
+          hit: cg.hit || bg.hit,
+          version: cg.hit ? cg.version : bg.hit ? bg.version : cg.version || bg.version
+        };
+        const grayBase = { cloudGray: gh.hit, grayVersion: gh.version || "" };
+        const hasClaim = !!(claim && claim.brand && claim.vendor);
+        if (!hasClaim) {
+          return Object.assign({ ok: true, pool: false, vendors: [], brands: [] }, grayBase);
+        }
+        if (typeof p.isProtected === "function") {
+          let prot = false;
+          try {
+            prot = !!p.isProtected(h, settings);
+          } catch (e) {
+            prot = false;
+          }
+          if (prot) return Object.assign({ ok: false, error: "protected", pool: false, vendors: [], brands: [] }, grayBase);
+        }
+        if (!isPoolScopeHost(h)) return Object.assign({ ok: false, error: "scope", pool: false, vendors: [], brands: [] }, grayBase);
+        const key = regDomain ? String(regDomain(h) || "") : h;
+        if (!key) return Object.assign({ ok: false, error: "scope", pool: false, vendors: [], brands: [] }, grayBase);
+        const r = observeClaim(m, key, { brand: String(claim.brand), vendor: String(claim.vendor) }, now(), BRAND_POOL_LIMITS);
+        if (r.changed) save();
+        return Object.assign({ ok: true, key, pool: !!r.pool, vendors: r.vendors || [], brands: r.brands || [] }, grayBase);
+      }).catch(function() {
+        return { ok: false, error: "exception" };
+      });
+    }
+    function prune() {
+      if (!map) return false;
+      const changed = pruneBrandPool(map, now(), BRAND_POOL_LIMITS);
+      if (changed) save();
+      return changed;
+    }
+    function entries() {
+      return load().then(function(m) {
+        return Object.keys(m || {}).map(function(k) {
+          const rec = m[k] || {};
+          return { host: k, first: rec.first, last: rec.last, vendors: Object.keys(rec.vendors || {}) };
+        }).sort(function(a, b) {
+          return (b.last || 0) - (a.last || 0);
+        });
+      }).catch(function() {
+        return [];
+      });
+    }
+    function remove(key) {
+      return load().then(function(m) {
+        const k = String(key || "").toLowerCase();
+        if (!k || !m[k]) return false;
+        delete m[k];
+        save();
+        return true;
+      }).catch(function() {
+        return false;
+      });
+    }
+    function clear() {
+      return load().then(function() {
+        map = {};
+        save();
+        return true;
+      }).catch(function() {
+        return false;
+      });
+    }
+    return {
+      load,
+      save,
+      prune,
+      observe,
+      entries,
+      remove,
+      clear,
+      loadSnapshot
+    };
   }
 
   // src/platform/idb.js
@@ -5485,6 +6193,35 @@ var SFBundleBackground = (() => {
       });
     }
     return { get, put };
+  }
+
+  // src/platform/crypto.js
+  function b64ToBytes(b64) {
+    const s = atob(String(b64 || "").replace(/-/g, "+").replace(/_/g, "/"));
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+  async function decryptCloudEnvelope(env, pass, tag) {
+    if (!env || env._enc !== tag) throw new Error("不是加密快照（缺少 " + tag + " 标记）");
+    const c = typeof globalThis !== "undefined" && globalThis.crypto || null;
+    if (!c || !c.subtle) throw new Error("当前环境不支持 WebCrypto，无法解密快照");
+    const enc = new TextEncoder();
+    const baseKey = await c.subtle.importKey("raw", enc.encode(String(pass || "")), "PBKDF2", false, ["deriveKey"]);
+    const key = await c.subtle.deriveKey(
+      { name: "PBKDF2", salt: b64ToBytes(env.salt), iterations: env.iter || 12e4, hash: "SHA-256" },
+      baseKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["decrypt"]
+    );
+    let plain;
+    try {
+      plain = await c.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(env.iv) }, key, b64ToBytes(env.data));
+    } catch (e) {
+      throw new Error("快照解密失败（口令不匹配或文件被改动），已拒绝写入本地名单");
+    }
+    return JSON.parse(new TextDecoder().decode(plain));
   }
 
   // src/app/icp/index.js
@@ -6733,6 +7470,27 @@ var SFBundleBackground = (() => {
         });
         return;
       }
+      if (msg.type === "sf-brand-pool") {
+        if (p.brandPool && typeof p.brandPool.observe === "function") {
+          p.brandPool.observe(msg.hostname, { brand: String(msg.brand || ""), vendor: String(msg.vendor || "") }).then(function(r) {
+            try {
+              sendResponse(r || { ok: false });
+            } catch (e) {
+            }
+          }).catch(function() {
+            try {
+              sendResponse({ ok: false });
+            } catch (e) {
+            }
+          });
+        } else {
+          try {
+            sendResponse({ ok: false });
+          } catch (e) {
+          }
+        }
+        return true;
+      }
       return;
     };
   }
@@ -6890,7 +7648,9 @@ var SFBundleBackground = (() => {
       }
       if (msg.type === "sf-record-blocked-download") {
         try {
-          p.dlLearn((msg.url || "").trim(), { filename: "", from: msg.host || "" });
+          const info = { filename: "", from: msg.host || "" };
+          if (msg.pageUrl) info.fromPage = msg.pageUrl;
+          p.dlLearn((msg.url || "").trim(), info);
         } catch (e) {
         }
         try {
@@ -8709,6 +9469,7 @@ var SFBundleBackground = (() => {
     DLACT: download_exports,
     /* 5.8：自动学习的下载黑名单（纯计算在 domain，编排在 app） */
     DLBL: dl_learn_exports,
+    BRANDPOOL: brand_pool_exports,
     DLBL_PURE: {
       urlsInText,
       urlsFromB64,
@@ -8776,6 +9537,7 @@ var SFBundleBackground = (() => {
       LOCAL_SETTING_KEYS,
       shouldInvalidate
     },
+    decryptCloudEnvelope,
     createIdbStore
   };
   return __toCommonJS(background_exports);

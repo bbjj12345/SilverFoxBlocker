@@ -1655,6 +1655,22 @@ const DL_BL = (function () {
   };
 })();
 
+// ★ 2026-12-25：模板站 / 流量池灰名单（同域近期声称多个互不相关品牌 + 有下载入口）
+//   只记「注册域 + 品牌/厂商标识 + 时间」到 storage.local.sfBrandPool；仅作 warn 级提示，
+//   不写域名级连坐（sfBlockedHosts）、不进自动学习下载黑名单、不联网不上传。
+const BRAND_POOL = BG.BRANDPOOL.createBrandPoolStore({
+  storage: PF.storage,
+  now: function () { return Date.now(); },
+  regDomain: _dlRegDomain,
+  isProtected: _dlBlProtected,
+  getSettings: getSettings,
+  // 2026-12-25：随包灰名单 gray/template-sites.json（人工确认后的模板站 / 流量池；只读本地）
+  loadSnapshotText: function (url) {
+    return fetch(url).then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.text(); });
+  },
+  getUrl: function (p) { return PF.runtime.getURL(p); }
+});
+
 // 以下四个保留原名：域内多处调用，薄壳让调用点与测试锚点都不用动
 function _dlBlLoad() { return DL_BL.store.load(); }
 function _dlBlSave() { DL_BL.store.save(); }
@@ -2407,6 +2423,27 @@ async function sfAutoCloudSyncOnce(force) {
   try { return await AUTO_CLOUD.run(force); }
   finally { sfAutoCloudInFlight = AUTO_CLOUD.isBusy() ? true : null; }
 }
+// ★ 2026-12-25：云端灰名单（模板站 / 流量池）独立同步：Worker 超时 / 失败自动回退加密镜像
+//   （Cloud/graylist.json.enc，GitHub raw → 公共反代 → Gitee raw，本机解密）；写 storage.local.sfCloudGray。
+const AUTO_GRAY = AUTO.createGraySync({
+  flags: AUTO_FLAGS, fetchJson: AUTO_FETCH, storage: PF.storage, runtime: PF.runtime,
+  CLOUD_API: AUTO.CLOUD_API, CLOUD_API_KEY: AUTO.CLOUD_API_KEY,
+  CLOUD_KEY: AUTO.CLOUD_GRAY_KEY, LAST_KEY: AUTO.LAST_GRAY_KEY, grayPeriod: AUTO.GRAY_PERIOD,
+  apiTimeout: AUTO.CLOUD_GRAY_API_TIMEOUT, mirrorTimeout: AUTO.CLOUD_GRAY_MIRROR_TIMEOUT,
+  mirror: AUTO.CLOUD_MIRROR,
+  decryptSnapshot: function (env) {
+    return BG.decryptCloudEnvelope(env, AUTO.CLOUD_MIRROR.encryptPass, AUTO.CLOUD_MIRROR.encryptTag);
+  },
+  cloudVersionOf: BG.AUTO_CLOUD_PURE.cloudVersionOf,
+  cloudStoredVersion: BG.AUTO_CLOUD_PURE.cloudStoredVersion,
+  cloudVersionOlder: BG.AUTO_CLOUD_PURE.cloudVersionOlder,
+  log: console.log.bind(console), warn: console.warn.bind(console), now: function () { return Date.now(); }
+});
+let sfAutoGrayInFlight = null;
+async function sfAutoGraySyncOnce(force) {
+  try { return await AUTO_GRAY.run(force); }
+  finally { sfAutoGrayInFlight = AUTO_GRAY.isBusy() ? true : null; }
+}
 // 旧实现（已下沉，正文保留在此注释中备查，不参与执行）：
 //   sfAutoPull(): fetchJson(CLOUD_API+'?type='+... ) → sfAutoExtractDomains → sfAutoSanitize(listKind)
 //   sfAutoCloudSyncOnce(): if (sfAutoCloudInFlight) busy → sfAutoDue(90%) → sfAutoCloudSyncOnceInner
@@ -2436,12 +2473,12 @@ sfUpdateBadgeRestore();
 // 2026-12-14：暂停待确认的兜底闹钟（页面关了 / 消息没送到时，到点仍然要取消）
 ALARM_REG.define(ALARM_NAMES.dlHold, function () { return _dlActions.expireDue(); });
 ALARM_REG.define(SF_AUTO_VER_ALARM, function () { sfAutoCheckUpdate(); });
-ALARM_REG.define(SF_AUTO_CLOUD_ALARM, function () { sfAutoCloudSyncOnce(); });
+ALARM_REG.define(SF_AUTO_CLOUD_ALARM, function () { sfAutoCloudSyncOnce(); sfAutoGraySyncOnce(); });
 
 // 开机补偿：启动 / 安装 / 更新时各过一次 90% 闸门，补跑完立刻写时间戳去重。
 function sfAutoCatchUp(reason) {
   try {
-    Promise.all([sfAutoCheckUpdate(false), sfAutoCloudSyncOnce(false)]).then(function (r) {
+    Promise.all([sfAutoCheckUpdate(false), sfAutoCloudSyncOnce(false), sfAutoGraySyncOnce(false)]).then(function (r) {
       const v = r[0] || {}, c = r[1] || {};
       if (v.skipped || c.skipped) {
         console.log('[SilverFoxBlocker][' + reason + '补偿] 跳过：检查=' + (v.skipped || 'run') +
@@ -2569,7 +2606,8 @@ MSG_ROUTER.register(MSG.BY_HANDLER['verdict'], BG.HANDLERS.createVerdictHandler(
   setLastVerdict: function (tabId, level) {
     try { lastVerdictLevel[tabId] = level; } catch (e) {}
   },
-  resolveAnalysis: resolveAnalysis
+  resolveAnalysis: resolveAnalysis,
+  brandPool: BRAND_POOL
 }));
 
 /* ★ 2026-12-24：直接下载压缩包头部探测（Range 只读前 512 字节；后台有 host_permissions）。 */

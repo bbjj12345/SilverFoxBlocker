@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/platform.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：3.23.16
+ *    版本：3.24.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundlePlatform = (() => {

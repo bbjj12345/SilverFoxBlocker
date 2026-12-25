@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：3.23.16
+ *    版本：3.24.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -2104,11 +2104,16 @@
         return 0;
       }
       if (!out.length) return 0;
-      env.send({
+      const msg = {
         type: "sf-learn-payload",
         pageHost: env.hostname(),
         items: out
-      });
+      };
+      if (typeof env.pageUrl === "function") {
+        const pu = String(env.pageUrl() || "");
+        if (pu) msg.pageUrl = pu;
+      }
+      env.send(msg);
       return out.length;
     }
     function cancel() {
@@ -2465,7 +2470,7 @@
       words: ["鲁大师", "驱动精灵", "驱动人生", "ludashi"]
     }
   ];
-  var ENTRY_WRAPPER_ROLE_RE_SRC = "软件市场|软件管家|软件商店|软件中心|软件库|应用商店|应用市场|下载器|安装器|安装助手|下载助手|装机助手|装机工具|一键装机|工具箱|软件盒子|应用盒子|安装盒子";
+  var ENTRY_WRAPPER_ROLE_RE_SRC = "软件市场|软件管家|软件中心|软件库|下载器|安装器|安装助手|下载助手|装机助手|装机工具|一键装机|工具箱|软件盒子|应用盒子|安装盒子";
   var ENTRY_WRAPPER_CTA_RE_SRC = "高速下载|安全下载|极速下载|一键下载|急速下载";
   var ENTRY_CLEAN_LABEL_RE_SRC = "本地下载|普通下载|普通网络下载|通用网络下载|直接下载|本地直链";
   var ENTRY_WRAPPER_PATH_RE_SRC = "(?:[?&](?:t|type|channel|from|pos|mode)=[^&#\\s]*(?:downloader|dlmgr|softmgr|manager|p2p))|(?:[?&][^#\\s&]*(?:downloader|dlmgr|softmgr))|(?:/(?:downloader|dlmgr|softmgr)(?:[/?.]|$))|(?:[?&]module=soft(?:&|$))";
@@ -2482,6 +2487,62 @@
     "trafficfactory.biz",
     "mgid.com",
     "adservice.google.com"
+  ];
+  var ENTRY_SERP_HOSTS = [
+    "bing.com",
+    "google.com",
+    "google.com.hk",
+    "google.com.tw",
+    "google.co.jp",
+    "google.co.uk",
+    "google.de",
+    "google.fr",
+    "google.com.au",
+    "google.ca",
+    "google.co.in",
+    "google.com.sg",
+    "baidu.com",
+    "sogou.com",
+    "so.com",
+    "yandex.com",
+    "yandex.ru",
+    "yandex.com.tr",
+    "duckduckgo.com",
+    "ecosia.org",
+    "startpage.com",
+    "search.brave.com",
+    "search.yahoo.com",
+    "qwant.com",
+    "naver.com",
+    "daum.net",
+    "sm.cn",
+    "yep.com",
+    "presearch.com"
+  ];
+  var ENTRY_SERP_PATH_RE_SRC = "^/(?:search|web|s|results?)(?:[/?]|$)|^/html(?:/|$)";
+  var ENTRY_OAUTH_PATH_RE_SRC = "(?:^|/)(?:authorize|oauth2?|sso|signin-oidc|connect/authorize|login/oauth2?)(?:/|$)";
+  var ENTRY_OAUTH_PARAMS = [
+    "client_id",
+    "clientid",
+    "redirect_uri",
+    "redirect",
+    "response_type",
+    "appid",
+    "scope",
+    "state",
+    "login_source",
+    "desktop_callback"
+  ];
+  var ENTRY_STORE_HOSTS = [
+    { host: "apps.microsoft.com", path: "/detail" },
+    { host: "apps.apple.com", path: "/" },
+    { host: "play.google.com", path: "/store/apps" },
+    { host: "store.steampowered.com", path: "/app" },
+    { host: "appgallery.huawei.com", path: "/" },
+    { host: "app.mi.com", path: "/" },
+    { host: "sj.qq.com", path: "/" },
+    { host: "www.wandoujia.com", path: "/app" },
+    { host: "www.coolapk.com", path: "/apk" }
   ];
 
   // src/domain/entry-audit/index.js
@@ -2503,6 +2564,17 @@
   });
   var _AD_HOSTS = (ENTRY_AD_HOSTS || []).map(function(h) {
     return String(h).toLowerCase();
+  });
+  var _SERP_HOSTS = (ENTRY_SERP_HOSTS || []).map(function(h) {
+    return String(h).toLowerCase();
+  });
+  var _SERP_PATH_RE = new RegExp(ENTRY_SERP_PATH_RE_SRC, "i");
+  var _OAUTH_PATH_RE = new RegExp(ENTRY_OAUTH_PATH_RE_SRC, "i");
+  var _OAUTH_PARAMS = (ENTRY_OAUTH_PARAMS || []).map(function(k) {
+    return String(k).toLowerCase();
+  });
+  var _STORE_HOSTS = (ENTRY_STORE_HOSTS || []).map(function(o) {
+    return { host: String(o.host || "").toLowerCase(), path: String(o.path || "/").toLowerCase() };
   });
   var _MULTI_SUFFIX = [
     "com.cn",
@@ -2575,6 +2647,56 @@
     }
     return false;
   }
+  function pathOf(raw) {
+    let s = String(raw || "");
+    if (!s) return "/";
+    if (/^https?:\/\//i.test(s)) {
+      try {
+        const u = new URL(s);
+        return (u.pathname || "/") + (u.search || "");
+      } catch (e) {
+      }
+    }
+    return s.charAt(0) === "/" ? s : "/" + s;
+  }
+  function isSerpPage(hostname, pathOrHref) {
+    const h = cleanHost(hostname);
+    if (!h) return false;
+    for (let i = 0; i < _SERP_HOSTS.length; i++) {
+      if (!hostUnder(h, _SERP_HOSTS[i])) continue;
+      if (_SERP_PATH_RE.test(pathOf(pathOrHref))) return true;
+      if ((_SERP_HOSTS[i] === "duckduckgo.com" || _SERP_HOSTS[i] === "search.brave.com" || _SERP_HOSTS[i] === "search.yahoo.com") && pathOf(pathOrHref).split("?")[0] === "/") return true;
+    }
+    return false;
+  }
+  function isOAuthPage(hostname, pathOrHref) {
+    const pq = pathOf(pathOrHref);
+    const qi = pq.indexOf("?");
+    const path = qi === -1 ? pq : pq.slice(0, qi);
+    const query = qi === -1 ? "" : pq.slice(qi + 1).toLowerCase();
+    if (_OAUTH_PATH_RE.test(path)) return true;
+    if (!query) return false;
+    let hits = 0;
+    const pairs = query.split("&");
+    for (let i = 0; i < pairs.length; i++) {
+      const eq = pairs[i].indexOf("=");
+      const k = eq === -1 ? pairs[i] : pairs[i].slice(0, eq);
+      if (k && _OAUTH_PARAMS.indexOf(k) !== -1) hits++;
+      if (hits >= 2) return true;
+    }
+    return false;
+  }
+  function isStoreDetail(host, pathQuery) {
+    const h = cleanHost(host);
+    const p = String(pathQuery || "").toLowerCase();
+    if (!h || !p) return false;
+    for (let i = 0; i < _STORE_HOSTS.length; i++) {
+      const t = _STORE_HOSTS[i];
+      if (!hostUnder(h, t.host)) continue;
+      if (t.path === "/" || p === t.path || p.indexOf(t.path + "/") === 0 || p.indexOf(t.path + "?") === 0) return true;
+    }
+    return false;
+  }
   function auditEntry(input) {
     const s = input || {};
     const flags = s.flags || {};
@@ -2613,7 +2735,8 @@
     const directFile = linkClass === "exec" || linkClass === "archive" || FILE_EXT_RE.test(pathQuery) || FILE_EXT_RE.test(lowerHref);
     const wrapperPath = !!pathQuery && WRAPPER_PATH_RE.test(pathQuery) && !vendorSelf;
     const wrapperHost = !!destVendor && !vendorSelf;
-    const roleLabel = WRAPPER_ROLE_RE.test(label);
+    const storeDetail = isStoreDetail(host, pathQuery) && !wrapperPath && !wrapperHost;
+    const roleLabel = !storeDetail && WRAPPER_ROLE_RE.test(label);
     const ctaLabel = WRAPPER_CTA_RE.test(label);
     const cleanLabel = CLEAN_LABEL_RE.test(label);
     const crossSite = !!host && !sameSite(host, pageHost);
@@ -2624,7 +2747,7 @@
     if (ctaLabel && !directFile && crossSite && !vendorSelf && !wrapperPath && !wrapperHost) {
       evidence.push("wrapper_cta_cross_domain");
     }
-    const isWrapper = wrapperPath || wrapperHost || roleLabel && !directFile || ctaLabel && !directFile && crossSite && !vendorSelf;
+    const isWrapper = wrapperPath || wrapperHost || roleLabel && !directFile && (wrapperPath || wrapperHost || ctaLabel || crossSite) || ctaLabel && !directFile && crossSite && !vendorSelf;
     if (isWrapper) {
       return { category: "wrapper", evidence, host, destVendor: destVendor ? destVendor.key : "" };
     }
@@ -2925,7 +3048,36 @@
       confirmEl = null;
       pendingEntry = null;
     }
+    function onSerpPage() {
+      try {
+        return isSerpPage(loc.hostname, String(loc.pathname || "/") + String(loc.search || ""));
+      } catch (err) {
+        return false;
+      }
+    }
+    function onOAuthPage() {
+      try {
+        return isOAuthPage(loc.hostname, String(loc.pathname || "/") + String(loc.search || ""));
+      } catch (err) {
+        return false;
+      }
+    }
+    function onSkipPage() {
+      return onSerpPage() || onOAuthPage();
+    }
     function scan(opts) {
+      if (onSkipPage()) {
+        try {
+          cleanupMarks();
+        } catch (err) {
+        }
+        try {
+          closeConfirm();
+        } catch (err) {
+        }
+        lastSummary = null;
+        return null;
+      }
       if (!doc || scanning) return lastSummary;
       if (opts && typeof opts.decorate === "boolean") decoratePref = opts.decorate;
       scanning = true;
@@ -3208,6 +3360,7 @@
       return false;
     }
     function scheduleRescan() {
+      if (onSerpPage()) return;
       if (scanning || !hasScanned || mutateTimer) return;
       if (mutateCount >= 12) return;
       mutateTimer = setTO(function() {
@@ -3223,6 +3376,7 @@
     function install() {
       if (installed) return;
       installed = true;
+      if (onSkipPage()) return;
       try {
         doc.addEventListener("click", onClickCapture, true);
       } catch (err) {
@@ -3249,6 +3403,1377 @@
       scan,
       rescan,
       getSummary
+    };
+  }
+
+  // src/data/serp-labels-config.js
+  var SERP_BADGE_ENGINES = [
+    {
+      id: "bing",
+      hosts: ["bing.com"],
+      prefixes: [],
+      results: "#b_results > li.b_algo",
+      heading: "h2",
+      cite: "cite",
+      ads: ".b_ad, .b_adLastChild, .b_adTop, .b_adBottom"
+    },
+    {
+      id: "google",
+      hosts: ["google.com"],
+      prefixes: ["google."],
+      results: "#search div.g, #rso div.g, #search div.MjjYud",
+      heading: "h3",
+      cite: "cite",
+      ads: "[data-text-ad], .uEierd, #tads, .commercial-unit-desktop-top"
+    },
+    {
+      id: "baidu",
+      hosts: ["baidu.com"],
+      prefixes: [],
+      results: "#content_left .result, #content_left .c-container",
+      heading: "h3",
+      cite: ".c-showurl, .citeurl, cite",
+      ads: ".ec_tuiguang, .ec_tuiguang_pp, .ec-tuiguang, [data-tuiguang], .ad"
+    },
+    {
+      id: "sogou",
+      hosts: ["sogou.com"],
+      prefixes: [],
+      results: ".results .vrwrap, .results .rb",
+      heading: "h3",
+      cite: ".citeurl, .citeurl_new, cite",
+      ads: ".ec_tuiguang, [data-tuiguang], .ad"
+    },
+    {
+      id: "so",
+      hosts: ["so.com"],
+      prefixes: [],
+      results: "#main .res-list, #main .result",
+      heading: "h3",
+      cite: "cite, .citeurl",
+      ads: ".ec_tuiguang, [data-tuiguang], .ad"
+    },
+    {
+      id: "ddg",
+      hosts: ["duckduckgo.com"],
+      prefixes: [],
+      rootOk: true,
+      results: 'article[data-testid="result"]',
+      heading: "h2",
+      cite: '.result__url, [data-result="url"]',
+      ads: '[data-testid="ad"], .result--ad'
+    },
+    {
+      id: "yandex",
+      hosts: ["yandex.com", "yandex.ru", "yandex.com.tr", "ya.ru"],
+      prefixes: [],
+      results: ".serp-item",
+      heading: "h2",
+      cite: "cite",
+      ads: '[data-bem*="ad"], .serp-item_card_adv'
+    },
+    {
+      id: "yahoo",
+      hosts: ["search.yahoo.com"],
+      prefixes: [],
+      rootOk: true,
+      results: "div.algo, li div.dd.algo",
+      heading: "h3, h2",
+      cite: "cite, .d-ib",
+      ads: '.ads-ad, [data-beacon*="ad"]'
+    },
+    {
+      id: "ecosia",
+      hosts: ["ecosia.org"],
+      prefixes: [],
+      results: "#main .result, article.result",
+      heading: "h2, h3",
+      cite: "cite, .result__url",
+      ads: '[data-test-id="ad"], .result--ad'
+    },
+    {
+      id: "startpage",
+      hosts: ["startpage.com"],
+      prefixes: [],
+      results: ".w-gl__result",
+      heading: "h2, h3",
+      cite: "cite, .w-gl__result-url",
+      ads: '.w-gl__result--ad, [data-testid="ad"]'
+    },
+    {
+      id: "brave",
+      hosts: ["search.brave.com"],
+      prefixes: [],
+      results: '#results .snippet[data-type="web"], #results .snippet',
+      heading: "h2, h3",
+      cite: "cite",
+      ads: '[data-type="ad"], .snippet--ad'
+    }
+  ];
+  var SERP_BADGE_PATH_RE_SRC = "^/(?:search|web|s|html|sp/search|results?)(?:[/?]|$)";
+  var SERP_REPORT_ENDPOINT_CODES = [104, 116, 116, 112, 115, 58, 47, 47, 97, 112, 105, 46, 115, 105, 108, 118, 101, 114, 102, 111, 120, 98, 108, 111, 99, 107, 101, 114, 46, 100, 112, 100, 110, 115, 46, 111, 114, 103];
+  var SERP_REPORT_SECRET_CODES = [100, 101, 102, 51, 50, 98, 54, 101, 50, 101, 50, 52, 54, 51, 54, 98, 99, 101, 50, 49, 101, 101, 102, 97, 101, 52, 101, 97, 53, 48, 53, 99, 53, 54, 49, 54, 48, 50, 53, 51, 48, 102, 52, 102, 50, 101, 101, 48, 97, 98, 57, 56, 51, 51, 49, 98, 49, 55, 50, 98, 49, 55, 49, 97];
+
+  // src/app/content/serp-labels/feedback.js
+  var FEEDBACK_MAX = 2e3;
+  var TS_TIMEOUT_MS = 12e4;
+  var POST_TIMEOUT_MS = 15e3;
+  function decodeCodes(arr) {
+    if (!Array.isArray(arr) || !arr.length) return "";
+    return arr.map(function(c) {
+      return String.fromCharCode(c);
+    }).join("");
+  }
+  function bytesToHex(buf) {
+    const bytes = new Uint8Array(buf);
+    let out = "";
+    for (let i = 0; i < bytes.length; i++) out += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+    return out;
+  }
+  function createSerpFeedback(env) {
+    const e = env || {};
+    const endpoint = decodeCodes(SERP_REPORT_ENDPOINT_CODES);
+    const secret = decodeCodes(SERP_REPORT_SECRET_CODES);
+    const t = typeof e.t === "function" ? e.t : function(zh) {
+      return zh;
+    };
+    const fetchFn = e.fetchFn || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+    const cryptoObj = e.crypto || (typeof crypto !== "undefined" ? crypto : null);
+    const TextEncoderCtor = e.TextEncoder || (typeof TextEncoder !== "undefined" ? TextEncoder : null);
+    const AbortCtor = e.AbortController || (typeof AbortController !== "undefined" ? AbortController : null);
+    const winObj = e.win || (typeof window !== "undefined" ? window : null);
+    const docObj = e.doc || (typeof document !== "undefined" ? document : null);
+    const runtime2 = e.runtime || null;
+    const setTimeoutFn = e.setTimeout || setTimeout;
+    const clearTimeoutFn = e.clearTimeout || clearTimeout;
+    const now = typeof e.now === "function" ? e.now : function() {
+      return Date.now();
+    };
+    function signError(msg) {
+      const er = new Error(msg);
+      er.sfbStage = "sign";
+      return er;
+    }
+    function hmacHex(msg) {
+      if (!cryptoObj || !cryptoObj.subtle || !TextEncoderCtor) {
+        return Promise.reject(signError("crypto.subtle unavailable"));
+      }
+      const enc = new TextEncoderCtor();
+      return cryptoObj.subtle.importKey(
+        "raw",
+        enc.encode(secret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"]
+      ).then(function(key) {
+        return cryptoObj.subtle.sign("HMAC", key, enc.encode(msg));
+      }).then(bytesToHex);
+    }
+    function signHeaders(bodyText) {
+      if (!secret) return Promise.reject(signError("feedback signing key missing"));
+      let path = "/";
+      try {
+        path = new URL(endpoint).pathname || "/";
+      } catch (err) {
+      }
+      const ts = String(now());
+      return hmacHex(path + "\n" + ts + "\n" + bodyText).then(function(sig) {
+        return { "X-SF-Ts": ts, "X-SF-Sig": sig };
+      });
+    }
+    function postFeedback(payload) {
+      const bodyText = JSON.stringify(payload);
+      return signHeaders(bodyText).then(function(signHeaders2) {
+        if (!fetchFn) {
+          const er = new Error("fetch unavailable");
+          er.sfbStage = "network";
+          throw er;
+        }
+        let ctrl = null;
+        let timer = null;
+        try {
+          if (AbortCtor) ctrl = new AbortCtor();
+          timer = setTimeoutFn(function() {
+            try {
+              if (ctrl) ctrl.abort();
+            } catch (err) {
+            }
+          }, POST_TIMEOUT_MS);
+        } catch (err) {
+          ctrl = null;
+        }
+        const headers = { "Content-Type": "application/json" };
+        Object.keys(signHeaders2).forEach(function(k) {
+          headers[k] = signHeaders2[k];
+        });
+        const opts = { method: "POST", headers, body: bodyText };
+        if (ctrl) opts.signal = ctrl.signal;
+        return fetchFn(endpoint, opts).then(function(res) {
+          if (res && res.ok) {
+            if (timer) clearTimeoutFn(timer);
+            return res;
+          }
+          const status = res ? res.status : 0;
+          return res.text().then(function(text) {
+            if (timer) clearTimeoutFn(timer);
+            let code = "";
+            let detail = "";
+            try {
+              const j = JSON.parse(text);
+              code = j && j.error || "";
+              const extra = j && j.detail || "";
+              detail = extra ? code ? code + ": " + extra : extra : code;
+            } catch (err2) {
+              detail = String(text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+            }
+            const er = new Error("HTTP " + status);
+            er.sfbStage = "http";
+            er.sfbStatus = status;
+            er.sfbCode = String(code || "");
+            er.sfbDetail = String(detail || "").trim();
+            throw er;
+          }, function() {
+            if (timer) clearTimeoutFn(timer);
+            const er = new Error("HTTP " + status);
+            er.sfbStage = "http";
+            er.sfbStatus = status;
+            er.sfbCode = "";
+            er.sfbDetail = "";
+            throw er;
+          });
+        }, function(err) {
+          if (timer) clearTimeoutFn(timer);
+          err.sfbStage = err.sfbStage || "network";
+          throw err;
+        });
+      });
+    }
+    function challengeUrl() {
+      try {
+        const u = new URL("/challenge", endpoint);
+        u.searchParams.set("theme", "light");
+        u.searchParams.set("v", "20261128");
+        return u.toString();
+      } catch (err) {
+        return "";
+      }
+    }
+    function tsError(reason, detail) {
+      const er = new Error(detail || "challenge failed");
+      er.sfbStage = "turnstile";
+      er.sfbReason = String(reason || "");
+      return er;
+    }
+    function waitTurnstile(mount) {
+      return new Promise(function(resolve, reject) {
+        const src = challengeUrl();
+        if (!mount || !docObj || !winObj || !src) {
+          reject(tsError("mount", "no mount"));
+          return;
+        }
+        const origin = new URL(src).origin;
+        let iframe = null;
+        try {
+          iframe = docObj.createElement("iframe");
+          iframe.setAttribute("title", t("人机验证", "Human verification"));
+          iframe.setAttribute("referrerpolicy", "no-referrer");
+        } catch (err) {
+          reject(tsError("mount", "no iframe"));
+          return;
+        }
+        let settled = false;
+        let timer = null;
+        function cleanup() {
+          if (timer) {
+            clearTimeoutFn(timer);
+            timer = null;
+          }
+          try {
+            winObj.removeEventListener("message", onMsg);
+          } catch (err) {
+          }
+          try {
+            if (iframe && iframe.parentNode) iframe.parentNode.removeChild(iframe);
+          } catch (err) {
+          }
+          try {
+            mount.innerHTML = "";
+          } catch (err) {
+          }
+          try {
+            mount.hidden = true;
+          } catch (err) {
+          }
+          try {
+            if (mount.style) mount.style.setProperty("display", "none", "important");
+          } catch (err) {
+          }
+        }
+        function finish(err, token) {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (err) reject(err);
+          else resolve(token || "");
+        }
+        function onMsg(ev) {
+          if (!ev || ev.origin !== origin) return;
+          if (ev.source !== iframe.contentWindow) return;
+          const d = ev.data;
+          if (!d || typeof d !== "object" || d.source !== "sfb-challenge") return;
+          if (d.type === "token" && typeof d.token === "string" && d.token) {
+            finish(null, d.token);
+            return;
+          }
+          if (d.type === "off") {
+            finish(null, "");
+            return;
+          }
+          if (d.type === "error") {
+            finish(tsError(String(d.reason || ""), "challenge error"));
+            return;
+          }
+        }
+        try {
+          winObj.addEventListener("message", onMsg);
+        } catch (err) {
+        }
+        try {
+          iframe.src = src;
+        } catch (err) {
+          finish(tsError("load", "assign failed"));
+          return;
+        }
+        try {
+          mount.hidden = false;
+        } catch (err) {
+        }
+        try {
+          if (mount.style) mount.style.setProperty("display", "block", "important");
+        } catch (err) {
+        }
+        try {
+          mount.appendChild(iframe);
+        } catch (err) {
+          finish(tsError("mount", "append failed"));
+          return;
+        }
+        iframe.addEventListener("error", function() {
+          finish(tsError("load", "iframe error"));
+        });
+        timer = setTimeoutFn(function() {
+          finish(tsError("timeout", "challenge timeout"));
+        }, TS_TIMEOUT_MS);
+      });
+    }
+    function buildTag() {
+      let version = "";
+      let channelId = "unknown";
+      let basis = "unknown";
+      try {
+        const mf = runtime2 && runtime2.getManifest ? runtime2.getManifest() : null;
+        version = mf && mf.version || "";
+        const bg = mf && mf.background || {};
+        if (bg.service_worker) {
+          channelId = "chromium";
+          basis = "background.service_worker";
+        } else if (Array.isArray(bg.scripts) && bg.scripts.length) {
+          channelId = "firefox";
+          basis = "background.scripts";
+        }
+      } catch (err) {
+      }
+      const line = channelId === "firefox" ? "Firefox 线" : "Chromium 专用线";
+      return {
+        client: channelId === "unknown" ? "chromium" : channelId,
+        text: [
+          "—— 构建标识（扩展自动附加，不可关闭）——",
+          "渠道：" + line,
+          "扩展版本：" + (version || "未知"),
+          "判据：" + basis
+        ].join("\n")
+      };
+    }
+    function stampBuild(message) {
+      const body = String(message == null ? "" : message);
+      const tag = buildTag().text;
+      const room = FEEDBACK_MAX - tag.length - 3;
+      if (room <= 0) return body.slice(0, FEEDBACK_MAX);
+      return (body.length > room ? body.slice(0, room) + "…" : body) + "\n\n" + tag;
+    }
+    function send(message, ui) {
+      const opts = ui || {};
+      const tag = buildTag();
+      function post(token, fallback) {
+        const payload = {
+          message: stampBuild(message),
+          contact: "",
+          client: tag.client,
+          clientVersion: (function() {
+            try {
+              return String(runtime2 && runtime2.getManifest && runtime2.getManifest().version || "");
+            } catch (err) {
+              return "";
+            }
+          })()
+        };
+        if (token) payload.turnstileToken = token;
+        if (fallback) payload.turnstileFallback = true;
+        return postFeedback(payload);
+      }
+      return post("", false).catch(function(err) {
+        if (!err || err.sfbCode !== "TURNSTILE_REQUIRED") throw err;
+        if (typeof opts.onChallenge === "function") {
+          try {
+            opts.onChallenge();
+          } catch (e2) {
+          }
+        }
+        return waitTurnstile(opts.mount).then(function(token) {
+          return post(token, false);
+        }, function(tsErr) {
+          if (typeof opts.onFallback === "function") {
+            try {
+              opts.onFallback(tsErr);
+            } catch (e2) {
+            }
+          }
+          return post("", true);
+        });
+      });
+    }
+    return { send, endpointConfigured: !!(endpoint && secret) };
+  }
+
+  // src/domain/serp-labels/index.js
+  var PATH_RE = new RegExp(SERP_BADGE_PATH_RE_SRC, "i");
+  function normalizeHost(raw) {
+    let h = String(raw || "").trim().toLowerCase();
+    if (!h) return "";
+    h = h.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
+    const at = h.lastIndexOf("@");
+    if (at !== -1) h = h.slice(at + 1);
+    h = h.split("/")[0].split("?")[0].split("#")[0];
+    if (h.startsWith("[")) return "";
+    h = h.replace(/:\d+$/, "").replace(/\.$/, "").replace(/^www\./, "");
+    if (!/^[a-z0-9.-]+$/.test(h) || h.indexOf(".") === -1) return "";
+    if (h.indexOf("..") !== -1) return "";
+    return h;
+  }
+  function hostUnder2(host, base) {
+    return host === base || host.endsWith("." + base);
+  }
+  function engineForHost(hostRaw) {
+    const h = normalizeHost(hostRaw);
+    if (!h) return null;
+    for (let i = 0; i < SERP_BADGE_ENGINES.length; i++) {
+      const e = SERP_BADGE_ENGINES[i];
+      const hosts = e.hosts || [];
+      for (let j = 0; j < hosts.length; j++) if (hostUnder2(h, hosts[j])) return e;
+      const prefixes = e.prefixes || [];
+      for (let j = 0; j < prefixes.length; j++) if (h.indexOf(prefixes[j]) === 0) return e;
+    }
+    return null;
+  }
+  function pathOf2(raw) {
+    let s = String(raw || "");
+    if (!s) return "/";
+    if (/^https?:\/\//i.test(s)) {
+      try {
+        const u = new URL(s);
+        return u.pathname || "/";
+      } catch (e) {
+        return "/";
+      }
+    }
+    const q = s.indexOf("?");
+    const h = s.indexOf("#");
+    let end = s.length;
+    if (q !== -1 && q < end) end = q;
+    if (h !== -1 && h < end) end = h;
+    s = s.slice(0, end);
+    if (!s) return "/";
+    if (s.charAt(0) !== "/") s = "/" + s;
+    return s;
+  }
+  function isSerpResultPage(hostRaw, pathOrHref) {
+    const h = normalizeHost(hostRaw);
+    const rule = engineForHost(h);
+    if (!h || !rule) return false;
+    const path = pathOf2(pathOrHref);
+    if (PATH_RE.test(path)) return true;
+    return !!(rule.rootOk && path === "/");
+  }
+  var B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  function base64UrlToUtf8(input) {
+    let s = String(input || "").replace(/-/g, "+").replace(/_/g, "/");
+    let out = "";
+    let buffer = 0;
+    let bits = 0;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s.charAt(i);
+      if (ch === "=") break;
+      const v = B64_ALPHABET.indexOf(ch);
+      if (v < 0) continue;
+      buffer = (buffer << 6 | v) & 16777215;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        const b = buffer >> bits & 255;
+        out += "%" + (b < 16 ? "0" : "") + b.toString(16);
+        buffer &= (1 << bits) - 1;
+      }
+    }
+    try {
+      return decodeURIComponent(out);
+    } catch (e) {
+      return "";
+    }
+  }
+  function decodeLoose(v) {
+    const s = String(v || "");
+    try {
+      return decodeURIComponent(s);
+    } catch (e) {
+      return s;
+    }
+  }
+  function toTarget(rawUrl) {
+    if (!rawUrl) return null;
+    let url;
+    try {
+      url = new URL(rawUrl);
+    } catch (e) {
+      return null;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    const host = normalizeHost(url.hostname);
+    if (!host) return null;
+    return { url: url.href, host, path: url.pathname || "/" };
+  }
+  function decodeRedirectHref(href) {
+    const s = String(href || "").trim();
+    if (!/^https?:\/\//i.test(s)) return "";
+    let u;
+    try {
+      u = new URL(s);
+    } catch (e) {
+      return "";
+    }
+    const paramNames = ["u", "q", "url", "uddg", "ru", "target", "dest", "to", "redirect", "redir", "redirect_url", "redirect_uri"];
+    for (let i = 0; i < paramNames.length; i++) {
+      const name = paramNames[i];
+      let v = "";
+      try {
+        v = u.searchParams.get(name) || "";
+      } catch (e) {
+        v = "";
+      }
+      if (!v) continue;
+      const candidates = [];
+      if (name === "u") {
+        if (/^a1/i.test(v)) candidates.push(base64UrlToUtf8(v.slice(2)));
+        candidates.push(decodeLoose(v));
+        candidates.push(base64UrlToUtf8(v));
+      } else {
+        candidates.push(decodeLoose(v));
+      }
+      for (let j = 0; j < candidates.length; j++) {
+        const c = String(candidates[j] || "").trim();
+        if (/^https?:\/\//i.test(c)) return c;
+        if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(c)) return "https://" + c;
+      }
+    }
+    const m = s.match(/[?&/]RU=([^/&]+)/i);
+    if (m) {
+      const c = decodeLoose(m[1]);
+      if (/^https?:\/\//i.test(c)) return c;
+    }
+    return "";
+  }
+  function parseDisplayTarget(displayText, pageHost) {
+    const t = String(displayText || "").replace(/\u203a/g, " ").replace(/\u00bb/g, " ").trim();
+    if (!t) return null;
+    const m = t.match(/(https?:\/\/[^\s]+)|((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s]*)?)/i);
+    if (!m) return null;
+    let raw = (m[1] || m[2] || "").replace(/[),.;]+$/, "");
+    if (!/^https?:\/\//i.test(raw)) raw = "https://" + raw;
+    const target = toTarget(raw);
+    if (!target) return null;
+    if (pageHost && target.host === pageHost) return null;
+    if (engineForHost(target.host)) return null;
+    return target;
+  }
+  function resolveResultTarget(input) {
+    const s = input || {};
+    const pageHost = normalizeHost(s.pageHost);
+    const href = String(s.href || "").trim();
+    if (/^https?:\/\//i.test(href)) {
+      let u = null;
+      try {
+        u = new URL(href);
+      } catch (e) {
+        u = null;
+      }
+      if (u) {
+        const hrefHost = normalizeHost(u.hostname);
+        const isEngineLink = !!engineForHost(hrefHost);
+        const decoded = decodeRedirectHref(href);
+        if (decoded) {
+          const t = toTarget(decoded);
+          if (t && t.host !== pageHost && !(isEngineLink && t.host === hrefHost)) return t;
+        }
+        if (hrefHost && hrefHost !== pageHost && !isEngineLink) {
+          if (u.protocol === "http:" || u.protocol === "https:") {
+            return { url: u.href, host: hrefHost, path: u.pathname || "/" };
+          }
+        }
+      }
+    }
+    const fromDisplay = parseDisplayTarget(s.displayText, pageHost);
+    if (fromDisplay) return fromDisplay;
+    return null;
+  }
+  function normalizeLandingPath(rawPath) {
+    let p = String(rawPath || "/");
+    const q = p.indexOf("?");
+    const h = p.indexOf("#");
+    let end = p.length;
+    if (q !== -1 && q < end) end = q;
+    if (h !== -1 && h < end) end = h;
+    p = p.slice(0, end);
+    if (!p || p.charAt(0) !== "/") p = "/" + p;
+    if (p.length > 120) p = p.slice(0, 117) + "...";
+    return p;
+  }
+  function classifyBadge(input) {
+    const f = input || {};
+    const kind = String(f.tierKind || "");
+    if (kind === "bad") return { level: "red", code: "blacklist", key: String(f.tierKey || "") };
+    if (kind === "white" || kind === "exc") {
+      return { level: "green", code: kind === "exc" ? "exception" : "white", key: String(f.tierKey || "") };
+    }
+    if (f.spoof && f.spoof.brand) {
+      return {
+        level: "yellow",
+        code: "spoof",
+        brand: String(f.spoof.brand),
+        matchType: String(f.spoof.matchType || "")
+      };
+    }
+    if (f.claim && f.claim.brand) {
+      return {
+        level: "yellow",
+        code: "claim",
+        brand: String(f.claim.brand),
+        domain: String(f.claim.officialDomain || "")
+      };
+    }
+    return null;
+  }
+
+  // src/app/content/serp-labels/index.js
+  var L4_TIMEOUT_MS = 11e3;
+  var MAX_CONTAINERS = 240;
+  var LEVEL_META = {
+    red: { cls: "sf-serp-badge-risk", zh: "存在风险信号", en: "Risk signals present" },
+    yellow: { cls: "sf-serp-badge-susp", zh: "存在可疑信号", en: "Suspicious signals present" },
+    green: { cls: "sf-serp-badge-ok", zh: "暂未发现异常信号", en: "No abnormal signals found yet" }
+  };
+  function createSerpLabels(env) {
+    const e = env || {};
+    const doc = e.doc;
+    const win = e.win || null;
+    const loc = e.loc || {};
+    const MO = e.MutationObserver;
+    const t = typeof e.t === "function" ? e.t : function(zh) {
+      return zh;
+    };
+    const setTimeoutFn = typeof e.setTimeout === "function" ? e.setTimeout : setTimeout;
+    const clearTimeoutFn = typeof e.clearTimeout === "function" ? e.clearTimeout : clearTimeout;
+    const now = typeof e.now === "function" ? e.now : function() {
+      return Date.now();
+    };
+    const isSfUiElement = typeof e.isSfUiElement === "function" ? e.isSfUiElement : function() {
+      return false;
+    };
+    let installed = false;
+    let observer = null;
+    let scanTimer = null;
+    let scanning = false;
+    let settings = null;
+    let processed = /* @__PURE__ */ new WeakSet();
+    let clickHooked = false;
+    let panelSeq = 0;
+    let panel = null;
+    let pvEl = null;
+    let msgEl = null;
+    let goBtn = null;
+    let cancelBtn = null;
+    let closeBtn = null;
+    let hostEl = null;
+    let challengeEl = null;
+    let titleEl = null;
+    let cur = null;
+    const feedback = createSerpFeedback({
+      fetchFn: e.fetchFn,
+      crypto: e.crypto,
+      TextEncoder: e.TextEncoder,
+      AbortController: e.AbortController,
+      win: e.win,
+      doc,
+      runtime: e.runtime,
+      // 端口必须包一层（宿主方法依赖调用对象；裸传会 Illegal invocation）
+      setTimeout: function(fn, ms) {
+        return setTimeoutFn(fn, ms);
+      },
+      clearTimeout: function(id) {
+        return clearTimeoutFn(id);
+      },
+      now,
+      t
+    });
+    function pagePathQuery() {
+      return String(loc.pathname || "/") + (loc.search ? String(loc.search) : "");
+    }
+    function isSerpNow() {
+      try {
+        return isSerpResultPage(loc.hostname, pagePathQuery());
+      } catch (err) {
+        return false;
+      }
+    }
+    function scheduleScan(delay) {
+      if (scanTimer) return;
+      scanTimer = setTimeoutFn(function() {
+        scanTimer = null;
+        scan();
+      }, typeof delay === "number" ? delay : 220);
+    }
+    function ensureObserver() {
+      if (observer || !MO || !doc) return;
+      try {
+        observer = new MO(function() {
+          if (scanning) return;
+          scheduleScan(250);
+        });
+        const root = doc.documentElement || doc.body;
+        if (root) observer.observe(root, { childList: true, subtree: true });
+      } catch (err) {
+        observer = null;
+      }
+    }
+    function reportBtnFrom(node) {
+      let n = node;
+      for (let i = 0; n && i < 4; i++) {
+        if (n.nodeType === 1) {
+          try {
+            if (n.getAttribute && n.getAttribute("data-sf-serp-report") === "1") return n;
+          } catch (err) {
+          }
+        }
+        n = n.parentNode;
+      }
+      return null;
+    }
+    function infoFromReportBtn(btn) {
+      let b = btn;
+      for (let i = 0; b && i < 3; i++) {
+        if (b.nodeType === 1 && b.getAttribute && b.getAttribute("data-sf-serp-badge")) break;
+        b = b.parentNode;
+      }
+      if (!b || b.nodeType !== 1 || !b.getAttribute) return null;
+      const host = String(b.getAttribute("data-sf-serp-host") || "");
+      if (!host) return null;
+      return {
+        host,
+        url: String(b.getAttribute("data-sf-serp-url") || "https://" + host + "/"),
+        path: String(b.getAttribute("data-sf-serp-path") || "/"),
+        verdict: {
+          level: String(b.getAttribute("data-sf-serp-badge") || ""),
+          code: String(b.getAttribute("data-sf-serp-code") || ""),
+          key: String(b.getAttribute("data-sf-serp-key") || ""),
+          brand: String(b.getAttribute("data-sf-serp-brand") || "")
+        }
+      };
+    }
+    function swallow(ev) {
+      try {
+        ev.preventDefault();
+      } catch (err) {
+      }
+      try {
+        ev.stopPropagation();
+      } catch (err) {
+      }
+      try {
+        if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      } catch (err) {
+      }
+    }
+    function onWinMouseDown(ev) {
+      if (!reportBtnFrom(ev && ev.target)) return;
+      swallow(ev);
+    }
+    function onWinClick(ev) {
+      const btn = reportBtnFrom(ev && ev.target);
+      if (!btn) return;
+      swallow(ev);
+      const info = infoFromReportBtn(btn);
+      if (info) openPanel(info);
+    }
+    function ensureClickCapture() {
+      if (clickHooked || !win || !win.addEventListener) return;
+      clickHooked = true;
+      try {
+        win.addEventListener("mousedown", onWinMouseDown, true);
+        win.addEventListener("click", onWinClick, true);
+      } catch (err) {
+        clickHooked = false;
+      }
+    }
+    function removeStaleSerpUi() {
+      if (!doc || !doc.querySelectorAll) return;
+      try {
+        const stale = doc.querySelectorAll("[data-sf-serp-badge], [data-sf-serp-panel]");
+        for (let i = 0; i < stale.length; i++) {
+          const el = stale[i];
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+        }
+      } catch (err) {
+      }
+      try {
+        const marks = doc.querySelectorAll("[data-sf-serp-done]");
+        for (let i = 0; i < marks.length; i++) {
+          try {
+            marks[i].removeAttribute("data-sf-serp-done");
+          } catch (err) {
+          }
+        }
+      } catch (err) {
+      }
+    }
+    function install() {
+      if (installed) return;
+      installed = true;
+      if (!doc || !loc) return;
+      if (engineForHost(loc.hostname)) {
+        removeStaleSerpUi();
+        ensureClickCapture();
+      }
+      if (!isSerpNow()) return;
+      ensureObserver();
+      scheduleScan(0);
+      try {
+        if (doc.readyState === "loading") {
+          doc.addEventListener("DOMContentLoaded", function() {
+            scheduleScan(120);
+          }, { once: true });
+        } else {
+          scheduleScan(120);
+        }
+      } catch (err) {
+      }
+    }
+    function activate(nextSettings) {
+      settings = nextSettings || {};
+      if (!doc || !isSerpNow()) return;
+      ensureClickCapture();
+      ensureObserver();
+      scan();
+    }
+    function closestAnchor(el) {
+      let n = el;
+      for (let i = 0; n && i < 4; i++) {
+        if (n.tagName === "A") return n;
+        n = n.parentElement;
+      }
+      return null;
+    }
+    function extractResult(container, rule) {
+      if (!container || container.nodeType !== 1) return null;
+      if (rule.ads) {
+        try {
+          if (container.matches && container.matches(rule.ads)) return null;
+          if (container.closest && container.closest(rule.ads)) return null;
+        } catch (err) {
+        }
+      }
+      let hEl = null;
+      try {
+        hEl = container.querySelector(rule.heading || "h3");
+      } catch (err) {
+        hEl = null;
+      }
+      if (!hEl) return null;
+      let anchor = closestAnchor(hEl);
+      if (!anchor) {
+        try {
+          anchor = hEl.querySelector("a[href]");
+        } catch (err) {
+          anchor = null;
+        }
+      }
+      if (!anchor) {
+        try {
+          anchor = container.querySelector("h3 a[href], h2 a[href]");
+        } catch (err) {
+          anchor = null;
+        }
+      }
+      if (!anchor || !anchor.parentNode) return null;
+      if (isSfUiElement(anchor)) return null;
+      let href = "";
+      try {
+        href = anchor.getAttribute("href") || anchor.href || "";
+      } catch (err) {
+        href = "";
+      }
+      try {
+        const mu = anchor.getAttribute("mu") || anchor.getAttribute("data-url") || "";
+        if (/^https?:\/\//i.test(mu)) href = mu;
+      } catch (err) {
+      }
+      const title = String(hEl.textContent || anchor.textContent || "").replace(/\s+/g, " ").trim();
+      if (!title) return null;
+      let displayText = "";
+      if (rule.cite) {
+        try {
+          const cs = container.querySelectorAll(rule.cite);
+          for (let i = 0; i < cs.length && i < 3; i++) displayText += " " + String(cs[i].textContent || "");
+        } catch (err) {
+        }
+      }
+      return { anchor, title: title.slice(0, 300), href, displayText: displayText.trim().slice(0, 300) };
+    }
+    function insertBadge(anchor, info, rule) {
+      const v = info && info.verdict || {};
+      const meta = LEVEL_META[v.level];
+      if (!meta) return null;
+      try {
+        const sib = anchor.nextElementSibling;
+        if (sib && sib.getAttribute && sib.getAttribute("data-sf-serp-badge")) return null;
+      } catch (err) {
+      }
+      const badge = doc.createElement("span");
+      badge.className = "sf-serp-badge " + meta.cls;
+      badge.setAttribute("data-sf-serp-badge", v.level);
+      badge.setAttribute("data-sf-serp-host", info.host);
+      badge.setAttribute("data-sf-serp-url", info.url || "https://" + info.host + "/");
+      badge.setAttribute("data-sf-serp-path", info.path || "/");
+      badge.setAttribute("data-sf-serp-code", v.code || "");
+      badge.setAttribute("data-sf-serp-key", v.key || "");
+      badge.setAttribute("data-sf-serp-brand", v.brand || "");
+      badge.setAttribute("title", t(
+        "基于本地名单、域名与搜索结果标题的只读评估，不构成安全担保；点击“上报此站点”可提交给维护者确认。",
+        'Read-only assessment from local lists, domain and result title; not a security guarantee. Click "Report this site" to submit for review.'
+      ));
+      const dot = doc.createElement("span");
+      dot.className = "sf-serp-badge-dot";
+      dot.setAttribute("aria-hidden", "true");
+      const txt = doc.createElement("span");
+      txt.className = "sf-serp-badge-text";
+      txt.textContent = t(meta.zh, meta.en);
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "sf-serp-report-btn";
+      btn.setAttribute("data-sf-serp-report", "1");
+      btn.textContent = t("上报此站点", "Report this site");
+      btn.setAttribute("title", t("上报此站点（不会自动发送，需再次确认）", "Report this site (nothing is sent until you confirm)"));
+      badge.appendChild(dot);
+      badge.appendChild(txt);
+      badge.appendChild(btn);
+      try {
+        anchor.parentNode.insertBefore(badge, anchor.nextSibling);
+      } catch (err) {
+        return null;
+      }
+      return badge;
+    }
+    function scan() {
+      if (scanning || !doc || !settings) return;
+      if (!isSerpNow()) return;
+      const rule = engineForHost(loc.hostname);
+      if (!rule) return;
+      let list = [];
+      try {
+        list = doc.querySelectorAll(rule.results);
+      } catch (err) {
+        return;
+      }
+      scanning = true;
+      try {
+        const pageHost = String(loc.hostname || "").toLowerCase();
+        const max = Math.min(list.length, MAX_CONTAINERS);
+        for (let i = 0; i < max; i++) {
+          const container = list[i];
+          if (!container) continue;
+          try {
+            if (container.querySelector("[data-sf-serp-badge]")) continue;
+          } catch (err) {
+          }
+          const r = extractResult(container, rule);
+          if (!r) continue;
+          let done = "";
+          try {
+            done = r.anchor.getAttribute("data-sf-serp-done") || "";
+          } catch (err) {
+            done = "";
+          }
+          if (done === "1" || processed.has(r.anchor)) continue;
+          processed.add(r.anchor);
+          try {
+            r.anchor.setAttribute("data-sf-serp-done", "1");
+          } catch (err) {
+          }
+          const target = resolveResultTarget({ href: r.href, displayText: r.displayText, pageHost });
+          if (!target) continue;
+          let verdict = null;
+          try {
+            verdict = e.classify({ host: target.host, href: target.url, title: r.title, settings });
+          } catch (err) {
+            verdict = null;
+          }
+          if (!verdict || !verdict.level) continue;
+          insertBadge(r.anchor, {
+            host: target.host,
+            url: target.url,
+            path: normalizeLandingPath(target.path),
+            title: r.title,
+            verdict,
+            pageHost
+          }, rule);
+        }
+      } finally {
+        scanning = false;
+      }
+    }
+    function mkEl(tag, cls, text) {
+      const el = doc.createElement(tag);
+      if (cls) el.className = cls;
+      if (text != null) el.textContent = text;
+      return el;
+    }
+    function ensurePanel() {
+      if (panel) return;
+      panel = mkEl("div", "sf-serp-panel");
+      panel.setAttribute("data-sf-serp-panel", "1");
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-label", t("上报此站点", "Report this site"));
+      panel.style.setProperty("display", "none", "important");
+      const head = mkEl("div", "sf-serp-panel-head");
+      const left = mkEl("div", "sf-serp-panel-headleft");
+      titleEl = mkEl("div", "sf-serp-panel-title", t("上报此站点", "Report this site"));
+      hostEl = mkEl("div", "sf-serp-panel-host", "");
+      left.appendChild(titleEl);
+      left.appendChild(hostEl);
+      closeBtn = mkEl("button", "sf-serp-panel-close", "×");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("aria-label", t("关闭", "Close"));
+      closeBtn.addEventListener("click", function(ev) {
+        try {
+          ev.preventDefault();
+        } catch (err) {
+        }
+        closePanel();
+      });
+      head.appendChild(left);
+      head.appendChild(closeBtn);
+      pvEl = mkEl("pre", "sf-serp-panel-preview", "");
+      msgEl = mkEl("div", "sf-serp-panel-msg", "");
+      msgEl.style.setProperty("display", "none", "important");
+      const actions = mkEl("div", "sf-serp-panel-actions");
+      cancelBtn = mkEl("button", "sf-serp-panel-cancel", t("取消", "Cancel"));
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", function(ev) {
+        try {
+          ev.preventDefault();
+        } catch (err) {
+        }
+        closePanel();
+      });
+      goBtn = mkEl("button", "sf-serp-panel-go", t("上报此站点", "Report this site"));
+      goBtn.type = "button";
+      goBtn.addEventListener("click", function(ev) {
+        try {
+          ev.preventDefault();
+        } catch (err) {
+        }
+        confirmReport();
+      });
+      actions.appendChild(cancelBtn);
+      actions.appendChild(goBtn);
+      challengeEl = mkEl("div", "sf-serp-panel-challenge", "");
+      challengeEl.style.setProperty("display", "none", "important");
+      panel.appendChild(head);
+      panel.appendChild(pvEl);
+      panel.appendChild(msgEl);
+      panel.appendChild(actions);
+      panel.appendChild(challengeEl);
+      try {
+        (doc.body || doc.documentElement).appendChild(panel);
+      } catch (err) {
+      }
+    }
+    function ageText(st) {
+      if (!st) return "";
+      if (st.ageState === "loading") return t("查询中…", "querying…");
+      if (st.ageState === "done") {
+        if (typeof st.ageDays === "number" && isFinite(st.ageDays)) {
+          return t(String(st.ageDays) + " 天", String(st.ageDays) + " days");
+        }
+        return t("未查到", "not found");
+      }
+      return t("查询失败或超时", "lookup failed or timed out");
+    }
+    function icpText(st) {
+      if (!st) return "";
+      if (st.icpState === "loading") return t("查询中…", "querying…");
+      if (st.icpState === "done") {
+        const icp = st.icp || {};
+        if (icp.queried === false) return t("未查询（未启用或不可用）", "not queried (disabled or unavailable)");
+        return icp.hasIcp ? t("已查询到备案", "ICP record found") : t("未查询到备案", "no ICP record found");
+      }
+      return t("查询失败或超时", "lookup failed or timed out");
+    }
+    function verdictLine(v) {
+      if (!v) return "";
+      if (v.code === "blacklist") return "存在风险信号（命中黑名单" + (v.key ? "：" + v.key : "") + "）";
+      if (v.code === "spoof") return "存在可疑信号（域名仿冒品牌：" + (v.brand || "") + "）";
+      if (v.code === "claim") return "存在可疑信号（标题声称品牌官网：" + (v.brand || "") + "）";
+      if (v.code === "white") return "暂未发现异常信号（命中白名单）";
+      if (v.code === "exception") return "暂未发现异常信号（命中名单例外）";
+      return "";
+    }
+    function reportText(st) {
+      const info = st && st.info ? st.info : {};
+      const v = info.verdict || {};
+      const reg = (function() {
+        try {
+          return e.regDomain ? String(e.regDomain(info.host) || info.host) : info.host;
+        } catch (err) {
+          return info.host;
+        }
+      })();
+      const lines = [
+        "【站点上报】",
+        "注册域：" + String(reg || ""),
+        "落地页：" + normalizeLandingPath(info.path || "/"),
+        "信号：" + verdictLine(v),
+        "声称品牌：" + (v.brand ? String(v.brand) : "（未识别）"),
+        "L4 域名注册：" + ageText(st),
+        "L4 ICP 备案：" + icpText(st),
+        "说明：以上仅含主机 / 路径（不含查询串）/ 信号类别 / 品牌标识 / 域名注册与备案查询结果；不含标题、摘要、HTML、Cookie 或任何个人标识。"
+      ];
+      return lines.join("\n");
+    }
+    function renderPanel() {
+      if (!panel || !cur) return;
+      const info = cur.info;
+      if (hostEl) hostEl.textContent = String(info.host || "") + normalizeLandingPath(info.path || "/");
+      if (pvEl) pvEl.textContent = reportText(cur);
+      if (goBtn) {
+        goBtn.disabled = !!(cur.busy || cur.done || !cur.settled);
+        goBtn.textContent = t("上报此站点", "Report this site");
+      }
+      if (cancelBtn) cancelBtn.disabled = !!cur.busy;
+      if (closeBtn) closeBtn.disabled = !!cur.busy;
+    }
+    function setMsg(text, kind) {
+      if (!msgEl) return;
+      msgEl.textContent = text || "";
+      msgEl.style.setProperty("display", text ? "block" : "none", "important");
+      msgEl.setAttribute("data-kind", kind || "");
+    }
+    function finishL4(st) {
+      if (!st || st.settled) return;
+      st.settled = true;
+      if (st.timer) {
+        try {
+          clearTimeoutFn(st.timer);
+        } catch (err) {
+        }
+        st.timer = null;
+      }
+      if (cur === st) {
+        renderPanel();
+        if (st.ageState === "loading" || st.icpState === "loading") {
+          if (st.ageState === "loading") st.ageState = "timeout";
+          if (st.icpState === "loading") st.icpState = "timeout";
+          renderPanel();
+        }
+      }
+    }
+    function startL4(st) {
+      const id = st.id;
+      st.left = 2;
+      let finished = false;
+      function settleOne() {
+        if (!st || st.id !== id) return;
+        st.left--;
+        if (st.left <= 0 && !finished) {
+          finished = true;
+          finishL4(st);
+        }
+      }
+      st.timer = setTimeoutFn(function() {
+        if (cur !== st || finished) return;
+        if (st.ageState === "loading") st.ageState = "timeout";
+        if (st.icpState === "loading") st.icpState = "timeout";
+        finished = true;
+        finishL4(st);
+      }, L4_TIMEOUT_MS);
+      let ageP, icpP;
+      try {
+        ageP = Promise.resolve(e.lookupAge(st.info.host));
+      } catch (err) {
+        ageP = Promise.reject(err);
+      }
+      try {
+        icpP = Promise.resolve(e.lookupIcp(st.info.host));
+      } catch (err) {
+        icpP = Promise.reject(err);
+      }
+      Promise.resolve(ageP).then(function(r) {
+        if (cur !== st) return;
+        st.ageState = "done";
+        st.ageDays = r && typeof r.days === "number" && isFinite(r.days) ? r.days : null;
+        renderPanel();
+      }, function() {
+        if (cur !== st) return;
+        st.ageState = "error";
+        renderPanel();
+      }).then(settleOne);
+      Promise.resolve(icpP).then(function(r) {
+        if (cur !== st) return;
+        st.icpState = "done";
+        st.icp = r || {};
+        renderPanel();
+      }, function() {
+        if (cur !== st) return;
+        st.icpState = "error";
+        renderPanel();
+      }).then(settleOne);
+    }
+    function openPanel(info) {
+      if (!doc || !info) return;
+      ensurePanel();
+      if (panel && !panel.isConnected) {
+        try {
+          (doc.body || doc.documentElement).appendChild(panel);
+        } catch (err) {
+        }
+      }
+      panelSeq++;
+      if (cur && cur.timer) {
+        try {
+          clearTimeoutFn(cur.timer);
+        } catch (err) {
+        }
+      }
+      cur = {
+        id: panelSeq,
+        info,
+        ageState: "loading",
+        ageDays: null,
+        icpState: "loading",
+        icp: null,
+        left: 2,
+        settled: false,
+        busy: false,
+        done: false,
+        timer: null
+      };
+      try {
+        challengeEl.innerHTML = "";
+        challengeEl.style.setProperty("display", "none", "important");
+      } catch (err) {
+      }
+      setMsg("", "");
+      renderPanel();
+      try {
+        panel.style.setProperty("display", "flex", "important");
+      } catch (err) {
+      }
+      startL4(cur);
+    }
+    function closePanel() {
+      if (cur && cur.busy) return;
+      if (cur && cur.timer) {
+        try {
+          clearTimeoutFn(cur.timer);
+        } catch (err) {
+        }
+      }
+      cur = null;
+      try {
+        if (panel) panel.style.setProperty("display", "none", "important");
+      } catch (err) {
+      }
+    }
+    function describeSendError(err) {
+      const stage = err && err.sfbStage;
+      if (stage === "turnstile") return t("人机验证未完成，请稍后重试。", "Human verification was not completed; please try again.");
+      if (err && err.sfbCode === "DEGRADED_QUOTA_EXCEEDED") {
+        return t("今日「免验证发送」额度已用完，请明天再试或到设置页发送反馈。", "The no-verification quota for today is used up; try again tomorrow or send feedback from the options page.");
+      }
+      if (err && err.sfbStatus) {
+        const detail = err.sfbDetail ? "（" + err.sfbDetail + "）" : "";
+        return t("发送失败：HTTP " + err.sfbStatus, "Send failed: HTTP " + err.sfbStatus) + detail;
+      }
+      return t("发送失败：网络不可达或被拦截，请稍后重试。", "Send failed: network unreachable or blocked; please try again.");
+    }
+    function confirmReport() {
+      if (!cur || cur.busy || cur.done || !cur.settled) return;
+      const st = cur;
+      st.busy = true;
+      setMsg(t("正在发送…", "Sending…"), "info");
+      renderPanel();
+      const body = reportText(st);
+      let p;
+      try {
+        p = feedback.send(body, {
+          mount: challengeEl,
+          onChallenge: function() {
+            if (cur !== st) return;
+            setMsg(t(
+              "为防止垃圾信息，本次上报需要先完成一次人机验证；通过后会自动发出。",
+              "To prevent spam, this report needs one human verification; it will be sent automatically afterwards."
+            ), "info");
+          },
+          onFallback: function() {
+            if (cur !== st) return;
+            setMsg(t(
+              "人机验证没能完成，已改用「免验证通道」发送；该通道每天次数很少。",
+              "Human verification could not be completed, so the no-verification fallback channel was used; that channel has a very small daily quota."
+            ), "warn");
+          }
+        });
+      } catch (err) {
+        p = Promise.reject(err);
+      }
+      Promise.resolve(p).then(function() {
+        if (cur !== st) return;
+        st.busy = false;
+        st.done = true;
+        setMsg(t(
+          "已上报，感谢你的贡献！维护者确认后会加入云端名单。",
+          "Reported — thank you! It will be added to the cloud list after the maintainer confirms."
+        ), "ok");
+        renderPanel();
+      }, function(err) {
+        if (cur !== st) return;
+        st.busy = false;
+        renderPanel();
+        setMsg(describeSendError(err), "warn");
+      });
+    }
+    return {
+      install,
+      activate,
+      scan,
+      // 以下是给测试 / 诊断的纯函数转发（不参与运行逻辑）
+      _internal: { reportText, verdictLine }
     };
   }
 
@@ -3700,6 +5225,312 @@
       if (out.length >= 12) break;
     }
     return out;
+  }
+
+  // src/data/brand-pool.js
+  var BRAND_POOL_CATALOG = [
+    // ---------- 国内常见软件（模板站最常仿冒的下载类产品） ----------
+    {
+      id: "netease-music",
+      vendor: "netease",
+      zh: "网易云音乐",
+      en: "NetEase Cloud Music",
+      terms: ["网易云音乐", "网易云", "163音乐", "cloudmusic", "music163", "netease cloud music", "wangyiyun", "163music"]
+    },
+    {
+      id: "netease-mail",
+      vendor: "netease",
+      zh: "网易邮箱",
+      en: "NetEase Mail",
+      terms: ["网易邮箱", "网易邮箱大师", "163邮箱", "网易免费邮箱"]
+    },
+    {
+      id: "netease-uu",
+      vendor: "netease",
+      zh: "网易UU加速器",
+      en: "NetEase UU",
+      terms: ["网易uu", "uu加速器", "网易uu加速器", "网易uu远程"]
+    },
+    {
+      id: "netease-mumu",
+      vendor: "netease",
+      zh: "MuMu模拟器",
+      en: "MuMu Player",
+      terms: ["mumu模拟器", "mumu", "网易模拟器"]
+    },
+    {
+      id: "netease-youdao",
+      vendor: "netease",
+      zh: "有道词典",
+      en: "Youdao Dictionary",
+      terms: ["有道词典", "有道翻译", "网易有道", "youdao"]
+    },
+    { id: "todesk", vendor: "todesk", zh: "ToDesk", en: "ToDesk", terms: ["todesk"] },
+    {
+      id: "sunlogin",
+      vendor: "oray",
+      zh: "向日葵远程控制",
+      en: "Sunlogin",
+      terms: ["向日葵远程控制", "向日葵远程", "向日葵", "sunlogin", "oray"]
+    },
+    { id: "wechat", vendor: "tencent", zh: "微信", en: "WeChat", terms: ["微信", "wechat", "weixin"] },
+    { id: "wecom", vendor: "tencent", zh: "企业微信", en: "WeCom", terms: ["企业微信", "wecom"] },
+    { id: "qq", vendor: "tencent", zh: "QQ", en: "QQ", terms: ["qq音乐", "qq浏览器", "qq影音", "qq电脑管家", "qq输入法", "qq拼音", "腾讯qq", "qq游戏"] },
+    { id: "tencent-meeting", vendor: "tencent", zh: "腾讯会议", en: "Tencent Meeting", terms: ["腾讯会议", "tencent meeting", "vooV meeting"] },
+    { id: "tencent-video", vendor: "tencent", zh: "腾讯视频", en: "Tencent Video", terms: ["腾讯视频", "qq视频", "tencent video"] },
+    { id: "tencent-docs", vendor: "tencent", zh: "腾讯文档", en: "Tencent Docs", terms: ["腾讯文档", "tencent docs"] },
+    { id: "tencent-pc-manager", vendor: "tencent", zh: "腾讯电脑管家", en: "Tencent PC Manager", terms: ["腾讯电脑管家", "腾讯管家", "电脑管家"] },
+    { id: "wegame", vendor: "tencent", zh: "WeGame", en: "WeGame", terms: ["wegame", "腾讯游戏平台"] },
+    { id: "tencent-appstore", vendor: "tencent", zh: "应用宝", en: "Yingyongbao", terms: ["应用宝", "yingyongbao"] },
+    { id: "taobao", vendor: "alibaba", zh: "淘宝", en: "Taobao", terms: ["淘宝", "taobao", "天猫", "tmall"] },
+    { id: "alipay", vendor: "alibaba", zh: "支付宝", en: "Alipay", terms: ["支付宝", "alipay"] },
+    { id: "dingtalk", vendor: "alibaba", zh: "钉钉", en: "DingTalk", terms: ["钉钉", "dingtalk", "dingding"] },
+    { id: "aliyundrive", vendor: "alibaba", zh: "阿里云盘", en: "Aliyun Drive", terms: ["阿里云盘", "aliyundrive", "阿里云"] },
+    { id: "quark", vendor: "alibaba", zh: "夸克网盘", en: "Quark", terms: ["夸克网盘", "夸克云盘", "夸克", "quark"] },
+    { id: "baidupan", vendor: "baidu", zh: "百度网盘", en: "Baidu Netdisk", terms: ["百度网盘", "百度云盘", "百度云", "baidupan", "baiduyun"] },
+    { id: "baidu-input", vendor: "baidu", zh: "百度输入法", en: "Baidu Input", terms: ["百度输入法", "百度拼音"] },
+    { id: "baidu-map", vendor: "baidu", zh: "百度地图", en: "Baidu Maps", terms: ["百度地图", "baidu map"] },
+    { id: "baidu", vendor: "baidu", zh: "百度", en: "Baidu", terms: ["百度", "baidu"] },
+    { id: "douyin", vendor: "bytedance", zh: "抖音", en: "Douyin", terms: ["抖音", "douyin", "抖音音乐"] },
+    { id: "feishu", vendor: "bytedance", zh: "飞书", en: "Feishu", terms: ["飞书", "feishu", "lark"] },
+    { id: "jianying", vendor: "bytedance", zh: "剪映", en: "CapCut", terms: ["剪映", "capcut"] },
+    { id: "xigua", vendor: "bytedance", zh: "西瓜视频", en: "Xigua Video", terms: ["西瓜视频", "ixigua"] },
+    { id: "toutiao", vendor: "bytedance", zh: "今日头条", en: "Toutiao", terms: ["今日头条", "toutiao", "头条"] },
+    {
+      id: "wps",
+      vendor: "kingsoft",
+      zh: "WPS Office",
+      en: "WPS Office",
+      terms: ["wps office", "wps", "金山办公", "金山文档", "金山打字通"]
+    },
+    { id: "kingsoft-antivirus", vendor: "kingsoft", zh: "金山毒霸", en: "Kingsoft Antivirus", terms: ["金山毒霸", "毒霸", "duba", "ijinshan"] },
+    {
+      id: "360-safe",
+      vendor: "360",
+      zh: "360安全卫士",
+      en: "360 Total Security",
+      terms: ["360安全卫士", "360杀毒", "360安全中心", "360系统急救箱", "360急救箱", "360手机卫士", "360驱动大师", "360沙箱", "360sandbox"]
+    },
+    { id: "360-browser", vendor: "360", zh: "360浏览器", en: "360 Browser", terms: ["360浏览器", "360安全浏览器", "360极速浏览器"] },
+    { id: "360-zip", vendor: "360", zh: "360压缩", en: "360 Zip", terms: ["360压缩", "360yasuo"] },
+    { id: "xunlei", vendor: "xunlei", zh: "迅雷", en: "Xunlei", terms: ["迅雷", "xunlei", "thunder"] },
+    { id: "ludashi", vendor: "ludashi", zh: "鲁大师", en: "LuDaShi", terms: ["鲁大师", "ludashi"] },
+    { id: "drivergenius", vendor: "drivergenius", zh: "驱动精灵", en: "DriverGenius", terms: ["驱动精灵", "drivergenius"] },
+    { id: "drivelife", vendor: "drivelife", zh: "驱动人生", en: "DriveTheLife", terms: ["驱动人生", "drivethelife"] },
+    { id: "qudongzongcai", vendor: "qudongzongcai", zh: "驱动总裁", en: "Driver CEO", terms: ["驱动总裁"] },
+    { id: "2345", vendor: "2345", zh: "2345软件", en: "2345", terms: ["2345浏览器", "2345好压", "2345看图王", "2345软件管家"] },
+    { id: "sogou-input", vendor: "sogou", zh: "搜狗输入法", en: "Sogou Input", terms: ["搜狗输入法", "搜狗拼音", "搜狗输入", "sogou"] },
+    { id: "sogou-browser", vendor: "sogou", zh: "搜狗浏览器", en: "Sogou Browser", terms: ["搜狗浏览器", "搜狗翻译"] },
+    { id: "iflytek-input", vendor: "iflytek", zh: "讯飞输入法", en: "iFlytek Input", terms: ["讯飞输入法", "讯飞语音", "科大讯飞", "讯飞星火", "xunfei"] },
+    { id: "huorong", vendor: "huorong", zh: "火绒安全", en: "Huorong Security", terms: ["火绒安全", "火绒", "huorong"] },
+    { id: "kaspersky", vendor: "kaspersky", zh: "卡巴斯基", en: "Kaspersky", terms: ["卡巴斯基", "kaspersky"] },
+    { id: "115drive", vendor: "115", zh: "115网盘", en: "115 Cloud", terms: ["115网盘", "115云盘"] },
+    { id: "tianyi-drive", vendor: "chinatelecom", zh: "天翼云盘", en: "Tianyi Cloud", terms: ["天翼云盘", "天翼云", "tianyi"] },
+    { id: "lanzou", vendor: "lanzou", zh: "蓝奏云", en: "Lanzou Cloud", terms: ["蓝奏云", "lanzou"] },
+    { id: "jianguoyun", vendor: "jianguoyun", zh: "坚果云", en: "Nutstore", terms: ["坚果云", "jianguoyun"] },
+    { id: "youku", vendor: "youku", zh: "优酷", en: "Youku", terms: ["优酷", "youku"] },
+    { id: "iqiyi", vendor: "iqiyi", zh: "爱奇艺", en: "iQIYI", terms: ["爱奇艺", "iqiyi", "奇艺"] },
+    { id: "bilibili", vendor: "bilibili", zh: "哔哩哔哩", en: "Bilibili", terms: ["哔哩哔哩", "bilibili", "b站"] },
+    { id: "mgtv", vendor: "mgtv", zh: "芒果TV", en: "Mango TV", terms: ["芒果tv", "芒果台", "mangguo", "mgtv"] },
+    { id: "kugou", vendor: "kugou", zh: "酷狗音乐", en: "Kugou Music", terms: ["酷狗音乐", "酷狗", "kugou"] },
+    { id: "kuwo", vendor: "kuwo", zh: "酷我音乐", en: "Kuwo Music", terms: ["酷我音乐", "酷我", "kuwo"] },
+    { id: "kuaishou", vendor: "kuaishou", zh: "快手", en: "Kuaishou", terms: ["快手", "kuaishou"] },
+    { id: "ldplayer", vendor: "ldplayer", zh: "雷电模拟器", en: "LDPlayer", terms: ["雷电模拟器", "ldplayer"] },
+    { id: "bluestacks", vendor: "bluestacks", zh: "蓝叠模拟器", en: "BlueStacks", terms: ["蓝叠模拟器", "蓝叠", "bluestacks"] },
+    { id: "tbtool", vendor: "tbtool", zh: "图吧工具箱", en: "Tuba Toolbox", terms: ["图吧工具箱", "tbtool", "图拉丁吧工具箱"] },
+    { id: "wepe", vendor: "wepe", zh: "微PE工具箱", en: "WePE", terms: ["微pe工具箱", "微pe", "weipe"] },
+    // ---------- 海外常见软件 / 工具 ----------
+    {
+      id: "ms-office",
+      vendor: "microsoft",
+      zh: "Microsoft Office",
+      en: "Microsoft Office",
+      terms: ["microsoft office", "ms office", "office", "word", "excel", "powerpoint", "outlook", "onenote", "onedrive", "microsoft 365", "office365"]
+    },
+    {
+      id: "ms-edge",
+      vendor: "microsoft",
+      zh: "Microsoft Edge",
+      en: "Microsoft Edge",
+      terms: ["microsoft edge", "edge浏览器", "微软edge", "微软edge浏览器"]
+    },
+    { id: "ms-teams", vendor: "microsoft", zh: "Microsoft Teams", en: "Microsoft Teams", terms: ["microsoft teams", "微软teams"] },
+    { id: "ms-windows", vendor: "microsoft", zh: "Windows", en: "Windows", terms: ["windows 11", "windows 10", "windows系统", "win11", "win10"] },
+    {
+      id: "chrome",
+      vendor: "google",
+      zh: "Google Chrome",
+      en: "Google Chrome",
+      terms: ["google chrome", "chrome浏览器", "chrome", "谷歌浏览器", "谷歌"]
+    },
+    // 2026-12-25：移除泛称 android / 安卓系统（下载站列表常见「安卓版」，会被误识别为声称品牌）
+    { id: "firefox", vendor: "mozilla", zh: "Firefox", en: "Firefox", terms: ["firefox", "火狐浏览器", "火狐", "mozilla"] },
+    { id: "adobe-ps", vendor: "adobe", zh: "Photoshop", en: "Photoshop", terms: ["photoshop", "premiere", "after effects", "acrobat", "illustrator", "lightroom", "adobe"] },
+    { id: "autocad", vendor: "autodesk", zh: "AutoCAD", en: "AutoCAD", terms: ["autocad", "autodesk", "3ds max", "3dmax", "maya"] },
+    { id: "jetbrains", vendor: "jetbrains", zh: "JetBrains IDE", en: "JetBrains IDE", terms: ["pycharm", "intellij", "webstorm", "datagrip", "jetbrains"] },
+    { id: "teamviewer", vendor: "teamviewer", zh: "TeamViewer", en: "TeamViewer", terms: ["teamviewer"] },
+    { id: "anydesk", vendor: "anydesk", zh: "AnyDesk", en: "AnyDesk", terms: ["anydesk"] },
+    { id: "rustdesk", vendor: "rustdesk", zh: "RustDesk", en: "RustDesk", terms: ["rustdesk"] },
+    { id: "idm", vendor: "idm", zh: "IDM 下载器", en: "Internet Download Manager", terms: ["internet download manager", "idm下载"] },
+    { id: "qbittorrent", vendor: "qbittorrent", zh: "qBittorrent", en: "qBittorrent", terms: ["qbittorrent"] },
+    { id: "bitcomet", vendor: "bitcomet", zh: "比特彗星", en: "BitComet", terms: ["比特彗星", "bitcomet"] },
+    { id: "winrar", vendor: "winrar", zh: "WinRAR", en: "WinRAR", terms: ["winrar", "winzip"] },
+    { id: "7zip", vendor: "7zip", zh: "7-Zip", en: "7-Zip", terms: ["7-zip", "7zip", "7z压缩"] },
+    { id: "bandizip", vendor: "bandizip", zh: "Bandizip", en: "Bandizip", terms: ["bandizip"] },
+    { id: "vlc", vendor: "vlc", zh: "VLC", en: "VLC", terms: ["vlc播放器", "vlc media player", "vlc"] },
+    { id: "potplayer", vendor: "potplayer", zh: "PotPlayer", en: "PotPlayer", terms: ["potplayer"] },
+    { id: "zoom", vendor: "zoom", zh: "Zoom", en: "Zoom", terms: ["zoom会议", "zoom视频"] },
+    { id: "telegram", vendor: "telegram", zh: "Telegram", en: "Telegram", terms: ["telegram", "纸飞机"] },
+    { id: "whatsapp", vendor: "whatsapp", zh: "WhatsApp", en: "WhatsApp", terms: ["whatsapp"] },
+    { id: "steam", vendor: "valve", zh: "Steam", en: "Steam", terms: ["steam平台", "steam中国", "steam官方", "蒸汽平台"] },
+    { id: "clash", vendor: "clash", zh: "Clash", en: "Clash", terms: ["clash verge", "clash for windows", "clash客户端", "clash"] },
+    { id: "v2rayn", vendor: "v2rayn", zh: "v2rayN", en: "v2rayN", terms: ["v2rayn", "v2ray"] },
+    { id: "flash-player", vendor: "flash", zh: "Flash Player", en: "Flash Player", terms: ["flash player", "flash中心", "flash大厅"] },
+    { id: "cc-switch", vendor: "ccswitch", zh: "CC Switch", en: "CC Switch", terms: ["cc switch"] },
+    { id: "pdf24", vendor: "pdf24", zh: "PDF24", en: "PDF24", terms: ["pdf24", "福昕pdf", "福昕阅读器", "foxit"] },
+    { id: "everything", vendor: "voidtools", zh: "Everything", en: "Everything", terms: ["everything搜索", "voidtools", "everything文件搜索"] },
+    { id: "geek", vendor: "geek", zh: "Geek Uninstaller", en: "Geek Uninstaller", terms: ["geek uninstaller"] },
+    { id: "obs", vendor: "obs", zh: "OBS Studio", en: "OBS Studio", terms: ["obs studio", "obs直播"] },
+    { id: "snipaste", vendor: "snipaste", zh: "Snipaste", en: "Snipaste", terms: ["snipaste"] },
+    { id: "utools", vendor: "utools", zh: "uTools", en: "uTools", terms: ["utools"] }
+  ];
+  var BRAND_POOL_INSTALLER_EXT = [
+    "exe",
+    "msi",
+    "msix",
+    "apk",
+    "dmg",
+    "pkg",
+    "zip",
+    "rar",
+    "7z",
+    "tar",
+    "gz"
+  ];
+  var BRAND_POOL_DOWNLOAD_TEXT_SRC = "下载|安装包|安装程序|客户端|电脑版|pc版|安装器|download|installer|setup";
+
+  // src/domain/brand-pool/index.js
+  var INSTALLER_RE = new RegExp("\\.(?:" + BRAND_POOL_INSTALLER_EXT.join("|") + ")(?:[?#]|$)", "i");
+  var DOWNLOAD_TEXT_RE = new RegExp(BRAND_POOL_DOWNLOAD_TEXT_SRC, "i");
+  var HEADING_RE = /<h[1-3]\b[^>]*>([\s\S]{0,240}?)<\/h[1-3]>/gi;
+  var TAG_RE = /<[^>]*>/g;
+  function isAsciiWordChar(ch) {
+    if (!ch) return false;
+    const c = ch.charCodeAt(0);
+    return c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122;
+  }
+  function termInText(tLower, termLower) {
+    if (!tLower || !termLower) return false;
+    let idx = tLower.indexOf(termLower);
+    while (idx !== -1) {
+      const before = idx > 0 ? tLower[idx - 1] : "";
+      const after = idx + termLower.length < tLower.length ? tLower[idx + termLower.length] : "";
+      const needB = isAsciiWordChar(termLower[0]);
+      const needA = isAsciiWordChar(termLower[termLower.length - 1]);
+      const okB = !needB || !isAsciiWordChar(before);
+      const okA = !needA || !isAsciiWordChar(after);
+      if (okB && okA) return true;
+      idx = tLower.indexOf(termLower, idx + 1);
+    }
+    return false;
+  }
+  function matchCatalog(text, catalog) {
+    const t = String(text || "").toLowerCase();
+    if (!t) return null;
+    let best = null;
+    for (let i = 0; i < catalog.length; i++) {
+      const e = catalog[i];
+      const terms = e.terms || [];
+      for (let j = 0; j < terms.length; j++) {
+        const term = String(terms[j] || "").toLowerCase();
+        if (!term) continue;
+        if (termInText(t, term)) {
+          if (!best || term.length > best.len) best = { brand: e.id, vendor: e.vendor, len: term.length };
+        }
+      }
+    }
+    return best;
+  }
+  function headingsOf(html) {
+    const out = [];
+    const s = String(html || "");
+    if (!s) return out;
+    HEADING_RE.lastIndex = 0;
+    let m;
+    while ((m = HEADING_RE.exec(s)) !== null && out.length < 6) {
+      const text = String(m[1] || "").replace(TAG_RE, " ").replace(/\s+/g, " ").trim();
+      if (text && text.length <= 120) out.push(text);
+      if (m.index > 12e4) break;
+    }
+    return out;
+  }
+  function hrefBasename(href) {
+    const s = String(href || "");
+    if (!s) return "";
+    let path = s.split("#")[0].split("?")[0];
+    path = path.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/]*/, "");
+    const segs = path.split("/");
+    for (let i = segs.length - 1; i >= 0; i--) {
+      if (segs[i]) return segs[i];
+    }
+    return "";
+  }
+  function extractBrandClaim(facts) {
+    const f = facts || {};
+    const sources = [];
+    if (f.title) sources.push({ text: f.title, weight: 4 });
+    const hs = headingsOf(f.html);
+    for (let i = 0; i < hs.length; i++) sources.push({ text: hs[i], weight: 3 });
+    const links = Array.isArray(f.links) ? f.links : [];
+    let dlLinkCount = 0;
+    for (let i = 0; i < links.length && i < 200; i++) {
+      const l = links[i] || {};
+      const text = String(l.text || "");
+      const href = String(l.href || "");
+      if (DOWNLOAD_TEXT_RE.test(text) || INSTALLER_RE.test(href)) dlLinkCount++;
+    }
+    if (dlLinkCount <= 2) {
+      for (let i = 0; i < links.length && i < 200; i++) {
+        const l = links[i] || {};
+        const text = String(l.text || "");
+        const href = String(l.href || "");
+        const isDl = DOWNLOAD_TEXT_RE.test(text) || INSTALLER_RE.test(href);
+        if (!isDl) continue;
+        if (text) sources.push({ text, weight: 2 });
+        const base = hrefBasename(href);
+        if (base) sources.push({ text: base, weight: 1 });
+      }
+    }
+    let best = null;
+    let bestScore = -1;
+    for (let i = 0; i < sources.length; i++) {
+      const s = sources[i];
+      const m = matchCatalog(s.text, BRAND_POOL_CATALOG);
+      if (!m) continue;
+      const score = s.weight * 1e3 + m.len;
+      if (score > bestScore) {
+        bestScore = score;
+        best = m;
+      }
+    }
+    return best ? { brand: best.brand, vendor: best.vendor } : null;
+  }
+  function hasDownloadEntry(links) {
+    const arr = Array.isArray(links) ? links : [];
+    for (let i = 0; i < arr.length && i < 400; i++) {
+      const l = arr[i] || {};
+      const href = String(l.href || "");
+      if (href && INSTALLER_RE.test(href)) return true;
+      if (href && DOWNLOAD_TEXT_RE.test(String(l.text || ""))) return true;
+    }
+    return false;
+  }
+  function brandLabel(id, en) {
+    for (let i = 0; i < BRAND_POOL_CATALOG.length; i++) {
+      const e = BRAND_POOL_CATALOG[i];
+      if (e.id === id) return en ? e.en || e.id : e.zh || e.id;
+    }
+    return String(id || "");
   }
 
   // src/app/content/inbox/index.js
@@ -5928,6 +7759,22 @@
         }).catch(() => {
         }));
       }
+      try {
+        const _bpClaim = hasDownloadEntry(data.links) ? extractBrandClaim({ title: data.title, html: data.html, links: data.links }) : null;
+        const _bpTier = resolveListTier(settings, location.hostname, location.href);
+        if (!_bpTier || !_bpTier.kind) {
+          jobs.push(sendMsg({
+            type: "sf-brand-pool",
+            hostname: location.hostname,
+            brand: _bpClaim ? _bpClaim.brand : "",
+            vendor: _bpClaim ? _bpClaim.vendor : ""
+          }).then((r) => {
+            if (r && r.ok) data.brandPool = r;
+          }).catch(() => {
+          }));
+        }
+      } catch (e) {
+      }
       const budget = typeof budgetMs === "number" && isFinite(budgetMs) ? Math.max(0, Math.min(4500, budgetMs)) : 4500;
       if (budget <= 0) return;
       let timer = null;
@@ -6187,6 +8034,9 @@
       hostname: function() {
         return location.hostname;
       },
+      pageUrl: function() {
+        return location.href;
+      },
       // 两个只读开关量，调用时求值
       isBlocked: function() {
         return unblocked;
@@ -6243,6 +8093,67 @@
         if (sum) data.entryAudit = sum;
       } catch (e) {
       }
+    }
+    function serpClassify(info) {
+      const host = String(info && info.host || "");
+      let tier = { kind: "", key: "" };
+      try {
+        tier = resolveListTier(info.settings, host, info.href) || tier;
+      } catch (e) {
+      }
+      let spoof = null;
+      let claim = null;
+      if (tier.kind !== "bad" && tier.kind !== "white" && tier.kind !== "exc") {
+        try {
+          spoof = SF && typeof SF.serpHostSpoof === "function" ? SF.serpHostSpoof(host) : null;
+        } catch (e) {
+          spoof = null;
+        }
+        if (!spoof) {
+          try {
+            claim = SF && typeof SF.serpClaimMismatch === "function" ? SF.serpClaimMismatch(host, info.title || "") : null;
+          } catch (e) {
+            claim = null;
+          }
+        }
+      }
+      return classifyBadge({ tierKind: tier.kind, tierKey: tier.key, spoof, claim });
+    }
+    const SERP_LABELS = createSerpLabels({
+      doc: document,
+      win: window,
+      loc: location,
+      MutationObserver,
+      t: SFBI,
+      isSfUiElement,
+      fetchFn: function(url, opts) {
+        return fetch(url, opts);
+      },
+      crypto: typeof crypto !== "undefined" ? crypto : null,
+      TextEncoder: typeof TextEncoder !== "undefined" ? TextEncoder : null,
+      AbortController: typeof AbortController !== "undefined" ? AbortController : null,
+      runtime,
+      classify: serpClassify,
+      lookupAge: function(host) {
+        return sendMsg({ type: "sf-domain-age", hostname: host });
+      },
+      lookupIcp: function(host) {
+        return sendMsg({ type: "sf-icp-verify", hostname: host });
+      },
+      regDomain: function(host) {
+        return registrableDomain(host);
+      },
+      setTimeout: PORT_TIMEOUT,
+      clearTimeout: PORT_CLEAR_TIMEOUT,
+      now: function() {
+        return Date.now();
+      }
+    });
+    function installSerpLabels() {
+      SERP_LABELS.install();
+    }
+    function attachSerpLabels(settings) {
+      SERP_LABELS.activate(settings);
     }
     function probeHiddenDownloadResolvers() {
       return PROBE.run();
@@ -6643,7 +8554,7 @@
     function recordBlockedDownload(host, url) {
       try {
         if (runtime && runtime.sendMessage)
-          runtime.sendMessage({ type: "sf-record-blocked-download", host, url: url || "" });
+          runtime.sendMessage({ type: "sf-record-blocked-download", host, url: url || "", pageUrl: location.href });
       } catch (e) {
       }
     }
@@ -6941,6 +8852,62 @@
             });
           }
         }
+        const _bp = data && data.brandPool;
+        if (_bp && _bp.ok && (_bp.pool || _bp.cloudGray)) {
+          const _bpVendors = Array.isArray(_bp.vendors) ? _bp.vendors.slice(0, 8) : [];
+          const _bpBrands = Array.isArray(_bp.brands) ? _bp.brands.slice(0, 8) : [];
+          const _bpCloud = !!_bp.cloudGray;
+          const _bpVer = String(_bp.grayVersion || "");
+          result.brandPool = { pool: true, localPool: !!_bp.pool, cloud: _bpCloud, vendors: _bpVendors, brands: _bpBrands, grayVersion: _bpVer };
+          const _bpZh = _bpBrands.map((id) => brandLabel(id, false)).join("、");
+          const _bpEn = _bpBrands.map((id) => brandLabel(id, true)).join(", ");
+          let _bpW = 0;
+          if (result.level === "safe") {
+            const _bpWarn = SF.thresholds ? SF.thresholds(settings.sensitivity).warn : 40;
+            const _bpOld = typeof result.score === "number" && isFinite(result.score) ? result.score : 0;
+            _bpW = Math.max(0, _bpWarn - _bpOld);
+            result.score = _bpWarn;
+            result.level = "warn";
+            result.detected = true;
+          }
+          if (_bpCloud) {
+            pushReason(result, {
+              label: SF.pick("云端灰名单：模板站 / 流量池", "Cloud gray list: template site / traffic pool"),
+              detail: SF.pick(
+                "该主机已被云端灰名单标记为模板站 / 流量池（名单版本 " + (_bpVer || "未知") + "）：同一主机用模板为多个互不相关的品牌提供下载页，下载按钮可能指向第三方下载器或软件市场。",
+                "This host is listed in the cloud gray list as a template site / traffic pool (list version " + (_bpVer || "unknown") + "): the same host uses templates to offer download pages for several unrelated brands, and download buttons may lead to third-party downloaders or software markets."
+              ),
+              weight: _bpW
+            });
+          } else {
+            pushReason(result, {
+              label: SF.pick("疑似模板站 / 流量池（灰名单）", "Suspected template site / traffic pool (gray list)"),
+              detail: SF.pick(
+                "同一主机近期通过不同页面分发多个互不相关的品牌软件（" + _bpZh + "），且存在下载入口；较可能是按关键词批量换皮的模板站 / 第三方软件市场，而非其中任一品牌的官方下载页。",
+                "This host has recently distributed several unrelated brands (" + _bpEn + ") across different pages, with download links present; it is likely a keyword-templated site / third-party software market rather than the official download page of any one brand."
+              ),
+              weight: _bpW
+            });
+          }
+        }
+        if (_bp && _bp.ok && Array.isArray(_bp.brands) && _bp.brands.length) {
+          const _ea = data.entryAudit || {};
+          result.templateReport = {
+            host: location.hostname,
+            landing: String(location.pathname || "/").slice(0, 120),
+            brands: _bp.brands.slice(0, 8),
+            vendors: (_bp.vendors || []).slice(0, 8),
+            pool: !!(_bp.pool || _bp.cloudGray),
+            cloudGray: !!_bp.cloudGray,
+            grayVersion: String(_bp.grayVersion || ""),
+            entryAudit: {
+              total: _ea.total || 0,
+              wrapper: _ea.wrapper || 0,
+              fake: _ea.fake || 0,
+              direct: _ea.direct || 0
+            }
+          };
+        }
         recomputeLevel(result, settings.sensitivity);
         if (chained && result.level !== "danger") {
           const hasDownloadSignal = result.features.execDownload || result.features.cloudDiskDist || result.features.fakeOfficial || result.features.domainImpersonation;
@@ -7062,6 +9029,7 @@
       }
       const settings = await getSettings();
       if (_gen !== runGen) return;
+      attachSerpLabels(settings);
       currentFontMode = settings.fontMode || "system";
       currentScale = typeof settings.fontScale === "number" ? settings.fontScale : 1;
       if (currentFontMode === "smiley") currentScale *= 1.1;
@@ -7581,6 +9549,7 @@
     installInbox();
     installHardGuards();
     installEntryAudit();
+    installSerpLabels();
     installDownloadHrefWatch();
     try {
       RUNTIME_PROBE.install();

@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/iocs.js（+ src/data/**、src/domain/lists/{builtin-catalog,correct-site,link-classify}）
  *    构建：node build/build.mjs
- *    版本：3.23.16
+ *    版本：3.24.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleIocs = (() => {
@@ -341,6 +341,32 @@ var SFBundleIocs = (() => {
     //   只放用户明确要求放行的站点，且必须是该站点真实持有者/使用者提出的。
     ["用户指定信任", [
       ["个人站点", "example.com", " 用户指定（示例域名）"]
+    ]],
+    // ========== 外部名单参考（YKY「银狐猎手 · Silver Fox Guard」，2026-12-25 去重补录）==========
+    // 来源：第三方扩展 YKY 银狐猎手的 data/allowlist.json（920 条）与本项目 WHITELIST_CATALOG /
+    //   CORRECT_SITE_CATALOG 逐域比对去重后，补入 467 个「品牌官网 / 机构 / 政府」主域
+    //   （另有 huawei.cn / teamviewer.cn 两个候选经复核与既有测试口径冲突，未纳入）。
+    // 明确**不纳入**的类别（仍走正常检测）：
+    //   · 开放 UGC / 用户内容平台：facebook.com / instagram.com / x.com / reddit.com / wikipedia.org /
+    //     twitch.tv / vimeo.com / pixiv.net / quora.com / discord.gg / craigslist.org / itch.io …
+    //     （子域与页面内容由用户创建，整站免检等于给钓鱼内容开白名单；目前靠品牌仿冒规则照常拦截）
+    //   · 共享托管 / CDN / 用户内容域：googleusercontent.com / amazonaws.com / azure.net /
+    //     sharepoint.com（365 租户）/ onmicrosoft.com / alicdn.com / bdstatic.com / hdslb.com /
+    //     fbcdn.net / licdn.com / steamusercontent.com / oaistatic.com / icloud-content.com …
+    //   · 统计、广告与短链：google-analytics.com / googletagmanager.com / doubleclick.net /
+    //     amazon-adsystem.com / amzn.to / goo.gl / apple.co / b23.tv / t.cn / xhslink.com / youtu.be …
+    //   · 归属不明或非官方域：mi-fone.com / iscorp.com / telegram.im / paypal.me（个人收款页）/
+    //     krita.com / blender.com / audacity.org / godotengine.com / rockstarin.com …
+    // 派生词护栏：新增白名单会自动派生成仿冒品牌词；为避免「普通单词当品牌」误伤，本次把
+    //   archive / booking / calculator / character / chess / clever / focus / goal / jalan /
+    //   kicker / marca / nature / otto / poste / reaper / spiegel / telegraph / terra / typing /
+    //   weather / wise / globo / bild / actu 同时写进 BRAND_GENERIC_WORDS（只豁免品牌词身份，白名单照常生效）。
+    ["外部名单参考（YKY 2026-12-25 去重）", [
+      ["A–C 字母区", "126.net 1mg.com 24h.com.vn 3bmeteo.com 7zip.org aajtak.in abchina.com.cn ableton.com accuweather.com actu.fr ad.nl adobe.cn adobe.com.cn adobedownloads.com adobelogin.com afribaba.com aftonbladet.se agoda.com akeo.ie aliexpress.com allegro.pl amazon.ae amazon.ca amazon.co.jp amazon.co.uk amazon.co.za amazon.com.au amazon.com.br amazon.com.mx amazon.com.tr amazon.de amazon.es amazon.fr amazon.ie amazon.in amazon.it amazon.nl amazon.pl amazon.sa amazon.se ameba.jp ancestry.com aparat.com appier.net apple.news archive.org argos.co.uk arknights.com arknights.jp as.com aseprite.com aseprite.org auone.jp baidubce.com baidupan.com bandicam.com bbc.co.uk bbc.com beian.gov.cn bestbuy.com bethesda.com bethesda.net bfmtv.com biblegateway.com bild.de biligame.com binance.com binance.us bing.net blackmagicdesign.com blender3d.com blic.rs blizzard.cn blooket.com bluearchive.jp bol.com booking.com bookmyshow.com bt.dk calculator.net camtasia.com canva.cn canva.com capcom.co.jp capcom.com carsensor.net ccb.com.cn cdiscount.com cdprojekt.com cdprojektred.com character.ai cheatengine.org chess.com chinatax.gov.cn", ""],
+      ["D–G 字母区", "cisco.com clarin.com classlink.com claude.com clever.com clip-studio.com clipstudio.net cmbc.com cnbc.com cnn.com cockos.com coinbase.com corel.com coreldraw.com corriere.it costco.com coupang.com cricbuzz.com cricinfo.com cronista.com crystalmark.com dafont.com dagbladet.no daum.net dcinside.com deepseek.ai digikala.com dingtalk.cn discordapp.com discordstatus.com diskanalyzer.com disneyplus.com docomo.ne.jp douyinpay.com drom.ru ebay.co.uk ebay.com ebay.de ebay.it ecosia.org eggyparty.com ekstrabladet.dk elconfidencial.com eldenring.com elpais.com eltiempo.es espn.com espncricinfo.com etsy.com expressen.se f5.com fast.com feishu.com feishu.net figma.com filmweb.pl finalfantasyxiv.com finalshell.com finalwire.com finn.no flashscore.com flightradar24.com flipkart.com flstudio.com focus.de formatfactory.org fortnite.com fortnite.gg foxnews.com fraps.com fromsoftware.com fromsoftware.jp ft.com gazzetta.it geeks3d.com geeks3d.fr geforce.com getpaint.net getsharex.com gifshow.com gimp.org girlsfrontline.com gismeteo.ru globo.com goal.com godotengine.org goo-net.com goo.ne.jp google.at google.be google.ca google.ch google.co.id google.co.il", ""],
+      ["H–M 字母区", "google.co.in google.co.jp google.co.uk google.com.au google.com.br google.com.mx google.com.tw google.de google.dev google.es google.fr google.it google.nl google.pl gov.br gov.in gov.tr gov.uk gray-ravens.com gsmarena.com haberler.com harmonyos.com hepsiburada.com hex-rays.com hexrays.com hicloud.com hikvision.com hln.be hltv.org homedepot.com honorofkings.com hostbuf.com hotpepper.jp hubspot.com hulu.com hypergryph.com icbc.com icloud.com id.me idealista.com idealista.it identityv.com ilfattoquotidiano.it ilmeteo.it ilovepdf.com iltalehti.fi image-line.com imdb.com immobiliare.it index.hr indiatimes.com infobae.com inkscape.org inps.it inven.co.kr itmedia.co.jp itunes.com ixl.com jagran.com jalan.net java.net jdh.com jingxi.com jumia.com jusbrasil.com.br jutarnji.hr jw.org kakao.com kicker.de kingdee.com kohls.com konami.net krita.org kurogames.com lanacion.com.ar lemonde.fr lequipe.fr leroymerlin.fr lichess.org lilith.com livedoor.com livescore.com logi.com lowes.com mail.ru makemytrip.com marca.com maxon.net mdpi.com medibang.com medibangpaint.com meesho.com meituan.net", ""],
+      ["N–R 字母区", "merriam-webster.com microsoftstore.com minecraft.cn minecraft.com mit.edu miui.com mlb.com mobatek.net moneycontrol.com moonshot.ai movavi.com mozilla.com mozilla.net mpv-player.org mpv.io mundodeportivo.com mydrivers.com myntra.com n-tv.de namecheap.com narakabladepoint.com nature.com naver.com navitime.co.jp netease.im netflix.com netflix.net netsarang.com nexon.com nih.gov nikkansports.com nikkei.com nintendo.cn nintendo.co.jp notion.com notion.so novinky.cz nu.nl nutstore.net nytimes.com obsidian.md office.net ok.ru okdiario.com ollydbg.de onet.pl onmyoji.com oppo.com oracle.com.cn oricon.co.jp otto.de ouest-france.fr ozon.ru pab.com.cn paradoxinteractive.com paradoxplaza.com paramountplus.com paypal.com paypal.com.cn pcfreetime.com piriform.com plesk.com poste.it primevideo.com procreate.art procreate.com programme-tv.net protothema.gr psbc.com pubgmobile.com qcloud.com quizlet.com qwen.ai radeon.com rakuten.co.jp rakuten.com reaper.fm redfin.com repubblica.it rightmove.co.uk riseofkingdoms.com roblox.com rockstargames.com sandboxie-plus.com sandboxie.com seasungames.com seznam.cz sharex.com shein.com shopee.co.id shopee.com.br shopify.com siliconflow.cn sina.cn", ""],
+      ["S–Z 字母区", "sketchup.com sm.cn snipaste.com sofascore.com sogou.cn sozcu.com.tr speedtest.net spiegel.de spotify.com square-enix.com squareenix.com starfall.com statista.com steelseries.com substance3d.com sunborngame.com suumo.jp sysinternals.com systeminformer.com t-online.de tabelog.com tbs.co.jp techsmith.com telegraf.rs telegraph.co.uk tenki.jp terra.com.br testbook.com theguardian.com tonec.com trendyol.com trimble.com typing.com typora.com typora.io ubi.com unity.cn unity.com unity3d.com unrealengine.com uol.com.br ups.com usps.com valorant.com valvesoftware.com veracrypt.com veracrypt.fr vg.no vinted.fr vivo.com vk.ru vlc.de vmall.com vnexpress.net volces.com weather.com weathernews.jp weixin.com whatsapp.com whatsapp.net windows.com windowsupdate.com winhex.com wise.com withgoogle.com wondershare.cn wondershare.com work.ua wp.pl wpscdn.cn wpsshop.cn wutheringwaves.com x-ways.net xdown.cn xfyun.com xiaohuanxiong.com xoyo.com xshell.com xunlei.cn ya.ru yangkeduo.com yiyaojd.com yonyou.com youdao.cn yuanshen.com zbrush.com zearn.org zedge.net zendesk.com zillow.com zoom.cn zozo.jp", ""]
     ]]
     // ========== 与「访问正确的页面」官网表（CORRECT_SITE_CATALOG）的合并（2026-11-21）==========
     // 背景：两张表长期各自维护，官网表 20 个大类、1115 个主机名级站点，白名单却只覆盖其中一部分，
@@ -2080,7 +2106,11 @@ var SFBundleIocs = (() => {
     ["恶意投递站", [
       ["仿冒下载站", "chrome-china.net appsl-360.com app-360weishi.com.cn deepvseek.com.cn qissmusic.com.cn ggfanyi.com", "仿 Chrome / 仿 360 / 仿 DeepSeek / 仿音乐平台 / 仿谷歌翻译"],
       ["载荷 CDN", "coreapps.cc oentvu8xii.com", "跳转分发 .zip 木马安装包 / 下载中转页"],
-      ["APT-Q-27 C2", "jackadmin1.cn jackadmin2.cn jackadmin3.cn jackadmin4.cn jackadmin5.cn jackbank1.cn jackbank2.cn jackbank3.cn jackbank4.cn jackbank5.cn", "银行木马 C2 面板 / 欺诈页"]
+      ["APT-Q-27 C2", "jackadmin1.cn jackadmin2.cn jackadmin3.cn jackadmin4.cn jackadmin5.cn jackbank1.cn jackbank2.cn jackbank3.cn jackbank4.cn jackbank5.cn", "银行木马 C2 面板 / 欺诈页"],
+      // 2026-12-25：来源 YKY「银狐猎手」data/blocklist.json（10 条），与内置/云端黑名单逐条比对去重后补入 9 个
+      //   （`*.cdn-deepseek.com.cn` 与其主域合并为一条 `cdn-deepseek.com.cn`，子域由后缀匹配覆盖）。
+      //   情报来源为第三方，均为「仿冒知名服务」形态，录入前已核对与现有白名单 / 云端例外无冲突。
+      ["仿冒常用服务（YKY 情报）", "cdn-deepseek.com.cn weixin-qq.com weixinqq.com dingtalk-login.com feishu-login.top todesk-download.xyz microsoft-update.top office365-verify.click tax-china.top", "仿冒 DeepSeek / 微信 / 钉钉 / 飞书 / ToDesk / 微软更新 / Office 365 / 税务"]
     ]],
     ["钓鱼与恶意 AI 站", [
       ["仿冒 B 站", "net-bcutbilibili.com.cn", ""],
@@ -3802,7 +3832,33 @@ var SFBundleIocs = (() => {
     // 2026-12-24：新并入官方域后，避免 line / messenger / proton 被自动派生为仿冒词造成误报
     "line",
     "messenger",
-    "proton"
+    "proton",
+    // 2026-12-25：YKY「银狐猎手」allowlist 去重补录官方域后，自动派生的仿冒词里混入的普通英文/西语单词。
+    //   只豁免「品牌词」身份（不参与域名仿冒判定），对应域名仍留在白名单里整站免检。
+    "actu",
+    "archive",
+    "bild",
+    "booking",
+    "calculator",
+    "character",
+    "chess",
+    "clever",
+    "focus",
+    "globo",
+    "goal",
+    "jalan",
+    "kicker",
+    "marca",
+    "nature",
+    "otto",
+    "poste",
+    "reaper",
+    "spiegel",
+    "telegraph",
+    "terra",
+    "typing",
+    "weather",
+    "wise"
   ];
   var FRIENDLY_LINK_BRANDS = [
     "baidu",

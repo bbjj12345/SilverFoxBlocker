@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/analyzer.js（+ src/domain/{lists,engine}、src/kernel、src/i18n/legacy-sfdt）
  *    构建：node build/build.mjs
- *    版本：3.23.16
+ *    版本：3.24.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundle = (() => {
@@ -1498,6 +1498,10 @@ var SFBundle = (() => {
 
   // src/data/link-anchors.js
   var FRIENDLY_MARKERS = ["友情链接", "合作伙伴", "相关网站", "推荐网站", "互换链接", "友链"];
+
+  // src/data/serp-labels-config.js
+  var SERP_BADGE_CLAIM_OFFICIAL_RE_SRC = "官方网站|官网|官方平台|官方网址|官方入口|唯一官网|官方正版|official\\s+(?:website|site|page)";
+  var SERP_BADGE_CLAIM_SKIP_RE_SRC = "下载|软件园|软件站|下载站|安装包|绿色版|破解版|汉化版|download";
 
   // src/data/wrapper-terms.js
   var WRAPPER_PREREQ_RE_SRC = "(?:需要?|须|请)?(?:先|首先|提前)安装[^。；;，,]{0,40}?(?:软件市场|软件管家|软件中心|软件商店|软件库|应用商店|应用市场|应用中心|下载器|安装器|安装助手|下载助手|装机助手|装机工具|一键装机|工具箱|软件盒子|应用盒子|安装盒子)";
@@ -3077,6 +3081,81 @@ var SFBundle = (() => {
       matchType: v.matchType,
       detail: v.detail
     };
+  }
+  var _SERP_CLAIM_OFFICIAL_RE = new RegExp(SERP_BADGE_CLAIM_OFFICIAL_RE_SRC, "i");
+  var _SERP_CLAIM_SKIP_RE = new RegExp(SERP_BADGE_CLAIM_SKIP_RE_SRC, "i");
+  function serpHostSpoof(hostname) {
+    const h = String(hostname || "").toLowerCase().replace(WWW_RE, "");
+    if (!h || h.indexOf(".") === -1) return null;
+    let sig = null;
+    try {
+      sig = getBrandSignal({ hostname: h, title: "", icp: {}, html: "", links: [] });
+    } catch (e) {
+      return null;
+    }
+    if (!sig || !sig.brand) return null;
+    const strong = !!sig.strong || typeof sig.weight === "number" && sig.weight >= 45;
+    if (!strong) return null;
+    return { brand: String(sig.brand), matchType: String(sig.matchType || ""), weight: typeof sig.weight === "number" ? sig.weight : 0 };
+  }
+  function _serpTermInTitle(titleLower, termLower) {
+    if (!titleLower || !termLower) return false;
+    const ascii = /^[\x21-\x7e]+$/.test(termLower);
+    if (!ascii) return titleLower.indexOf(termLower) !== -1;
+    const isWord = function(c) {
+      if (!c) return false;
+      const code = c.charCodeAt(0);
+      return code >= 97 && code <= 122 || code >= 48 && code <= 57;
+    };
+    let from = 0;
+    while (true) {
+      const i = titleLower.indexOf(termLower, from);
+      if (i === -1) return false;
+      const b = i > 0 ? titleLower.charAt(i - 1) : "";
+      const a = titleLower.charAt(i + termLower.length);
+      if (!isWord(b) && !isWord(a)) return true;
+      from = i + 1;
+    }
+  }
+  function _hostCoveredByEntry(host, e) {
+    if (!e) return false;
+    const sites = Array.isArray(e.sites) && e.sites.length ? e.sites : _oneSite(e.domain);
+    for (let i = 0; i < sites.length; i++) {
+      const sh = String(sites[i] && sites[i].host || "").toLowerCase();
+      if (!sh) continue;
+      if (host === sh || host.endsWith("." + sh)) return true;
+    }
+    return false;
+  }
+  function serpClaimMismatch(hostname, title) {
+    const h = String(hostname || "").toLowerCase().replace(WWW_RE, "");
+    const t = String(title || "").trim().toLowerCase();
+    if (!h || h.indexOf(".") === -1 || !t) return null;
+    if (!_SERP_CLAIM_OFFICIAL_RE.test(t) || _SERP_CLAIM_SKIP_RE.test(t)) return null;
+    if (isTrustedPlatform(h) || isOfficialDomain(h)) return null;
+    const tables = _correctTables();
+    let best = null;
+    for (let i = 0; i < tables.brands.length; i++) {
+      const rawKey = tables.brands[i];
+      const key = String(rawKey || "").toLowerCase();
+      if (!key) continue;
+      const e2 = tables.map.get(rawKey);
+      if (!e2 || !e2.domain && !(e2.sites && e2.sites.length)) continue;
+      let hit = "";
+      if (_serpTermInTitle(t, key)) hit = key;
+      if (!hit) {
+        const prod = String(e2.product || "").toLowerCase();
+        if (prod.length >= 2 && _serpTermInTitle(t, prod)) hit = prod;
+      }
+      if (!hit) continue;
+      if (!best || hit.length > best.len) best = { brand: key, len: hit.length, entry: e2 };
+    }
+    if (!best) return null;
+    if (_hostCoveredByEntry(h, best.entry)) return null;
+    const e = best.entry;
+    const sites = Array.isArray(e.sites) && e.sites.length ? e.sites : _oneSite(e.domain);
+    const officialHost = String(e.domain || sites[0] && sites[0].host || "");
+    return { brand: best.brand, officialDomain: officialHost, product: String(e.product || "") };
   }
   function detSpoof(data) {
     const h = (data.hostname || "").toLowerCase().replace(/^www\./, "");
@@ -5787,6 +5866,9 @@ var SFBundle = (() => {
     isTrustedPlatform,
     detectSpoof: detectSpoofRendered,
     isBrandClaimHost,
+    // 2026-12-25：搜索结果页徽章的只读主机事实（L2 强仿冒 / L3 标题声称官网但非官方域）
+    serpHostSpoof,
+    serpClaimMismatch,
     // 2026-12-24：合作者官网名单（本地快照 / FoxAPI）的三闸裁决与作用域/时效工具（纯函数）
     partnerHostKey,
     partnerScopeAllows,
