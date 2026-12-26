@@ -90,6 +90,8 @@ const ALARM_NAMES = {
   pdDaily: 'sfPhishDestroyDaily',  pdManual: 'sfPhishDestroyManual',
   hgDaily: 'sfHaGeZiDaily',        hgManual: 'sfHaGeZiManual',
   adlDaily: 'sfAdlDaily',          adlManualPrefix: 'sfAdlManual_',
+  // 2026-12-25：合作者官网名单（每日检查一次，内部按 15 天周期才真正抓取；手动强制）
+  psDaily: 'sfPartnerSnapshotDaily', psManual: 'sfPartnerSnapshotManual',
   // 2026-12-14：暂停待确认的 30 秒期限（一次性闹钟；页面没了也要有人收尾）
   dlHold: 'sfDlHoldExpire'
 };
@@ -955,8 +957,10 @@ function foxApiLookup(host) { return FOX_API.lookup(host); }
 // ===== 2026-12-24：合作者官网名单的本地快照（FoxAPI 的离线替身 / 回退）=====
 // 开关仍走 FoxAPI 那一项（总开关 + FoxAPI 子开关）；API 未配 Key / 超时 / 限流 / 鉴权失败时
 //   退回随包快照 partner/official-domains.json（懒加载，首次查询才解析成 Set）。
-// 更新框架：storage.local 的已验证缓存优先于随包快照；refresh() 从 env.remoteUrls 拉新
-//   （当前为空 = 镜像端点未部署，只有随扩展版本更新的通道）。本区块只是端口装配。
+// 更新框架：storage.local 的已验证缓存优先于随包快照；refresh() 从 env.remoteUrls 拉新。
+//   2026-12-25 起：remoteUrls 指向合作者官网名单 JSON（PARTNER_UPDATE.url），后台每日检查、
+//   满 15 天才真正抓取；设置页「立即更新」强制抓取（复用社区名单的 alarm + 推送逻辑）。
+//   更新元数据另存 sfPartnerOfficialMeta（小对象，供设置页状态行与周期/冷却判断）。
 const PARTNER_OFFICIAL = BG.INTEL.createPartnerOfficial({
   /* 同样包一层：测试先跑完装配再换全局桩 */
   loadText: function (url) {
@@ -996,9 +1000,30 @@ const PARTNER_OFFICIAL = BG.INTEL.createPartnerOfficial({
       } catch (e) { resolve(); }
     });
   },
+  readMeta: function () {
+    return new Promise(function (resolve) {
+      try {
+        PF.storage.local.get({ sfPartnerOfficialMeta: null }, function (o) {
+          void PF.runtime.lastError;
+          resolve(o && o.sfPartnerOfficialMeta);
+        });
+      } catch (e) { resolve(null); }
+    });
+  },
+  writeMeta: function (meta) {
+    return new Promise(function (resolve) {
+      try {
+        PF.storage.local.set({ sfPartnerOfficialMeta: meta }, function () {
+          void PF.runtime.lastError; resolve();
+        });
+      } catch (e) { resolve(); }
+    });
+  },
+  getSettings: function () { return getSettings(); },
+  t: function (zh, en) { return sfErrText(zh, en); },
   now: function () { return Date.now(); },
-  remoteUrls: [],                    // 镜像端点部署后填入；空数组 = 仅随包快照
-  timeout: 8000
+  remoteUrls: [BG.INTEL.PARTNER_UPDATE.url],
+  timeout: BG.INTEL.PARTNER_UPDATE.timeoutMs
 });
 function foxApiLookupWithFallback(host) {
   // 两条独立开关：① 本地官网快照（partnerSnapshot.enabled，默认开）；② 威胁情报总开关 + FoxAPI 子开关。
@@ -1019,6 +1044,23 @@ function foxApiLookupWithFallback(host) {
     });
   });
 }
+
+// 2026-12-25：合作者官网名单更新（复用社区名单编排：每日 alarm 检查 + 手动 alarm 强制 + 单向推送）。
+//   自动更新只在「确实抓取成功 / 失败」时推送；周期未到的 routine skipped 不推送，
+//   免得把设置页状态行的「上次更新时间」覆盖成「更新跳过」。手动强制的结果（含跳过/失败）一律推送。
+async function partnerOfficialTick(force) {
+  let r;
+  try {
+    r = await PARTNER_OFFICIAL.update(force === true);
+  } catch (e) {
+    r = { ok: false, error: String((e && e.message) || e), manual: force === true };
+  }
+  if (force === true || !r || !r.skipped) {
+    sfBroadcast({ type: 'sf-partner-updated', result: r });
+  }
+  return r;
+}
+function maybeUpdatePartnerOfficial(force) { return partnerOfficialTick(force); }
 
 // 5.12：情报查询结果的缓存搬到 src/app/intel/result-cache.js
 //   （容器与 TTL 都不再留在本文件；handler 只问「有没有新鲜的」）。
@@ -1119,6 +1161,7 @@ ALARM_SCHED.ensurePeriodic(ALARM_NAMES.opDaily, 1440);
 ALARM_SCHED.ensurePeriodic(ALARM_NAMES.pdDaily, 1440);
 ALARM_SCHED.ensurePeriodic(ALARM_NAMES.hgDaily, 1440);
 ALARM_SCHED.ensurePeriodic(ALARM_NAMES.adlDaily, 1440);
+ALARM_SCHED.ensurePeriodic(ALARM_NAMES.psDaily, 1440);
 try {
   ALARM_REG.define(ALARM_NAMES.opDaily, function () {
     return intelDailyTick('openphish', function (s) { return !!(s && s.openphish && s.openphish.enabled); });
@@ -1149,6 +1192,9 @@ try {
     if (!INTEL.has(id)) { sfBroadcast({ type: 'sf-adlist-updated', id: id, result: { ok: false, skipped: true } }); return; }
     return intelTick(id, true);
   });
+  /* 2026-12-25：合作者官网名单 —— 每日检查（update(false) 内部按 15 天周期与 30 分钟失败冷却） */
+  ALARM_REG.define(ALARM_NAMES.psDaily, function () { return partnerOfficialTick(false); });
+  ALARM_REG.define(ALARM_NAMES.psManual, function () { return partnerOfficialTick(true); });
 } catch (e) {}
 
 
@@ -1514,6 +1560,10 @@ PF.runtime.onInstalled.addListener(function (details) {
     if (hg.enabled) { loadHaGeZiFilter().catch(function () {}); maybeUpdateHaGeZi(false); }
     if (s && s.badware && s.badware.enabled) { loadAdl('badware').catch(function () {}); maybeUpdateAdl('badware', false); }
     if (s && s.dsam && s.dsam.enabled) { loadAdl('dsam').catch(function () {}); maybeUpdateAdl('dsam', false); }
+  }).catch(function () {});
+  // 2026-12-25：合作者官网名单（默认开启）—— 安装/升级/重载时若已到期（15 天）就补跑一次自动更新
+  getSettings().then(function (s) {
+    if (s && s.partnerSnapshot && s.partnerSnapshot.enabled !== false) maybeUpdatePartnerOfficial(false);
   }).catch(function () {});
   // OOBE 首次引导向导已移除：安装/升级不再弹出初始化设置页
   if (details.reason === 'update') {
@@ -2497,6 +2547,9 @@ if (PF.runtime && PF.runtime.onInstalled) {
     if (d && (d.reason === 'install' || d.reason === 'update')) sfAutoCatchUp('安装/更新');
   });
 }
+// ★ 2026-12-26：worker 每次启动（含扩展页「重新加载」不触发 onInstalled 的情况）也检查一次；
+//   云端名单同步缺 excNorm 标记时会绕过 24h due 闸门补跑一次（已有标记只读一次 meta，不联网）。
+try { sfAutoCloudSyncOnce(false); } catch (e) {}
 
 // 点通知主体 / 按钮 → 打开设置页「关于」（高亮版本行）
 // 5.4：路由规则在文件顶部的 NOTIFY_ROUTER 里注册（onClicked / onButton 各一条，
@@ -2546,6 +2599,7 @@ const _returnClose = BG.TABRETURN.createCloseReturn({
 
 // 「立即更新」→ 一次性 alarm 的映射。alarm 名是编排层的知识：handler 只给名单 id。
 function _fireManualAlarm(sourceId) {
+  if (sourceId === 'partner') return ALARM_SCHED.fireOnce(ALARM_NAMES.psManual, 200);
   if (sourceId === 'openphish') return ALARM_SCHED.fireOnce(ALARM_NAMES.opManual, 200);
   if (sourceId === 'phishdestroy') return ALARM_SCHED.fireOnce(ALARM_NAMES.pdManual, 200);
   if (sourceId === 'hagezi') return ALARM_SCHED.fireOnce(ALARM_NAMES.hgManual, 200);
@@ -2587,7 +2641,11 @@ MSG_ROUTER.register(MSG.BY_HANDLER['intel'], BG.HANDLERS.createIntelHandler({
   looksEncrypted: (typeof sfLooksEncrypted === 'function') ? sfLooksEncrypted : null,
   decryptKey: (typeof sfDecryptKey === 'function') ? sfDecryptKey : null,
   resultCache: _intelResultCache,
-  foxApiLookup: function (h) { return foxApiLookupWithFallback(h); }
+  foxApiLookup: function (h) { return foxApiLookupWithFallback(h); },
+  /* 2026-12-25：合作者官网名单手动强制更新（sf-partner-update）——
+     设置页「立即更新」先写 partnerSnapshot 开关，handler 丢设置缓存后丢一次性 alarm。 */
+  invalidateSettings: function () { _settings.invalidate(); },
+  firePartnerUpdate: function () { return _fireManualAlarm('partner'); }
 }));
 
 MSG_ROUTER.register(MSG.BY_HANDLER['dl-blacklist'], BG.HANDLERS.createDlBlacklistHandler({

@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：3.24.16
+ *    版本：3.25.15
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -895,6 +895,8 @@ var SFBundleBackground = (() => {
     { type: "sf-adlist-update", dir: "in", async: true, domain: "community", handler: "community" },
     { type: "sf-adlist-check", dir: "in", async: true, domain: "community", handler: "community" },
     { type: "sf-foxapi-lookup", dir: "in", async: true, domain: "intel", handler: "intel" },
+    /* 2026-12-25：合作者官网名单手动强制更新（设置页「立即更新」；后台 200ms 后 alarm 执行） */
+    { type: "sf-partner-update", dir: "in", async: true, domain: "intel", handler: "intel" },
     /* 2026-12-24：直接下载压缩包头部探测（后台 Range 读前 512 字节，回传原始字节给内容脚本） */
     { type: "sf-archive-probe", dir: "in", async: true, domain: "download", handler: "download" },
     { type: "SF_AUTO_CHECK_NOW", dir: "in", async: true, domain: "auto-update", handler: "auto-update" },
@@ -924,7 +926,9 @@ var SFBundleBackground = (() => {
     { type: "sf-hagezi-updated", dir: "out", domain: "community" },
     { type: "sf-hagezi-progress", dir: "out", domain: "community" },
     { type: "sf-adlist-updated", dir: "out", domain: "community" },
-    { type: "sf-adlist-progress", dir: "out", domain: "community" }
+    { type: "sf-adlist-progress", dir: "out", domain: "community" },
+    /* 2026-12-25：合作者官网名单更新结果（成功 / 失败 / 跳过；手动强制结果必推） */
+    { type: "sf-partner-updated", dir: "out", domain: "intel" }
   ];
   var ALL = INBOUND.concat(OUTBOUND);
   var BY_TYPE = (function() {
@@ -1761,6 +1765,39 @@ var SFBundleBackground = (() => {
     function sameVersion(a, b) {
       return !!a && !!b && !cloudVersionOlder2(a, b) && !cloudVersionOlder2(b, a);
     }
+    function excOldNormList(list) {
+      const out = [];
+      const seen = /* @__PURE__ */ new Set();
+      const src = Array.isArray(list) ? list : [];
+      for (let i = 0; i < src.length; i++) {
+        const v = String(src[i] == null ? "" : src[i]).replace(/^www\./i, "");
+        if (!seen.has(v)) {
+          seen.add(v);
+          out.push(v);
+        }
+      }
+      return out;
+    }
+    function excOldHashOf(white) {
+      return contentSig([white.list, excOldNormList(white.exceptions), white.correct]);
+    }
+    function hasWwwException(white) {
+      const list = white && white.exceptions || [];
+      for (let i = 0; i < list.length; i++) if (/^www\./i.test(String(list[i]))) return true;
+      return false;
+    }
+    function resyncNeeded() {
+      return new Promise(function(resolve) {
+        try {
+          storage.local.get({ [CLOUD_KEYS2.meta]: {} }, function(cur) {
+            const m = cur && cur[CLOUD_KEYS2.meta] || {};
+            resolve(m.excNorm !== 2);
+          });
+        } catch (e) {
+          resolve(false);
+        }
+      });
+    }
     async function pull(type) {
       const isWhite = type === "white";
       const name = isWhite ? "白名单" : "黑名单";
@@ -1842,7 +1879,8 @@ var SFBundleBackground = (() => {
           }
           return "";
         };
-        const conflictMsg = conflict("白名单", whiteHash, prevWhiteHash, white.version, prevWhiteVer) || conflict("黑名单", blackHash, prevBlackHash, black.version, prevBlackVer);
+        const excRepairW = hasWwwException(white) && !!prevWhiteHash && excOldHashOf(white) === prevWhiteHash;
+        const conflictMsg = (excRepairW ? "" : conflict("白名单", whiteHash, prevWhiteHash, white.version, prevWhiteVer)) || conflict("黑名单", blackHash, prevBlackHash, black.version, prevBlackVer);
         if (conflictMsg) {
           warn("[SilverFoxBlocker][自动更新] " + conflictMsg);
           return { ok: false, error: conflictMsg, rejected: "conflict" };
@@ -1902,6 +1940,7 @@ var SFBundleBackground = (() => {
           hash: blackHash,
           auto: true
         };
+        meta.excNorm = 2;
         meta.dist = white.version && black.version ? white.version > black.version ? white.version : black.version : white.version || black.version || prevMeta.dist || "";
         const payload = { [CLOUD_KEYS2.meta]: meta };
         if (!sameW) payload[CLOUD_KEYS2.white] = white.list;
@@ -1922,7 +1961,7 @@ var SFBundleBackground = (() => {
     }
     async function run(force) {
       if (inFlight) return { skipped: "busy" };
-      if (!force && !await flags.due(LAST_CLOUD_KEY2, cloudPeriod)) {
+      if (!force && !await flags.due(LAST_CLOUD_KEY2, cloudPeriod) && !await resyncNeeded()) {
         return { skipped: "not-due" };
       }
       inFlight = syncInner(force);
@@ -2414,6 +2453,7 @@ var SFBundleBackground = (() => {
     ADBLOCK_LISTS: () => ADBLOCK_LISTS,
     INTEL_RESULT_TTL_MS: () => INTEL_RESULT_TTL_MS,
     OPENPHISH_FEED_SOURCES: () => OPENPHISH_FEED_SOURCES,
+    PARTNER_UPDATE: () => PARTNER_UPDATE,
     PD_FEED_SOURCES: () => PD_FEED_SOURCES,
     createAdBlockList: () => createAdBlockList,
     createFoxApi: () => createFoxApi,
@@ -2693,6 +2733,17 @@ var SFBundleBackground = (() => {
     minPositiveSources: 2
     // 双源正证：至少两项彼此独立的本地正向证据
   };
+  var PARTNER_UPDATE = {
+    url: "https://site-directory-cache.pages.dev/official-domains.json",
+    periodMs: 1296e6,
+    // 15 天（15 * 24 * 3600 * 1000）
+    retryMs: 18e5,
+    // 自动更新失败后 30 分钟内不重试（手动不受限）
+    timeoutMs: 3e4,
+    // 3.9 MB 名单，给足超时
+    maxBytes: 12582912
+    // 响应体积上限 12 MB，防止异常大包占内存
+  };
   var PARTNER_DENY_APEXES = [
     // 共享托管 / 用户内容平台
     "github.io",
@@ -2894,6 +2945,42 @@ var SFBundleBackground = (() => {
   function createPartnerOfficial(env) {
     let state = null;
     let loading = null;
+    let meta = null;
+    let updating = false;
+    function tt(zh, en) {
+      try {
+        return typeof env.t === "function" ? env.t(zh, en) : en || zh;
+      } catch (e) {
+        return en || zh;
+      }
+    }
+    function normMeta(raw) {
+      const m = raw && typeof raw === "object" ? raw : {};
+      return {
+        updated: typeof m.updated === "number" && isFinite(m.updated) ? m.updated : 0,
+        version: String(m.version || "").slice(0, 10),
+        count: typeof m.count === "number" && isFinite(m.count) ? m.count : 0,
+        error: String(m.error || ""),
+        lastAttempt: typeof m.lastAttempt === "number" && isFinite(m.lastAttempt) ? m.lastAttempt : 0
+      };
+    }
+    async function readMetaSafe() {
+      if (meta) return meta;
+      let raw = null;
+      try {
+        if (typeof env.readMeta === "function") raw = await env.readMeta();
+      } catch (e) {
+      }
+      meta = normMeta(raw);
+      return meta;
+    }
+    async function saveMeta(next) {
+      meta = normMeta(next);
+      try {
+        if (typeof env.writeMeta === "function") await env.writeMeta(meta);
+      } catch (e) {
+      }
+    }
     function parsePayload(text) {
       let j = null;
       try {
@@ -2971,12 +3058,18 @@ var SFBundleBackground = (() => {
       const urls = Array.isArray(env.remoteUrls) ? env.remoteUrls : [];
       if (!urls.length) return { ok: false, reason: "no_source" };
       const cur = await ensure();
+      const failures = [];
       for (let i = 0; i < urls.length; i++) {
+        const url = urls[i];
         try {
-          const text = await env.fetchText(urls[i], { timeout: env.timeout || 8e3 });
+          const text = await env.fetchText(url, { timeout: env.timeout || PARTNER_UPDATE.timeoutMs });
+          if (typeof text !== "string" || !text) throw new Error(tt("响应为空", "Empty response"));
+          if (PARTNER_UPDATE.maxBytes && text.length > PARTNER_UPDATE.maxBytes) {
+            throw new Error(tt("响应体积异常", "Response too large"));
+          }
           const p = parsePayload(text);
-          if (!p) continue;
-          if (cur && p.updated < cur.updated) continue;
+          if (!p) throw new Error(tt("内容不是有效的合作者名单", "Not a valid partner list"));
+          if (cur && p.updated < cur.updated) throw new Error(tt("远端版本较旧", "Remote version is older") + ": " + p.updated);
           state = Object.assign(p, { origin: "remote" });
           try {
             if (typeof env.writeCache === "function") {
@@ -2984,11 +3077,68 @@ var SFBundleBackground = (() => {
             }
           } catch (e) {
           }
-          return { ok: true, version: p.updated, count: p.domains.length };
+          return { ok: true, version: p.updated, count: p.domains.length, source: url };
         } catch (e) {
+          let host = url;
+          try {
+            host = new URL(url).host;
+          } catch (e2) {
+          }
+          failures.push(host + ": " + (e && e.message || String(e)));
         }
       }
-      return { ok: false, reason: "refresh" };
+      return {
+        ok: false,
+        reason: "refresh",
+        error: failures.join(tt("；", "; ")) || tt("全部下载源均不可达", "All sources unreachable")
+      };
+    }
+    async function update(force) {
+      const manual = force === true;
+      if (updating) return { ok: false, skipped: true, busy: true, manual };
+      updating = true;
+      try {
+        let s = null;
+        try {
+          if (typeof env.getSettings === "function") s = await env.getSettings();
+        } catch (e) {
+        }
+        const enabled = !!(s && s.partnerSnapshot && s.partnerSnapshot.enabled !== false);
+        if (!manual && !enabled) return { ok: false, skipped: true, reason: "list-off", manual: false };
+        const m = await readMetaSafe();
+        const now = env.now();
+        if (!manual) {
+          if (m.updated && now - m.updated < PARTNER_UPDATE.periodMs) {
+            return { ok: true, skipped: true, reason: "up-to-date", count: m.count || 0, version: m.version || "", manual: false };
+          }
+          if (m.lastAttempt && now - m.lastAttempt < PARTNER_UPDATE.retryMs) {
+            return { ok: false, skipped: true, reason: "retry-cooling", count: m.count || 0, manual: false };
+          }
+        }
+        const r = await refresh();
+        if (r && r.ok) {
+          await saveMeta({
+            updated: now,
+            version: r.version || "",
+            count: r.count || 0,
+            error: "",
+            lastAttempt: now
+          });
+          return {
+            ok: true,
+            skipped: false,
+            count: r.count || 0,
+            version: r.version || "",
+            source: r.source || "",
+            manual
+          };
+        }
+        const err = r && r.error ? r.error : r && r.reason === "no_source" ? tt("未配置更新源", "No update source configured") : r && r.reason || tt("全部下载源均不可达", "All sources unreachable");
+        await saveMeta(Object.assign({}, m, { error: err, lastAttempt: now }));
+        return { ok: false, error: err, manual, skipped: false };
+      } finally {
+        updating = false;
+      }
     }
     function info() {
       if (!state) return null;
@@ -3002,7 +3152,7 @@ var SFBundleBackground = (() => {
         freshness: partnerFreshness(partnerAgeDays({ updated: state.updated }, env.now()))
       };
     }
-    return { lookup, refresh, info };
+    return { lookup, refresh, update, info };
   }
 
   // src/app/intel/sources/openphish.js
@@ -7105,6 +7255,8 @@ var SFBundleBackground = (() => {
     showWarning: true,
     autoBlockDownloads: true,
     notify: true,
+    // ★ 2026-12-26：搜索结果页 L1 已知风险结果折叠（默认开；关闭后只显示徽章、不折叠）
+    serpFoldRisky: true,
     // ★ 2026-11-23：增强版「自动下载拦截」——没有用户手势却自己开始的下载，永久拦截（不限分析期）。
     //   默认开启；只在「高危文件类型 + 无近期手势 + 非可信/官方/白名单主机」时才拦，避免误伤。
     autoDownloadGuard: true,
@@ -7835,6 +7987,22 @@ var SFBundleBackground = (() => {
             }
           }
         })();
+        return true;
+      }
+      if (msg.type === "sf-partner-update") {
+        if (typeof p.invalidateSettings === "function") p.invalidateSettings();
+        if (typeof p.firePartnerUpdate !== "function") {
+          try {
+            sendResponse({ started: false, error: "unavailable" });
+          } catch (e) {
+          }
+          return true;
+        }
+        p.firePartnerUpdate();
+        try {
+          sendResponse({ started: true });
+        } catch (e) {
+        }
         return true;
       }
       return;

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "3.24.16",
+  "version": "3.25.15",
   "default_locale": "zh_CN",
   "description": "__MSG_extensionDescription__",
   "homepage_url": "https://github.com/bbjj12345/SilverFoxBlocker",
@@ -75,6 +75,7 @@
     {
       "resources": [
         "fonts/SmileySans-Oblique.woff2",
+        "icons/icon48.png",
         "sponsors.json"
       ],
       "matches": [

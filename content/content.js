@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：3.24.16
+ *    版本：3.25.15
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -3949,7 +3949,8 @@
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
     const host = normalizeHost(url.hostname);
     if (!host) return null;
-    return { url: url.href, host, path: url.pathname || "/" };
+    const rawHost = String(url.hostname || "").trim().toLowerCase().replace(/\.$/, "");
+    return { url: url.href, host, rawHost: rawHost || host, path: url.pathname || "/" };
   }
   function decodeRedirectHref(href) {
     const s = String(href || "").trim();
@@ -4025,7 +4026,8 @@
         }
         if (hrefHost && hrefHost !== pageHost && !isEngineLink) {
           if (u.protocol === "http:" || u.protocol === "https:") {
-            return { url: u.href, host: hrefHost, path: u.pathname || "/" };
+            const rawHost = String(u.hostname || "").trim().toLowerCase().replace(/\.$/, "");
+            return { url: u.href, host: hrefHost, rawHost: rawHost || hrefHost, path: u.pathname || "/" };
           }
         }
       }
@@ -4071,6 +4073,10 @@
     }
     return null;
   }
+  function shouldFoldVerdict(verdict, settings) {
+    if (settings && settings.serpFoldRisky === false) return false;
+    return !!(verdict && verdict.level === "red" && verdict.code === "blacklist");
+  }
 
   // src/app/content/serp-labels/index.js
   var L4_TIMEOUT_MS = 11e3;
@@ -4097,6 +4103,7 @@
     const isSfUiElement = typeof e.isSfUiElement === "function" ? e.isSfUiElement : function() {
       return false;
     };
+    const runtime2 = e.runtime || null;
     let installed = false;
     let observer = null;
     let scanTimer = null;
@@ -4105,6 +4112,8 @@
     let processed = /* @__PURE__ */ new WeakSet();
     let clickHooked = false;
     let panelSeq = 0;
+    let foldSeq = 0;
+    const foldIdPrefix = "sfp" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36) + "_";
     let panel = null;
     let pvEl = null;
     let msgEl = null;
@@ -4143,6 +4152,355 @@
         return false;
       }
     }
+    function foldEnabled() {
+      return !(settings && settings.serpFoldRisky === false);
+    }
+    function sourceKeyLabel(key) {
+      const k = String(key || "");
+      if (k === "builtinBlack") return t("内置黑名单", "built-in blacklist");
+      if (k === "cloudBlack" || k === "cloudBlackPath") return t("云端黑名单", "cloud blacklist");
+      if (k === "customBlack") return t("自定义黑名单", "custom blacklist");
+      return t("黑名单", "blacklist");
+    }
+    function foldBarText(info, folded) {
+      const f = info || {};
+      const host = String(f.host || "");
+      const label = sourceKeyLabel(f.verdict && f.verdict.key);
+      if (folded) {
+        return t(
+          "已折叠 1 条已知风险结果 · " + host + "（" + label + "）",
+          "Folded 1 known-risk result · " + host + " (" + label + ")"
+        );
+      }
+      return t(
+        "已展开 1 条已知风险结果 · " + host + "（" + label + "）",
+        "Expanded 1 known-risk result · " + host + " (" + label + ")"
+      );
+    }
+    function setAttrIfChanged(el, name, val) {
+      try {
+        if (el && el.getAttribute && el.getAttribute(name) !== val) el.setAttribute(name, val);
+      } catch (err) {
+      }
+    }
+    function setTextIfChanged(el, text) {
+      try {
+        if (el && el.textContent !== text) el.textContent = text;
+      } catch (err) {
+      }
+    }
+    function setClassIfChanged(el, cls, on) {
+      try {
+        if (!el || !el.classList) return;
+        const has = el.classList.contains(cls);
+        if (on && !has) el.classList.add(cls);
+        else if (!on && has) el.classList.remove(cls);
+      } catch (err) {
+      }
+    }
+    function makeFoldLogo(cls) {
+      const img = doc.createElement("img");
+      img.className = cls;
+      img.setAttribute("alt", "SilverFoxBlocker");
+      try {
+        img.setAttribute("title", t("由 SilverFoxBlocker 折叠，不是浏览器折叠", "Folded by SilverFoxBlocker, not by the browser"));
+      } catch (err) {
+      }
+      try {
+        if (runtime2 && typeof runtime2.getURL === "function") {
+          const url = runtime2.getURL("icons/icon48.png");
+          if (url) img.src = url;
+        }
+      } catch (err) {
+      }
+      return img;
+    }
+    function barInfoFromBar(bar) {
+      if (!bar || !bar.getAttribute) return null;
+      const host = String(bar.getAttribute("data-sf-serp-host") || "");
+      if (!host) return null;
+      return { host, verdict: { key: String(bar.getAttribute("data-sf-serp-key") || "") } };
+    }
+    function barTarget(bar) {
+      if (!bar || !doc) return null;
+      const id = (function() {
+        try {
+          return bar.getAttribute("data-sf-serp-fold-for") || "";
+        } catch (err) {
+          return "";
+        }
+      })();
+      try {
+        const next = bar.nextElementSibling;
+        if (next && next.nodeType === 1 && (!id || next.getAttribute("data-sf-serp-fold-id") === id)) return next;
+      } catch (err) {
+      }
+      if (!id) return null;
+      try {
+        const el = doc.querySelector('[data-sf-serp-fold-id="' + id + '"]');
+        if (el) return el;
+      } catch (err) {
+      }
+      return null;
+    }
+    function setBarState(bar, folded) {
+      if (!bar) return;
+      const container = barTarget(bar);
+      if (!container) return;
+      const info = barInfoFromBar(bar);
+      setAttrIfChanged(container, "data-sf-serp-folded", folded ? "1" : "0");
+      setClassIfChanged(container, "sf-serp-result-folded", !!folded);
+      setAttrIfChanged(bar, "data-sf-serp-fold-state", folded ? "folded" : "expanded");
+      try {
+        const txt = bar.querySelector(".sf-serp-fold-text");
+        if (txt) setTextIfChanged(txt, foldBarText(info, folded));
+        const btn = bar.querySelector("[data-sf-serp-fold-toggle]");
+        if (btn) {
+          setTextIfChanged(btn, folded ? t("展开", "Show") : t("折叠", "Fold"));
+          setAttrIfChanged(btn, "aria-expanded", folded ? "false" : "true");
+          setAttrIfChanged(btn, "title", folded ? t("展开这条结果", "Show this result") : t("重新折叠这条结果", "Fold this result again"));
+        }
+      } catch (err) {
+      }
+    }
+    function makeFoldBar(container, info, initialFolded) {
+      if (!container || !container.parentNode) return null;
+      const parent = container.parentNode;
+      const tag = parent.tagName === "UL" || parent.tagName === "OL" ? "section" : "div";
+      const bar = doc.createElement(tag);
+      bar.className = "sf-serp-fold";
+      bar.setAttribute("data-sf-ui", "1");
+      bar.setAttribute("data-sf-serp-foldbar", "1");
+      bar.setAttribute("data-sf-serp-fold-state", "folded");
+      const id = foldIdPrefix + ++foldSeq;
+      bar.setAttribute("data-sf-serp-fold-for", id);
+      bar.setAttribute("data-sf-serp-host", String(info && info.host || ""));
+      bar.setAttribute("data-sf-serp-key", String(info && info.verdict && info.verdict.key || ""));
+      setAttrIfChanged(container, "data-sf-serp-fold-id", id);
+      bar.appendChild(makeFoldLogo("sf-serp-fold-logo"));
+      const brand = doc.createElement("span");
+      brand.className = "sf-serp-fold-brand";
+      brand.textContent = "SilverFoxBlocker";
+      bar.appendChild(brand);
+      const txt = doc.createElement("span");
+      txt.className = "sf-serp-fold-text";
+      txt.textContent = foldBarText(info, true);
+      bar.appendChild(txt);
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "sf-serp-fold-btn";
+      btn.setAttribute("data-sf-serp-fold-toggle", "1");
+      btn.textContent = t("展开", "Show");
+      btn.setAttribute("aria-expanded", "false");
+      btn.setAttribute("title", t("展开这条结果", "Show this result"));
+      bar.appendChild(btn);
+      try {
+        parent.insertBefore(bar, container);
+      } catch (err) {
+        return null;
+      }
+      setBarState(bar, initialFolded !== false);
+      return bar;
+    }
+    function ensureFoldFor(container, info) {
+      if (!foldEnabled() || !shouldFoldVerdict(info && info.verdict, settings)) return null;
+      if (!container || container.nodeType !== 1) return null;
+      let bar = null;
+      let wasExpanded = false;
+      try {
+        wasExpanded = container.getAttribute("data-sf-serp-folded") === "0";
+        const id = container.getAttribute("data-sf-serp-fold-id") || "";
+        if (id) {
+          const prev = container.previousElementSibling;
+          if (prev && prev.getAttribute && prev.getAttribute("data-sf-serp-foldbar") === "1") bar = prev;
+          if (!bar) bar = doc.querySelector('[data-sf-serp-foldbar="1"][data-sf-serp-fold-for="' + id + '"]');
+        }
+      } catch (err) {
+      }
+      if (bar) return bar;
+      return makeFoldBar(container, info, !wasExpanded);
+    }
+    function hasHandledResultAncestor(el) {
+      let n = el && el.parentElement;
+      for (let i = 0; n && i < 12; i++) {
+        try {
+          if (n.getAttribute && n.getAttribute("data-sf-serp-result") === "1") return true;
+        } catch (err) {
+        }
+        n = n.parentElement;
+      }
+      return false;
+    }
+    function clearFoldUi() {
+      if (!doc || !doc.querySelectorAll) return;
+      try {
+        const bars = doc.querySelectorAll("[data-sf-serp-foldbar], [data-sf-serp-fold-summary]");
+        for (let i = 0; i < bars.length; i++) {
+          const el = bars[i];
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+        }
+      } catch (err) {
+      }
+      try {
+        const marks = doc.querySelectorAll("[data-sf-serp-folded], [data-sf-serp-fold-id]");
+        for (let i = 0; i < marks.length; i++) {
+          const el = marks[i];
+          try {
+            el.removeAttribute("data-sf-serp-folded");
+            el.removeAttribute("data-sf-serp-fold-id");
+            if (el.classList) el.classList.remove("sf-serp-result-folded");
+          } catch (err2) {
+          }
+        }
+      } catch (err) {
+      }
+    }
+    function allFoldBars() {
+      const out = [];
+      if (!doc || !doc.querySelectorAll) return out;
+      try {
+        const list = doc.querySelectorAll("[data-sf-serp-foldbar]");
+        for (let i = 0; i < list.length; i++) out.push(list[i]);
+      } catch (err) {
+      }
+      return out;
+    }
+    function createFoldSummary(tag) {
+      const el = doc.createElement(tag);
+      el.className = "sf-serp-fold-summary";
+      el.setAttribute("data-sf-ui", "1");
+      el.setAttribute("data-sf-serp-fold-summary", "1");
+      el.appendChild(makeFoldLogo("sf-serp-fold-logo"));
+      const brand = doc.createElement("span");
+      brand.className = "sf-serp-fold-brand";
+      brand.textContent = "SilverFoxBlocker";
+      el.appendChild(brand);
+      const txt = doc.createElement("span");
+      txt.className = "sf-serp-fold-text";
+      txt.setAttribute("data-sf-serp-fold-summary-text", "1");
+      el.appendChild(txt);
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "sf-serp-fold-btn";
+      btn.setAttribute("data-sf-serp-fold-all", "1");
+      el.appendChild(btn);
+      return el;
+    }
+    function syncSummary(rule) {
+      if (!doc || !doc.querySelector) return;
+      const raw = allFoldBars();
+      for (let i = 0; i < raw.length; i++) {
+        if (!barTarget(raw[i])) {
+          try {
+            if (raw[i].parentNode) raw[i].parentNode.removeChild(raw[i]);
+          } catch (err) {
+          }
+        }
+      }
+      const bars = allFoldBars();
+      let summary = null;
+      try {
+        summary = doc.querySelector("[data-sf-serp-fold-summary]");
+      } catch (err) {
+      }
+      if (!bars.length) {
+        if (summary && summary.parentNode) {
+          try {
+            summary.parentNode.removeChild(summary);
+          } catch (err2) {
+          }
+        }
+        return;
+      }
+      let foldedCount = 0;
+      for (let i = 0; i < bars.length; i++) {
+        const tgt = barTarget(bars[i]);
+        if (tgt && tgt.getAttribute("data-sf-serp-folded") === "1") foldedCount++;
+      }
+      let top = null;
+      if (rule && rule.results) {
+        try {
+          top = doc.querySelector(rule.results);
+        } catch (err) {
+        }
+      }
+      const parent = top && top.parentNode || bars[0] && bars[0].parentNode || null;
+      if (!parent) return;
+      let anchor = top && top.parentNode === parent ? top : null;
+      for (let i = 0; i < bars.length; i++) {
+        if (!bars[i] || bars[i].parentNode !== parent) continue;
+        try {
+          if (!anchor || bars[i].compareDocumentPosition(anchor) & 4) anchor = bars[i];
+        } catch (err) {
+        }
+      }
+      if (!anchor) anchor = parent.firstChild;
+      if (!anchor) return;
+      if (!summary || summary.parentNode !== parent) {
+        if (summary && summary.parentNode) {
+          try {
+            summary.parentNode.removeChild(summary);
+          } catch (err) {
+          }
+        }
+        summary = createFoldSummary(parent.tagName === "UL" || parent.tagName === "OL" ? "section" : "div");
+        try {
+          parent.insertBefore(summary, anchor);
+        } catch (err) {
+          try {
+            parent.appendChild(summary);
+          } catch (err2) {
+          }
+        }
+      } else {
+        try {
+          if (summary.nextElementSibling !== anchor) parent.insertBefore(summary, anchor);
+        } catch (err) {
+        }
+      }
+      const txt = summary.querySelector("[data-sf-serp-fold-summary-text]");
+      const btn = summary.querySelector("[data-sf-serp-fold-all]");
+      const total = bars.length;
+      if (foldedCount > 0) {
+        if (txt) setTextIfChanged(txt, t("已折叠 " + foldedCount + " 条已知风险结果", "Folded " + foldedCount + " known-risk results"));
+        if (btn) {
+          setTextIfChanged(btn, t("全部展开", "Show all"));
+          setAttrIfChanged(btn, "data-sf-serp-fold-action", "expand");
+          setAttrIfChanged(btn, "title", t("展开本页全部已折叠的已知风险结果", "Show all folded known-risk results on this page"));
+        }
+      } else {
+        if (txt) setTextIfChanged(txt, t("已展开全部 " + total + " 条已知风险结果", "All " + total + " known-risk results shown"));
+        if (btn) {
+          setTextIfChanged(btn, t("全部折叠", "Fold all"));
+          setAttrIfChanged(btn, "data-sf-serp-fold-action", "fold");
+          setAttrIfChanged(btn, "title", t("重新折叠本页全部已知风险结果", "Fold all known-risk results on this page again"));
+        }
+      }
+    }
+    function foldLayoutRule() {
+      try {
+        return engineForHost(loc && loc.hostname);
+      } catch (err) {
+        return null;
+      }
+    }
+    function toggleFoldBar(bar) {
+      if (!bar) return;
+      const tgt = barTarget(bar);
+      if (!tgt) return;
+      const isFolded = tgt.getAttribute("data-sf-serp-folded") === "1";
+      setBarState(bar, !isFolded);
+      syncSummary(foldLayoutRule());
+    }
+    function toggleAllFolds(action) {
+      const bars = allFoldBars();
+      const fold = action === "fold";
+      for (let i = 0; i < bars.length; i++) {
+        const tgt = barTarget(bars[i]);
+        if (tgt) setBarState(bars[i], fold);
+      }
+      syncSummary(foldLayoutRule());
+    }
     function scheduleScan(delay) {
       if (scanTimer) return;
       scanTimer = setTimeoutFn(function() {
@@ -4176,6 +4534,45 @@
       }
       return null;
     }
+    function foldToggleBtnFrom(node) {
+      let n = node;
+      for (let i = 0; n && i < 5; i++) {
+        if (n.nodeType === 1) {
+          try {
+            if (n.getAttribute && n.getAttribute("data-sf-serp-fold-toggle") === "1") return n;
+          } catch (err) {
+          }
+        }
+        n = n.parentNode;
+      }
+      return null;
+    }
+    function foldBarFromNode(node) {
+      let n = node;
+      for (let i = 0; n && i < 6; i++) {
+        if (n.nodeType === 1) {
+          try {
+            if (n.getAttribute && n.getAttribute("data-sf-serp-foldbar") === "1") return n;
+          } catch (err) {
+          }
+        }
+        n = n.parentNode;
+      }
+      return null;
+    }
+    function foldAllBtnFrom(node) {
+      let n = node;
+      for (let i = 0; n && i < 6; i++) {
+        if (n.nodeType === 1) {
+          try {
+            if (n.getAttribute && n.getAttribute("data-sf-serp-fold-all") === "1") return n;
+          } catch (err) {
+          }
+        }
+        n = n.parentNode;
+      }
+      return null;
+    }
     function infoFromReportBtn(btn) {
       let b = btn;
       for (let i = 0; b && i < 3; i++) {
@@ -4193,7 +4590,8 @@
           level: String(b.getAttribute("data-sf-serp-badge") || ""),
           code: String(b.getAttribute("data-sf-serp-code") || ""),
           key: String(b.getAttribute("data-sf-serp-key") || ""),
-          brand: String(b.getAttribute("data-sf-serp-brand") || "")
+          brand: String(b.getAttribute("data-sf-serp-brand") || ""),
+          claimedBrand: String(b.getAttribute("data-sf-serp-claimed") || "")
         }
       };
     }
@@ -4212,15 +4610,31 @@
       }
     }
     function onWinMouseDown(ev) {
-      if (!reportBtnFrom(ev && ev.target)) return;
+      const target = ev && ev.target;
+      if (!target) return;
+      if (!reportBtnFrom(target) && !foldToggleBtnFrom(target) && !foldAllBtnFrom(target)) return;
       swallow(ev);
     }
     function onWinClick(ev) {
-      const btn = reportBtnFrom(ev && ev.target);
-      if (!btn) return;
-      swallow(ev);
-      const info = infoFromReportBtn(btn);
-      if (info) openPanel(info);
+      const target = ev && ev.target;
+      const btn = reportBtnFrom(target);
+      if (btn) {
+        swallow(ev);
+        const info = infoFromReportBtn(btn);
+        if (info) openPanel(info);
+        return;
+      }
+      const foldBtn = foldToggleBtnFrom(target);
+      if (foldBtn) {
+        swallow(ev);
+        toggleFoldBar(foldBarFromNode(foldBtn));
+        return;
+      }
+      const allBtn = foldAllBtnFrom(target);
+      if (allBtn) {
+        swallow(ev);
+        toggleAllFolds(String(allBtn.getAttribute("data-sf-serp-fold-action") || "expand"));
+      }
     }
     function ensureClickCapture() {
       if (clickHooked || !win || !win.addEventListener) return;
@@ -4234,6 +4648,7 @@
     }
     function removeStaleSerpUi() {
       if (!doc || !doc.querySelectorAll) return;
+      clearFoldUi();
       try {
         const stale = doc.querySelectorAll("[data-sf-serp-badge], [data-sf-serp-panel]");
         for (let i = 0; i < stale.length; i++) {
@@ -4243,10 +4658,11 @@
       } catch (err) {
       }
       try {
-        const marks = doc.querySelectorAll("[data-sf-serp-done]");
+        const marks = doc.querySelectorAll("[data-sf-serp-done], [data-sf-serp-result]");
         for (let i = 0; i < marks.length; i++) {
           try {
             marks[i].removeAttribute("data-sf-serp-done");
+            marks[i].removeAttribute("data-sf-serp-result");
           } catch (err) {
           }
         }
@@ -4280,6 +4696,7 @@
       if (!doc || !isSerpNow()) return;
       ensureClickCapture();
       ensureObserver();
+      if (!foldEnabled()) clearFoldUi();
       scan();
     }
     function closestAnchor(el) {
@@ -4364,6 +4781,7 @@
       badge.setAttribute("data-sf-serp-code", v.code || "");
       badge.setAttribute("data-sf-serp-key", v.key || "");
       badge.setAttribute("data-sf-serp-brand", v.brand || "");
+      badge.setAttribute("data-sf-serp-claimed", v.claimedBrand || "");
       badge.setAttribute("title", t(
         "基于本地名单、域名与搜索结果标题的只读评估，不构成安全担保；点击“上报此站点”可提交给维护者确认。",
         'Read-only assessment from local lists, domain and result title; not a security guarantee. Click "Report this site" to submit for review.'
@@ -4390,6 +4808,23 @@
       }
       return badge;
     }
+    function infoFromBadgeEl(b) {
+      if (!b || b.nodeType !== 1 || !b.getAttribute) return null;
+      const host = String(b.getAttribute("data-sf-serp-host") || "");
+      if (!host) return null;
+      return {
+        host,
+        url: String(b.getAttribute("data-sf-serp-url") || "https://" + host + "/"),
+        path: String(b.getAttribute("data-sf-serp-path") || "/"),
+        verdict: {
+          level: String(b.getAttribute("data-sf-serp-badge") || ""),
+          code: String(b.getAttribute("data-sf-serp-code") || ""),
+          key: String(b.getAttribute("data-sf-serp-key") || ""),
+          brand: String(b.getAttribute("data-sf-serp-brand") || ""),
+          claimedBrand: String(b.getAttribute("data-sf-serp-claimed") || "")
+        }
+      };
+    }
     function scan() {
       if (scanning || !doc || !settings) return;
       if (!isSerpNow()) return;
@@ -4405,12 +4840,26 @@
       try {
         const pageHost = String(loc.hostname || "").toLowerCase();
         const max = Math.min(list.length, MAX_CONTAINERS);
+        const foldOn = foldEnabled();
         for (let i = 0; i < max; i++) {
           const container = list[i];
           if (!container) continue;
+          if (hasHandledResultAncestor(container)) continue;
+          let existingBadge = null;
           try {
-            if (container.querySelector("[data-sf-serp-badge]")) continue;
+            existingBadge = container.querySelector("[data-sf-serp-badge]");
           } catch (err) {
+          }
+          if (existingBadge) {
+            try {
+              container.setAttribute("data-sf-serp-result", "1");
+            } catch (err) {
+            }
+            if (foldOn) {
+              const oldInfo = infoFromBadgeEl(existingBadge);
+              if (oldInfo) ensureFoldFor(container, oldInfo);
+            }
+            continue;
           }
           const r = extractResult(container, rule);
           if (!r) continue;
@@ -4420,33 +4869,64 @@
           } catch (err) {
             done = "";
           }
-          if (done === "1" || processed.has(r.anchor)) continue;
+          if (done === "2") continue;
+          if (done === "1" || processed.has(r.anchor)) {
+            try {
+              r.anchor.removeAttribute("data-sf-serp-done");
+            } catch (err) {
+            }
+            processed.delete(r.anchor);
+          }
           processed.add(r.anchor);
           try {
             r.anchor.setAttribute("data-sf-serp-done", "1");
           } catch (err) {
           }
+          try {
+            container.setAttribute("data-sf-serp-result", "1");
+          } catch (err) {
+          }
           const target = resolveResultTarget({ href: r.href, displayText: r.displayText, pageHost });
-          if (!target) continue;
+          if (!target) {
+            try {
+              r.anchor.setAttribute("data-sf-serp-done", "2");
+            } catch (err) {
+            }
+            continue;
+          }
           let verdict = null;
           try {
-            verdict = e.classify({ host: target.host, href: target.url, title: r.title, settings });
+            verdict = e.classify({
+              host: String(target.rawHost || target.host || ""),
+              href: target.url,
+              title: r.title,
+              settings
+            });
           } catch (err) {
             verdict = null;
           }
-          if (!verdict || !verdict.level) continue;
-          insertBadge(r.anchor, {
+          if (!verdict || !verdict.level) {
+            try {
+              r.anchor.setAttribute("data-sf-serp-done", "2");
+            } catch (err) {
+            }
+            continue;
+          }
+          const info = {
             host: target.host,
             url: target.url,
             path: normalizeLandingPath(target.path),
             title: r.title,
             verdict,
             pageHost
-          }, rule);
+          };
+          insertBadge(r.anchor, info, rule);
+          if (foldOn && shouldFoldVerdict(verdict, settings)) ensureFoldFor(container, info);
         }
       } finally {
         scanning = false;
       }
+      syncSummary(rule);
     }
     function mkEl(tag, cls, text) {
       const el = doc.createElement(tag);
@@ -4511,7 +4991,7 @@
       panel.appendChild(actions);
       panel.appendChild(challengeEl);
       try {
-        (doc.body || doc.documentElement).appendChild(panel);
+        (doc.documentElement || doc.body || doc).appendChild(panel);
       } catch (err) {
       }
     }
@@ -4532,22 +5012,28 @@
       if (st.icpState === "done") {
         const icp = st.icp || {};
         if (icp.queried === false) return t("未查询（未启用或不可用）", "not queried (disabled or unavailable)");
-        return icp.hasIcp ? t("已查询到备案", "ICP record found") : t("未查询到备案", "no ICP record found");
+        if (!icp.hasIcp) return t("未查询到备案", "no ICP record found");
+        const clean = function(s, max) {
+          return String(s == null ? "" : s).replace(/\s+/g, " ").trim().slice(0, max);
+        };
+        const num = clean(icp.icpNumber, 80);
+        const unit = clean(icp.unitName, 80);
+        if (num && unit) return num + "（" + unit + "）";
+        if (num) return num;
+        if (unit) return unit;
+        return t("已查询到备案", "ICP record found");
       }
       return t("查询失败或超时", "lookup failed or timed out");
     }
     function verdictLine(v) {
       if (!v) return "";
-      if (v.code === "blacklist") return "存在风险信号（命中黑名单" + (v.key ? "：" + v.key : "") + "）";
-      if (v.code === "spoof") return "存在可疑信号（域名仿冒品牌：" + (v.brand || "") + "）";
-      if (v.code === "claim") return "存在可疑信号（标题声称品牌官网：" + (v.brand || "") + "）";
-      if (v.code === "white") return "暂未发现异常信号（命中白名单）";
-      if (v.code === "exception") return "暂未发现异常信号（命中名单例外）";
-      return "";
+      const meta = LEVEL_META[v.level];
+      return meta ? t(meta.zh, meta.en) : "";
     }
     function reportText(st) {
       const info = st && st.info ? st.info : {};
       const v = info.verdict || {};
+      const claimedBrand = String(v.claimedBrand || v.brand || "");
       const reg = (function() {
         try {
           return e.regDomain ? String(e.regDomain(info.host) || info.host) : info.host;
@@ -4556,14 +5042,17 @@
         }
       })();
       const lines = [
-        "【站点上报】",
-        "注册域：" + String(reg || ""),
-        "落地页：" + normalizeLandingPath(info.path || "/"),
-        "信号：" + verdictLine(v),
-        "声称品牌：" + (v.brand ? String(v.brand) : "（未识别）"),
-        "L4 域名注册：" + ageText(st),
-        "L4 ICP 备案：" + icpText(st),
-        "说明：以上仅含主机 / 路径（不含查询串）/ 信号类别 / 品牌标识 / 域名注册与备案查询结果；不含标题、摘要、HTML、Cookie 或任何个人标识。"
+        t("【站点上报】", "[Site report]"),
+        t("注册域：", "Registrable domain: ") + String(reg || ""),
+        t("落地页：", "Landing page: ") + normalizeLandingPath(info.path || "/"),
+        t("信号：", "Signal: ") + verdictLine(v),
+        t("声称品牌：", "Claimed brand: ") + (claimedBrand || t("（未识别）", "(not identified)")),
+        t("域名注册：", "Domain registration: ") + ageText(st),
+        t("ICP 备案：", "ICP filing: ") + icpText(st),
+        t(
+          "说明：以上仅含主机 / 路径（不含查询串）/ 信号类别 / 品牌标识 / 域名注册与备案查询结果；不含标题、摘要、HTML、Cookie 或任何个人标识。",
+          "Note: the above contains only host / path (without query string) / signal category / brand identifier / domain registration and ICP filing lookup results; no title, snippet, HTML, Cookie or any personal identifier."
+        )
       ];
       return lines.join("\n");
     }
@@ -4660,7 +5149,7 @@
       ensurePanel();
       if (panel && !panel.isConnected) {
         try {
-          (doc.body || doc.documentElement).appendChild(panel);
+          (doc.documentElement || doc.body || doc).appendChild(panel);
         } catch (err) {
         }
       }
@@ -8117,7 +8606,23 @@
           }
         }
       }
-      return classifyBadge({ tierKind: tier.kind, tierKey: tier.key, spoof, claim });
+      if (!tier.kind) {
+        try {
+          if (SF && typeof SF.isOfficialDomain === "function" && SF.isOfficialDomain(host)) {
+            tier = { kind: "white", key: "builtinWhite" };
+          }
+        } catch (e) {
+        }
+      }
+      const verdict = classifyBadge({ tierKind: tier.kind, tierKey: tier.key, spoof, claim });
+      if (verdict) {
+        try {
+          const cb = SF && typeof SF.serpClaimedBrand === "function" ? SF.serpClaimedBrand(info && info.title || "", info && info.host || "") : "";
+          if (cb) verdict.claimedBrand = String(cb);
+        } catch (e) {
+        }
+      }
+      return verdict;
     }
     const SERP_LABELS = createSerpLabels({
       doc: document,

@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/analyzer.js（+ src/domain/{lists,engine}、src/kernel、src/i18n/legacy-sfdt）
  *    构建：node build/build.mjs
- *    版本：3.24.16
+ *    版本：3.25.15
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundle = (() => {
@@ -499,9 +499,10 @@ var SFBundle = (() => {
     const wild = [];
     const dropped = [];
     let paths = 0;
+    const keepWww = opts && opts.listKind === "cloudException";
     const src = Array.isArray(arr) ? arr : [];
     for (let i = 0; i < src.length; i++) {
-      const ex = _normCloudEntryEx(src[i], { allowWild });
+      const ex = _normCloudEntryEx(src[i], { allowWild, keepWww });
       if (!ex.value) {
         dropped.push({ entry: String(src[i] == null ? "" : src[i]), reason: ex.reason || "invalid" });
         continue;
@@ -2245,6 +2246,8 @@ var SFBundle = (() => {
     "365",
     "official"
   ]);
+  for (const _ca of DATA.SPOOF_AFFIX_CJK || []) _SPOOF_AFFIX.add(String(_ca).toLowerCase());
+  var _CJK_HOST_RE = /[\u3400-\u9fff]/;
   function _stripSpoofAffix(rem) {
     let changed = true;
     const affixes = [..._SPOOF_AFFIX].sort((a, b) => b.length - a.length);
@@ -2503,6 +2506,90 @@ var SFBundle = (() => {
     if (_brandTldHit(normalized)) return "brandtld";
     return "";
   }
+  var _PUNY_BASE = 36;
+  var _PUNY_TMIN = 1;
+  var _PUNY_TMAX = 26;
+  var _PUNY_SKEW = 38;
+  var _PUNY_DAMP = 700;
+  var _PUNY_INITIAL_BIAS = 72;
+  var _PUNY_INITIAL_N = 128;
+  var _PUNY_MAXINT = 2147483647;
+  function _punyAdapt(delta, numPoints, firstTime) {
+    delta = firstTime ? Math.floor(delta / _PUNY_DAMP) : delta >> 1;
+    delta += Math.floor(delta / numPoints);
+    let k = 0;
+    while (delta > (_PUNY_BASE - _PUNY_TMIN) * _PUNY_TMAX >> 1) {
+      delta = Math.floor(delta / (_PUNY_BASE - _PUNY_TMIN));
+      k += _PUNY_BASE;
+    }
+    return k + Math.floor((_PUNY_BASE - _PUNY_TMIN + 1) * delta / (delta + _PUNY_SKEW));
+  }
+  function _punyDigitToBasic(cp) {
+    if (cp - 48 < 10) return cp - 22;
+    if (cp - 65 < 26) return cp - 65;
+    if (cp - 97 < 26) return cp - 97;
+    return _PUNY_BASE;
+  }
+  function _punyFromCodePoint(cp) {
+    if (typeof String.fromCodePoint === "function") return String.fromCodePoint(cp);
+    if (cp <= 65535) return String.fromCharCode(cp);
+    cp -= 65536;
+    return String.fromCharCode(55296 + (cp >> 10), 56320 + (cp & 1023));
+  }
+  function _punyDecodeLabel(input) {
+    if (!input || typeof input !== "string" || input.length > 256) return null;
+    const output = [];
+    let n = _PUNY_INITIAL_N, i = 0, bias = _PUNY_INITIAL_BIAS;
+    const lastDelim = input.lastIndexOf("-");
+    let pos = 0;
+    if (lastDelim > 0) {
+      for (let j = 0; j < lastDelim; j++) {
+        if (input.charCodeAt(j) >= 128) return null;
+        output.push(input.charAt(j));
+      }
+      pos = lastDelim + 1;
+    }
+    while (pos < input.length) {
+      const oldi = i;
+      let w = 1;
+      for (let k = _PUNY_BASE; ; k += _PUNY_BASE) {
+        if (pos >= input.length) return null;
+        const digit = _punyDigitToBasic(input.charCodeAt(pos++));
+        if (digit >= _PUNY_BASE) return null;
+        if (digit > Math.floor((_PUNY_MAXINT - i) / w)) return null;
+        i += digit * w;
+        const t = k <= bias ? _PUNY_TMIN : k >= bias + _PUNY_TMAX ? _PUNY_TMAX : k - bias;
+        if (digit < t) break;
+        if (w > Math.floor(_PUNY_MAXINT / (_PUNY_BASE - t))) return null;
+        w *= _PUNY_BASE - t;
+      }
+      const outLen = output.length + 1;
+      bias = _punyAdapt(i - oldi, outLen, oldi === 0);
+      if (Math.floor(i / outLen) > _PUNY_MAXINT - n) return null;
+      n += Math.floor(i / outLen);
+      i = i % outLen;
+      if (n < 0 || n > 1114111) return null;
+      output.splice(i, 0, _punyFromCodePoint(n));
+      i++;
+    }
+    return output.join("");
+  }
+  function _punyDecodeHost(host) {
+    if (!host || typeof host !== "string" || host.indexOf("xn--") === -1) return host;
+    const labels = host.split(".");
+    let changed = false;
+    for (let i = 0; i < labels.length; i++) {
+      const lab = labels[i];
+      if (lab.length > 4 && lab.slice(0, 4).toLowerCase() === "xn--") {
+        const dec = _punyDecodeLabel(lab.slice(4));
+        if (dec && /[^\x00-\x7f]/.test(dec)) {
+          labels[i] = dec;
+          changed = true;
+        }
+      }
+    }
+    return changed ? labels.join(".") : host;
+  }
   function detectSpoof(hostname, opts) {
     const _ctxKnown = !!(opts && typeof opts.verifiedIcp === "boolean");
     const _verifiedIcp = !!(opts && opts.verifiedIcp);
@@ -2518,9 +2605,14 @@ var SFBundle = (() => {
         detail: M("SPOOF_ECT_SPOOF_14", { p0: _selfV.sld, p1: _selfV.suffix })
       };
     }
-    const h = normalizeHomoglyph(normalized);
+    let _matchHost = normalized;
+    if (normalized.indexOf("xn--") !== -1) {
+      const _decHost = _punyDecodeHost(normalized);
+      if (_decHost && _decHost !== normalized && /[^\x00-\x7f]/.test(_decHost)) _matchHost = _decHost;
+    }
+    const h = normalizeHomoglyph(_matchHost);
     const _suffixLabels = new Set(getPublicSuffix(h).split(".").filter(Boolean));
-    const _rawLabels = normalized.split(".").filter((l) => !_suffixLabels.has(l));
+    const _rawLabels = _matchHost.split(".").filter((l) => !_suffixLabels.has(l));
     const _foldLabels = h.split(".").filter((l) => !_suffixLabels.has(l));
     const _labelSets = _rawLabels.join("\n") === _foldLabels.join("\n") ? [_rawLabels] : [_rawLabels, _foldLabels];
     for (const gd of _GENERIC_OFFICIAL_DOMAINS) {
@@ -2538,7 +2630,7 @@ var SFBundle = (() => {
       };
     }
     const _stem = (function() {
-      const reg = getRegistrableDomain(normalized);
+      const reg = getRegistrableDomain(_matchHost);
       return reg ? reg.split(".")[0] : "";
     })();
     for (const labels of _labelSets) {
@@ -2566,8 +2658,20 @@ var SFBundle = (() => {
       if (kw.length >= 4 && !_DERIVED_ONLY_SET.has(kw) && labelsJoined.includes(kw)) {
         for (const label of labels) {
           if (stem && label !== stem) continue;
-          if (label.includes(kw) && _kwSubstrOK(label, kw))
-            return { brand: kw, matchType: "substr", detail: M("SPOOF_ECT_SPOOF_12", { p0: label, p1: kw }) };
+          if (label.includes(kw) && _kwSubstrOK(label, kw)) {
+            const _hit = { brand: kw, matchType: "substr", detail: M("SPOOF_ECT_SPOOF_12", { p0: label, p1: kw }) };
+            if (_CJK_HOST_RE.test(label)) _hit.cjkFiller = 1;
+            return _hit;
+          }
+        }
+      }
+      if (_CJK_HOST_RE.test(labelsJoined) && kw.length >= 2 && !_BRAND_ROOTS.has(kw) && labelsJoined.includes(kw)) {
+        for (const label of labels) {
+          if (label === kw || !_CJK_HOST_RE.test(label)) continue;
+          if (stem && label !== stem) continue;
+          if (label.indexOf(kw) === -1) continue;
+          if (!_kwSubstrOK(label, kw)) continue;
+          return { brand: kw, matchType: "substr", cjkFiller: 1, detail: M("SPOOF_ECT_SPOOF_12", { p0: label, p1: kw }) };
         }
       }
       if (cnt >= 3 && !_BRAND_ROOTS.has(kw))
@@ -3045,6 +3149,7 @@ var SFBundle = (() => {
   function _spoofHitIsStrong(sig) {
     if (!sig) return false;
     if (sig.sub) return false;
+    if (sig.cjkFiller) return true;
     const mt = sig.matchType || "";
     const kw = String(sig.brand || "").toLowerCase();
     if (mt === "substr") return false;
@@ -3156,6 +3261,83 @@ var SFBundle = (() => {
     const sites = Array.isArray(e.sites) && e.sites.length ? e.sites : _oneSite(e.domain);
     const officialHost = String(e.domain || sites[0] && sites[0].host || "");
     return { brand: best.brand, officialDomain: officialHost, product: String(e.product || "") };
+  }
+  function serpClaimedBrand(title, hostname) {
+    const t = String(title || "").trim().toLowerCase();
+    if (!t || t.length < 2) return "";
+    const pageHost = String(hostname || "").toLowerCase().replace(/:\d+$/, "").replace(WWW_RE, "");
+    const tables = _correctTables();
+    function hostCoverScore(entry) {
+      if (!pageHost || !entry) return 0;
+      let best = 0;
+      const dom = String(entry.domain || "").toLowerCase().replace(/:\d+$/, "").replace(WWW_RE, "");
+      if (dom) {
+        if (pageHost === dom) best = 2e3 + dom.length;
+        else if (pageHost.endsWith("." + dom)) best = 1e3 + dom.length;
+      }
+      const sites = Array.isArray(entry.sites) && entry.sites.length ? entry.sites : _oneSite(entry.domain);
+      for (let i = 0; i < sites.length; i++) {
+        const sh = String(sites[i] && sites[i].host || "").toLowerCase().replace(/:\d+$/, "").replace(WWW_RE, "");
+        if (!sh || sh === dom) continue;
+        if (pageHost === sh) {
+          if (best < 500 + sh.length) best = 500 + sh.length;
+        } else if (pageHost.endsWith("." + sh)) {
+          if (best < 100 + sh.length) best = 100 + sh.length;
+        }
+      }
+      return best;
+    }
+    let bestLen = 0;
+    let bestName = "";
+    function consider(term, display) {
+      const k = String(term || "").toLowerCase();
+      if (k.length < 2 || k.length <= bestLen) return;
+      if (!_serpTermInTitle(t, k)) return;
+      bestLen = k.length;
+      bestName = String(display || term || "");
+    }
+    for (let i = 0; i < tables.brands.length; i++) {
+      const key = tables.brands[i];
+      const e = tables.map.get(key);
+      const k = String(key || "").toLowerCase();
+      const product = e && e.product ? String(e.product) : "";
+      consider(k, product || key);
+      if (product) {
+        const pk = product.toLowerCase();
+        if (pk !== k) consider(pk, product);
+      }
+    }
+    const kws = DATA.BRAND_KEYWORDS || [];
+    for (let i = 0; i < kws.length; i++) {
+      const kw = String(kws[i] || "");
+      if (kw.length < 2 || /^[\x21-\x7e]+$/.test(kw)) continue;
+      const k = kw.toLowerCase();
+      if (k.length <= bestLen) continue;
+      if (!_serpTermInTitle(t, k)) continue;
+      let display = kw;
+      let mapped = "";
+      let mappedHost = 0;
+      let mappedDepth = 99;
+      let mappedLen = 99;
+      for (let j = 0; j < tables.brands.length; j++) {
+        const e2 = tables.map.get(tables.brands[j]);
+        const p = e2 && e2.product ? String(e2.product) : "";
+        if (!p || p.toLowerCase().indexOf(k) !== 0) continue;
+        const dom = String(e2 && e2.domain || "");
+        const depth = dom ? dom.split(".").length : 99;
+        const hostScore = hostCoverScore(e2);
+        if (!mapped || hostScore > mappedHost || hostScore === mappedHost && (depth < mappedDepth || depth === mappedDepth && p.length < mappedLen)) {
+          mapped = p;
+          mappedHost = hostScore;
+          mappedDepth = depth;
+          mappedLen = p.length;
+        }
+      }
+      if (mapped) display = mapped;
+      bestLen = k.length;
+      bestName = display;
+    }
+    return bestName;
   }
   function detSpoof(data) {
     const h = (data.hostname || "").toLowerCase().replace(/^www\./, "");
@@ -4586,7 +4768,7 @@ var SFBundle = (() => {
     { id: "fakeUpdate", fn: detFakeUpdate },
     { id: "friendlyLinks", fn: detFriendlyLinks },
     { id: "doubleExt", fn: detDoubleExt },
-    // ★ 2026-11-24：「流氓推广 / 诱导下载」专项（吸收自同类扩展的下载链路特征）
+    // ★ 2026-11-24：「流氓推广 / 诱导下载」专项（下载链路特征）
     { id: "jsVoidDownload", fn: detJsVoidDownload },
     { id: "scriptedDownload", fn: detScriptedDownload },
     { id: "sharedPackage", fn: detSharedPackage },
@@ -4857,7 +5039,7 @@ var SFBundle = (() => {
         level = "danger";
         const _bump = Math.max(0, danger - score);
         if (_bump > 0) score = danger;
-        reasons.push({ label: M("LBL_COMBO_ESCALATED"), detail, weight: _bump, combo: true });
+        reasons.push({ label: M("LBL_COMBO_ESCALATED"), detail: catM([detail, M("DOM_SUSPICIOUS_TLD_16")]), weight: _bump, combo: true });
       }
     }
     const _finalReasons = reasons.filter((r) => r && !r._drop);
@@ -4914,8 +5096,8 @@ var SFBundle = (() => {
     { id: "lureTheme", label: M("LBL_LURE_THEME"), weight: 28, desc: M("DSC_LURE_THEME") },
     { id: "fakeUpdate", label: M("LBL_FAKE_UPDATE"), weight: 22, desc: M("DSC_FAKE_UPDATE") },
     { id: "friendlyLinks", label: M("LBL_FRIENDLY_LINKS"), weight: 30, desc: M("DSC_FRIENDLY_LINKS") },
-    // ★ 2026-11-24：以下 8 项吸收自同类扩展（银狐拦截系统 2.0.0）的评分表，
-    //   聚焦「诱导下载 / 灰产推广站」的**投递机制**特征（对方的主观文案类与纯 SEO 类规则按对比结论不吸收）。
+    // ★ 2026-11-24：以下 8 项聚焦「诱导下载 / 灰产推广站」的**投递机制**特征
+    //   （主观文案类与纯 SEO 类规则不收录）。
     { id: "jsVoidDownload", label: M("LBL_JS_VOID_DOWNLOAD"), weight: 18, desc: M("DSC_JS_VOID_DOWNLOAD") },
     { id: "scriptedDownload", label: M("LBL_SCRIPTED_DOWNLOAD"), weight: 34, desc: M("DSC_SCRIPTED_DOWNLOAD") },
     { id: "sharedPackage", label: M("LBL_SHARED_PACKAGE"), weight: 26, desc: M("DSC_SHARED_PACKAGE") },
@@ -5258,6 +5440,45 @@ var SFBundle = (() => {
   }
 
   // src/i18n/catalog/facts.js
+  var BRAND_EN_LATIN = {
+    "火绒": "huorong",
+    "火绒安全": "huorong",
+    "火绒安全软件": "huorong",
+    "火绒安全论坛": "huorong",
+    "微信": "wechat",
+    "微信支付": "wechatpay",
+    "企业微信": "wecom",
+    "支付宝": "alipay",
+    "淘宝": "taobao",
+    "天猫": "tmall",
+    "京东": "jd",
+    "腾讯": "tencent",
+    "腾讯会议": "tencentmeeting",
+    "钉钉": "dingtalk",
+    "飞书": "feishu",
+    "向日葵": "sunlogin",
+    "向日葵远程控制": "sunlogin",
+    "百度": "baidu",
+    "搜狗": "sogou",
+    "金山毒霸": "duba",
+    "金山办公": "wps",
+    "金山文档": "wps",
+    "图吧": "tbtool",
+    "图吧工具箱": "tbtool",
+    "迅雷": "xunlei",
+    "夸克": "quark",
+    "火狐": "firefox",
+    "火狐浏览器": "firefox",
+    "谷歌浏览器": "chrome",
+    "谷歌": "google",
+    "网易云音乐": "cloudmusic",
+    "酷狗音乐": "kugou"
+  };
+  function _brandEn(v) {
+    const s = String(v == null ? "" : v);
+    if (!/[\u3400-\u9fff]/.test(s)) return s;
+    return BRAND_EN_LATIN[s] || s;
+  }
   var FACTS = {
     // ── CERT ──
     CERT_DOMAIN_AGE_01: {
@@ -5407,6 +5628,12 @@ var SFBundle = (() => {
     // ★ 2026-12-22 P0：阈值抬到 95 后，两类「机制组合」仍应直接判危（不靠裸分堆到 95）
     DOM_SUSPICIOUS_TLD_14: { zh_CN: "脚本集中下载地址 + 占位下载按钮 + 反调试/假冒官方话术，判定为具有较高风险", en_US: "central download endpoint via script plus placeholder download buttons and anti-debug / fake-official wording; rated high risk" },
     DOM_SUSPICIOUS_TLD_15: { zh_CN: "命中黑产基础设施指纹，且页面存在下载分发入口，判定为具有较高风险", en_US: "known grey-market infrastructure fingerprint combined with a download distribution entry; rated high risk" },
+    // ★ 2026-12-26：组合信号升级只在原分数未到判危线时补足差额（weight 已显示在理由上）。
+    //   补一句说明，避免用户把前面各小项与这条 +N 当作重复相加。
+    DOM_SUSPICIOUS_TLD_16: {
+      zh_CN: "；注：以上各小项已计入基础分，本行所列仅为补足到判危线的差额，不会重复累加",
+      en_US: "; note: the items above are already included in the base score — the points on this line only top up to the danger threshold and are not counted again"
+    },
     // ★ 2026-12-22 P1：完全信任后缀（政府 / 教育 / 科研）跳过全部评分
     DOM_TRUSTED_SUFFIX_16: {
       zh_CN: (p) => `域名属于完全信任后缀（.${p.p0}），整后缀不参与评分`,
@@ -5595,11 +5822,11 @@ var SFBundle = (() => {
     },
     DL_BRANDED_EXE_MAIN: {
       zh_CN: (p) => `下载链接「${p.p0}」含品牌词「${p.p1}」且为${p.p2}文件（银狐常用木马化正版软件投递）`,
-      en_US: (p) => `Download link "${p.p0}" contains the brand keyword "${p.p1}" and is ${p.p2} (Silver Fox commonly trojanises legitimate software)`
+      en_US: (p) => `Download link "${p.p0}" contains the brand keyword "${_brandEn(p.p1)}" and is ${p.p2} (Silver Fox commonly trojanises legitimate software)`
     },
     DL_BRANDED_SOFT_MAIN: {
       zh_CN: (p) => `站点以「${p.p0}」软件名义提供下载（软件目录站常态，仅作辅助信号）`,
-      en_US: (p) => `The site offers downloads under the name of "${p.p0}" (normal for software directories; auxiliary signal only)`
+      en_US: (p) => `The site offers downloads under the name of "${_brandEn(p.p0)}" (normal for software directories; auxiliary signal only)`
     },
     DL_PAYLOAD_NAME_MAIN: {
       zh_CN: (p) => `下载链接文件名具备木马投递特征（${p.p0}）：${p.p1}${p.p2}`,
@@ -5869,6 +6096,8 @@ var SFBundle = (() => {
     // 2026-12-25：搜索结果页徽章的只读主机事实（L2 强仿冒 / L3 标题声称官网但非官方域）
     serpHostSpoof,
     serpClaimMismatch,
+    // 2026-12-26：标题声称品牌只读提取（仅面板展示，不参与判定）
+    serpClaimedBrand,
     // 2026-12-24：合作者官网名单（本地快照 / FoxAPI）的三闸裁决与作用域/时效工具（纯函数）
     partnerHostKey,
     partnerScopeAllows,
