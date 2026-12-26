@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：3.25.15
+ *    版本：3.25.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -4995,6 +4995,17 @@
       } catch (err) {
       }
     }
+    function ageReasonText(code) {
+      if (code === "timeout") return t("查询超时", "query timed out");
+      if (code === "network") return t("网络不可达或请求被拦截", "network unreachable or request blocked");
+      if (code === "no_record") return t("无公开 RDAP 注册记录，或该后缀不支持 RDAP", "no public RDAP record or unsupported suffix");
+      if (code === "no_registration") return t("RDAP 记录中缺少注册时间", "registration date missing from the RDAP record");
+      if (code === "unavailable") return t("RDAP 查询服务暂不可用", "RDAP lookup service temporarily unavailable");
+      if (code === "bad_response") return t("RDAP 响应异常，无法解析", "invalid RDAP response");
+      if (code === "invalid") return t("无法识别注册域", "registrable domain not recognized");
+      if (code === "error") return t("查询出错", "lookup error");
+      return t("未返回具体原因", "no reason provided");
+    }
     function ageText(st) {
       if (!st) return "";
       if (st.ageState === "loading") return t("查询中…", "querying…");
@@ -5002,9 +5013,11 @@
         if (typeof st.ageDays === "number" && isFinite(st.ageDays)) {
           return t(String(st.ageDays) + " 天", String(st.ageDays) + " days");
         }
-        return t("未查到", "not found");
+        const why = ageReasonText(st.ageReason);
+        return t("未查到（" + why + "）", "not found (" + why + ")");
       }
-      return t("查询失败或超时", "lookup failed or timed out");
+      if (st.ageState === "timeout") return t("未查到（查询超时）", "not found (query timed out)");
+      return t("未查到（查询失败）", "not found (lookup failed)");
     }
     function icpText(st) {
       if (!st) return "";
@@ -5047,11 +5060,11 @@
         t("落地页：", "Landing page: ") + normalizeLandingPath(info.path || "/"),
         t("信号：", "Signal: ") + verdictLine(v),
         t("声称品牌：", "Claimed brand: ") + (claimedBrand || t("（未识别）", "(not identified)")),
-        t("域名注册：", "Domain registration: ") + ageText(st),
+        t("域名注册时间：", "Domain registration time: ") + ageText(st),
         t("ICP 备案：", "ICP filing: ") + icpText(st),
         t(
-          "说明：以上仅含主机 / 路径（不含查询串）/ 信号类别 / 品牌标识 / 域名注册与备案查询结果；不含标题、摘要、HTML、Cookie 或任何个人标识。",
-          "Note: the above contains only host / path (without query string) / signal category / brand identifier / domain registration and ICP filing lookup results; no title, snippet, HTML, Cookie or any personal identifier."
+          "说明：以上仅含主机 / 路径（不含查询串）/ 信号类别 / 品牌标识 / 域名注册时间与 ICP 备案查询结果；不含标题、摘要、HTML、Cookie 或任何个人标识。",
+          "Note: the above contains only host / path (without query string) / signal category / brand identifier / domain registration time and ICP filing lookup results; no title, snippet, HTML, Cookie or any personal identifier."
         )
       ];
       return lines.join("\n");
@@ -5127,6 +5140,7 @@
         if (cur !== st) return;
         st.ageState = "done";
         st.ageDays = r && typeof r.days === "number" && isFinite(r.days) ? r.days : null;
+        st.ageReason = r && typeof r === "object" && typeof r.reason === "string" ? r.reason : r ? "" : "error";
         renderPanel();
       }, function() {
         if (cur !== st) return;
@@ -5165,6 +5179,7 @@
         info,
         ageState: "loading",
         ageDays: null,
+        ageReason: "",
         icpState: "loading",
         icp: null,
         left: 2,

@@ -1606,8 +1606,8 @@ const _age = BG.RDAP.createDomainAgeQuery({
   now: function () { return Date.now(); },
   daysFromRdap: BG.RDAP_PURE.daysFromRdap
 });
-// 薄壳：函数名与签名不变（sf-domain-age 分支按这个名字调用）
-function queryDomainAge(domain) { return _age.query(domain); }
+// 薄壳：函数名与签名不变（sf-domain-age 分支按这个名字调用）；返回 { days, reason }
+function queryDomainAge(domain) { return _age.queryDetailed(domain); }
 
 // ===== 下载黑名单：被拦下载的载荷域名自动入库 + 跨站复用 =====
 // 银狐的运营模式是「一次性落地页 + 复用载荷 CDN」：landing 域名批量换（今天 wps-xz.top、

@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：3.25.15
+ *    版本：3.25.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -7119,11 +7119,11 @@ var SFBundleBackground = (() => {
     const map = /* @__PURE__ */ new Map();
     function get(domain) {
       const e = map.get(domain);
-      if (e && now() - e.ts < TTL) return e.days;
+      if (e && now() - e.ts < TTL) return { days: e.days, reason: e.reason || "" };
       return void 0;
     }
-    function set(domain, days) {
-      map.set(domain, { days, ts: now() });
+    function set(domain, days, reason) {
+      map.set(domain, { days, reason: reason || "", ts: now() });
       if (map.size > MAX2) {
         const first = map.keys().next().value;
         if (first !== void 0) map.delete(first);
@@ -7145,15 +7145,23 @@ var SFBundleBackground = (() => {
     const daysFromRdap2 = p.daysFromRdap;
     const base = p.base || RDAP_BASE;
     const TIMEOUT = p.timeoutMs || TIMEOUT_MS3;
-    function query(domain) {
-      if (!domain) return Promise.resolve(null);
+    function lookup(domain) {
+      if (!domain) return Promise.resolve({ days: null, reason: "invalid" });
       const cached = cache.get(domain);
-      if (cached !== void 0) return Promise.resolve(cached);
+      if (cached !== void 0) {
+        if (cached && typeof cached === "object") {
+          return Promise.resolve({ days: cached.days, reason: cached.reason || "" });
+        }
+        return Promise.resolve({ days: cached, reason: "" });
+      }
       let days = null;
+      let reason = "";
       let timer = null;
+      let timedOut = false;
       try {
         const ctrl = createAbort();
         timer = setTimeoutImpl(function() {
+          timedOut = true;
           try {
             ctrl.abort();
           } catch (e) {
@@ -7165,21 +7173,52 @@ var SFBundleBackground = (() => {
           cache: "no-store"
         }).then(function(resp) {
           clearTimeoutImpl(timer);
-          if (!resp.ok) return null;
-          return resp.json();
+          if (!resp.ok) {
+            reason = resp.status === 404 ? "no_record" : "unavailable";
+            return null;
+          }
+          return resp.json().catch(function() {
+            reason = "bad_response";
+            return null;
+          });
         }).then(function(json) {
-          if (json) days = daysFromRdap2(json, now());
+          if (reason) return null;
+          if (!json || typeof json !== "object") {
+            reason = "bad_response";
+            return null;
+          }
+          const d = daysFromRdap2(json, now());
+          if (typeof d === "number" && isFinite(d)) {
+            days = d;
+            reason = "";
+            return d;
+          }
+          reason = "no_registration";
+          return null;
         }).catch(function() {
+          days = null;
+          reason = timedOut ? "timeout" : "network";
+          return null;
         }).then(function() {
-          cache.set(domain, days);
-          return days;
+          cache.set(domain, days, reason);
+          return { days, reason };
         });
       } catch (e) {
-        cache.set(domain, null);
-        return Promise.resolve(null);
+        cache.set(domain, null, "error");
+        return Promise.resolve({ days: null, reason: "error" });
       }
     }
-    return { query };
+    function query(domain) {
+      return lookup(domain).then(function(r) {
+        return r.days;
+      });
+    }
+    function queryDetailed(domain) {
+      return lookup(domain).then(function(r) {
+        return { days: r.days, reason: r.reason };
+      });
+    }
+    return { query, queryDetailed };
   }
 
   // src/domain/rdap/days.js
@@ -7891,14 +7930,28 @@ var SFBundleBackground = (() => {
       }
       if (msg.type === "sf-domain-age") {
         const dom = p.regDomain(p.stripWww((msg.hostname || "").toLowerCase()));
-        p.queryDomainAge(dom).then(function(days) {
+        let ageP;
+        try {
+          ageP = Promise.resolve(p.queryDomainAge(dom));
+        } catch (e) {
+          ageP = Promise.reject(e);
+        }
+        ageP.then(function(r) {
+          let days = null;
+          let reason = "";
+          if (typeof r === "number") {
+            days = r;
+          } else if (r && typeof r === "object") {
+            if (typeof r.days === "number") days = r.days;
+            if (typeof r.reason === "string") reason = r.reason;
+          }
           try {
-            sendResponse({ days: typeof days === "number" ? days : null });
+            sendResponse({ days, reason });
           } catch (e) {
           }
         }).catch(function() {
           try {
-            sendResponse({ days: null });
+            sendResponse({ days: null, reason: "error" });
           } catch (e) {
           }
         });
@@ -9378,7 +9431,13 @@ var SFBundleBackground = (() => {
     "EmergingThreats",
     "URLhaus",
     "Phishtank",
-    "OpenPhish"
+    "OpenPhish",
+    // 2026-12-27：以下 5 个主流引擎按顶级档计（两家检出即「请提高警惕」）
+    "Avast",
+    "AVG",
+    "Avira",
+    "F-Secure",
+    "WithSecure"
   ];
   var VT_SECOND_NAMES = [
     "alphaMountain.ai",
@@ -9453,7 +9512,15 @@ var SFBundleBackground = (() => {
     "Snort IP sample list",
     "Synthient",
     "Xcitium Verdict Cloud",
-    "ZeroFox"
+    "ZeroFox",
+    // 2026-12-27：补录 4 个二级引擎与 1 个别名（原表未覆盖）：
+    //   单独检出只记研判、不触发警示，需 3 家二级或 1 家顶级才升级；
+    //   与顶级 / 二级 / 小众已有条目去重后再写入（Sangfor 原已在表内）。
+    "Huorong",
+    "火绒",
+    "Elastic",
+    "Cynet",
+    "深信服"
   ];
   var VT_NICHE_NAMES = [
     "Bkav",

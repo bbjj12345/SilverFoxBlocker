@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/iocs.js（+ src/data/**、src/domain/lists/{builtin-catalog,correct-site,link-classify}）
  *    构建：node build/build.mjs
- *    版本：3.25.15
+ *    版本：3.25.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleIocs = (() => {
@@ -2120,7 +2120,9 @@ var SFBundleIocs = (() => {
       // 2026-12-26：补充银狐专项 IOC 60 条（与既有内置 / 云端黑名单去重后）：
       //   · *.mlcrosoft.vip（41 条）/ *.mlcrosoft.my（6 条）/ *.mlcro.net（8 条）合并为 3 个后缀条目（覆盖全部子域）；
       //   · 证据参考：CNCERT「银狐」专项（四）2026-09-17、（五）2026-09-23、360 Netlab 2026-09-14、CNCERT 2026-05-22。
-      ["银狐专项 IOC（补充）", "0akw8w.com ab.0orrw5re.com aceqqj.net amdyjl5.com binmit612.shop bz.bla6rbi.com cavuax.net dan.92ewi29wmjyrjlpg.com danpengit.com dd.kmsccedn.com djj.adzl86.com dyfmkr.net feiji22.vip gadad.bvndjx.cn gg-steelseries.com.cn gnkygm.net gtq.kmnx23dgf3.com hhfs.app939bet.com hongyun4.com ietfgq.net ikhhya.net ivgqqg.net jnkous.net kgxzgh.net lgtnfx.net lisyrf.net llfjmn.net lpnn.daeduckmulryu.com ltan7942.top lwuoys.net lzdusv.net mlcro.net mlcrosoft.my mlcrosoft.vip mqwuuc.net myy.xdexcn.com nf.dongnejangteo.com noah-relay.wotudj578.workers.dev noah-relay2.wotudj578.workers.dev org-bcut.com.cn ozz79u.com qmyrap.net rsoxq1lsqdf3fcmdug6exhguj43q9999.telawsuk5redsianxq1omiq9.claudfront.net rtjthgjnwetghf39.top sangbiao11.com sbyend523.shop sl.fo8kdhrj.com tmm.magentaias.com vaeth.cn vpconn.fit w1pf9.com womsz.com woyfc.com xat.tk9885.com xpn.5wjrsolhkxdkgicn.com xr95633.com xzb.bla6rbi.com ychsq.icu zhdywi.net zu.cmsiss.icu", "仿冒 Microsoft（mlcrosoft.vip/.my、mlcro.net）/ CNCERT 控制端 / 360 投递链 / 仿冒下载站"]
+      // 2026-12-26 追加：同小项并入 13 条仿冒会议 / 办公 / 财税 / 网盘 / 聊天软件的已知恶意域名
+      //   与 5 条载荷存储桶地址（去重后共 78 条）。
+      ["银狐专项 IOC（补充）", "0akw8w.com ab.0orrw5re.com aceqqj.net amdyjl5.com binmit612.shop bz.bla6rbi.com cavuax.net dan.92ewi29wmjyrjlpg.com danpengit.com dd.kmsccedn.com djj.adzl86.com dyfmkr.net feiji22.vip gadad.bvndjx.cn gg-steelseries.com.cn gnkygm.net gtq.kmnx23dgf3.com hhfs.app939bet.com hongyun4.com ietfgq.net ikhhya.net ivgqqg.net jnkous.net kgxzgh.net lgtnfx.net lisyrf.net llfjmn.net lpnn.daeduckmulryu.com ltan7942.top lwuoys.net lzdusv.net mlcro.net mlcrosoft.my mlcrosoft.vip mqwuuc.net myy.xdexcn.com nf.dongnejangteo.com noah-relay.wotudj578.workers.dev noah-relay2.wotudj578.workers.dev org-bcut.com.cn ozz79u.com qmyrap.net rsoxq1lsqdf3fcmdug6exhguj43q9999.telawsuk5redsianxq1omiq9.claudfront.net rtjthgjnwetghf39.top sangbiao11.com sbyend523.shop sl.fo8kdhrj.com tmm.magentaias.com vaeth.cn vpconn.fit w1pf9.com womsz.com woyfc.com xat.tk9885.com xpn.5wjrsolhkxdkgicn.com xr95633.com xzb.bla6rbi.com ychsq.icu zhdywi.net zu.cmsiss.icu vauwjw.net cinskw.net hucgiu.net tp-tokeenpoken.cn ratezve.com qq-com.download tencent-meeting.org wps-office.net kingdee-finance.com yonyou-tax.com baidu-netdisk.org wechat-pc.download dingtalk-update.com omss.oss-cn-hangzhou.aliyuncs.com upitem.oss-cn-hangzhou.aliyuncs.com 1o2.oss-cn-beijing.aliyuncs.com 25o.oss-cn-beijing.aliyuncs.com 98o.oss-cn-beijing.aliyuncs.com", "仿冒 Microsoft（mlcrosoft.vip/.my、mlcro.net）/ CNCERT 控制端 / 360 投递链 / 仿冒下载站"]
     ]],
     ["钓鱼与恶意 AI 站", [
       ["仿冒 B 站", "net-bcutbilibili.com.cn", ""],

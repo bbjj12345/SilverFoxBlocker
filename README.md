@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.25.15**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.25.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 40 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,7 +21,7 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.25.15**，以 `m
 
 ---
 
-## 🆕 本次更新（v3.25.15）：搜索页风险折叠与名单治理、上报面板中英双语 / Search-result risk folding, list governance and bilingual site-report panel
+## 🆕 本次更新（v3.25.16）：搜索页风险折叠与名单治理、上报面板中英双语 / Search-result risk folding, list governance and bilingual site-report panel
 
 **中文**
 
@@ -30,7 +30,7 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.25.15**，以 `m
 - **搜索结果徽章上报面板中英双语**：英文界面下「站点上报 / 注册域 / 落地页 / 信号 / 声称品牌 / 域名注册 / ICP 备案 / 说明」等字段名与信号结论全部翻译；「域名注册 / ICP 备案」两行省略句首无实际意义的 `L4 `；声称品牌按结果主机定位官网条目（如 `bbs.huorong.cn` 官方论坛显示「火绒安全论坛」，主站与子域仍为「火绒安全软件」）；英文评分依据中的中文品牌词按拉丁写法展示（火绒 → `huorong`）。
 - **组合信号升级说明**：组合信号升级理由末尾注明「以上各小项已计入基础分，本行所列仅为补足到判危线的差额，不会重复累加」；不承诺、不写死总分上限。
 - **说明**：本轮不新增权限、不新增第三方、不新增请求目标、不新增上送字段、不新增本地存储键。
-- 版本号同步到 **v3.25.15**。
+- 版本号同步到 **v3.25.16**。
 
 **English**
 
@@ -39,7 +39,7 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v3.25.15**，以 `m
 - **Bilingual site-report panel**: in English, field labels ("Site report", "Registrable domain", "Landing page", "Signal", "Claimed brand", "Domain registration", "ICP filing", "Note") and verdict lines are fully translated; the meaningless leading `L4 ` is removed from the domain-registration and ICP-filing lines; claimed-brand matching is host-aware (the official forum `bbs.huorong.cn` shows "火绒安全论坛" while the main site and subdomains stay "火绒安全软件"); Chinese brand words in English scoring reasons display as Latin names (火绒 → `huorong`).
 - **Combined-signal note**: the escalation reason now states that the items above are already included in the base score and this line only tops up the gap to the danger threshold without counting them again; no total-score cap is promised.
 - **No new permissions, third parties, request targets, uploaded fields or local storage keys.**
-- Version bumped to **v3.25.15**.
+- Version bumped to **v3.25.16**.
 
 ## 🕘 上一版（v3.24.16）：修复搜索结果页徽章重复显示与「上报此站点」点击无响应 / Fix duplicate search-result badges and unresponsive "Report this site"
 
@@ -652,7 +652,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v3.25.15.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v3.25.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -981,7 +981,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v3.25.15 (`manifest.json` is the source of truth) |
+| Current version | v3.25.16 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 40 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
