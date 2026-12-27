@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：3.25.16
+ *    版本：4.25.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -5281,6 +5281,674 @@
     };
   }
 
+  // src/app/content/behavior-trace/index.js
+  var MAX_EVENTS = 192;
+  var PERF_WORK_BUDGET_MS = 120;
+  var PERF_MIN_CALLS = 20;
+  var MAX_DT = 6e4;
+  var LIMITS = {
+    click: 36,
+    dom_insert: 48,
+    resource: 28,
+    visibility: 12,
+    blur: 6,
+    focus: 6,
+    form_submit: 8
+  };
+  var DOM_FLUSH_MS = 140;
+  var MAX_BASELINE_ANCHORS = 120;
+  var MAX_BASELINE_TEXT = 4e3;
+  var MAX_MUTATION_RECORDS = 60;
+  var MAX_ADDED_PER_RECORD = 30;
+  var MAX_DESC_ANCHORS = 6;
+  var MAX_URL_HOST = 80;
+  var DL_EXT_RE = /\.(exe|msi|zip|rar|7z|dmg|pkg|apk|tar|gz|bat|cmd|scr|iso)([?#]|$)/i;
+  var DL_TEXT_RE = /(下载|安装|更新|立即|免费|获取|电脑版|客户端|download|install|update|setup)/i;
+  var BAD_HREF_RE = /^\s*(javascript:|#|data:|blob:)/i;
+  var OBS_RES_TYPES = { fetch: 1, xmlhttprequest: 1, script: 1, iframe: 1, other: 1 };
+  function createBehaviorTrace(env) {
+    const e = env || {};
+    const doc = e.doc || null;
+    const win = e.win || null;
+    const loc = e.loc || {};
+    const MO = e.MutationObserver || null;
+    const perf = e.performance || (typeof performance !== "undefined" ? performance : null);
+    const PO = e.PerformanceObserver || (typeof PerformanceObserver !== "undefined" ? PerformanceObserver : null);
+    const setTimeoutFn = typeof e.setTimeout === "function" ? e.setTimeout : setTimeout;
+    const clearTimeoutFn = typeof e.clearTimeout === "function" ? e.clearTimeout : clearTimeout;
+    const now = typeof e.now === "function" ? e.now : function() {
+      return Date.now();
+    };
+    const classifyLink = typeof e.classifyLink === "function" ? e.classifyLink : function() {
+      return "";
+    };
+    const onChange = typeof e.onChange === "function" ? e.onChange : null;
+    const pageHost = String(e.host || loc && loc.hostname || "").toLowerCase().replace(/^www\./, "");
+    const locHref = String(loc && loc.href || "");
+    const startTs = (function() {
+      try {
+        return now();
+      } catch (err) {
+        return 0;
+      }
+    })();
+    let installed = false;
+    let seq = 0;
+    let revision = 0;
+    let truncated = false;
+    let events = [];
+    let baseline = null;
+    let observer = null;
+    let po = null;
+    let domTimer = null;
+    let pending = { added: 0, hidden: 0, iframes: 0, scripts: 0, anchors: 0, dlAnchors: 0 };
+    let lastDomAt = -9999;
+    let lastNotifyAt = -9999;
+    const counts = { observerCalls: 0, dropped: 0, skippedCap: 0, totalAdded: 0, workMs: 0, degraded: false };
+    const insertedAt = /* @__PURE__ */ new WeakMap();
+    function dtNow() {
+      try {
+        const v = Math.round(now() - startTs);
+        return Math.max(0, Math.min(MAX_DT, v));
+      } catch (err) {
+        return 0;
+      }
+    }
+    function notify() {
+      revision++;
+      if (!onChange) return;
+      const t = dtNow();
+      if (t - lastNotifyAt < 40) return;
+      lastNotifyAt = t;
+      try {
+        onChange();
+      } catch (err) {
+      }
+    }
+    function push(kind, ev) {
+      try {
+        const cap = LIMITS[kind] || 0;
+        let used = 0;
+        for (let i = 0; i < events.length; i++) if (events[i] && events[i].kind === kind) used++;
+        if (cap > 0 && used >= cap) {
+          truncated = true;
+          counts.skippedCap++;
+          return false;
+        }
+        ev.seq = ++seq;
+        events.push(ev);
+        while (events.length > MAX_EVENTS) {
+          events.shift();
+          counts.dropped++;
+          truncated = true;
+        }
+        notify();
+        return true;
+      } catch (err) {
+        return false;
+      }
+    }
+    function parseUrl(raw) {
+      const s = String(raw || "").trim();
+      if (!s || BAD_HREF_RE.test(s)) return null;
+      try {
+        const u = new URL(s, locHref || void 0);
+        if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+        const h = String(u.hostname || "").toLowerCase().replace(/^www\./, "");
+        if (!h) return null;
+        const path = String(u.pathname || "/");
+        const seg = path.split("/");
+        const last = seg[seg.length - 1] || "";
+        const em = /\.([a-z0-9]{1,8})$/i.exec(last);
+        let depth = 0;
+        for (let i = 0; i < seg.length; i++) if (seg[i]) depth++;
+        return {
+          abs: u.href,
+          host: h.slice(0, MAX_URL_HOST),
+          ext: em ? em[1].toLowerCase() : "",
+          pathDepth: Math.min(8, depth),
+          sameSite: !!(pageHost && (h === pageHost || h.endsWith("." + pageHost) || pageHost.endsWith("." + h)))
+        };
+      } catch (err) {
+        return null;
+      }
+    }
+    function isDlHref(abs, raw, el) {
+      try {
+        if (el && typeof el.hasAttribute === "function" && el.hasAttribute("download")) return true;
+        if (raw && DL_EXT_RE.test(String(raw))) return true;
+        if (abs) {
+          const c = String(classifyLink(abs) || "").toLowerCase();
+          if (c === "exec" || c === "archive" || c === "cloud" || c === "download") return true;
+        }
+      } catch (err) {
+      }
+      return false;
+    }
+    function isHiddenEl(el, wantRect) {
+      try {
+        if (!el) return false;
+        if (typeof el.hasAttribute === "function") {
+          if (el.hasAttribute("hidden")) return true;
+          if (el.getAttribute("aria-hidden") === "true") return true;
+          const st = el.getAttribute("style");
+          if (st && /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$))/i.test(st)) return true;
+        }
+        if (wantRect && typeof el.getBoundingClientRect === "function") {
+          const r = el.getBoundingClientRect();
+          if (r && (r.width <= 1 || r.height <= 1)) return true;
+        }
+      } catch (err) {
+      }
+      return false;
+    }
+    function elText(el) {
+      try {
+        if (!el) return "";
+        const s = el.innerText || el.textContent || (typeof el.getAttribute === "function" ? el.getAttribute("aria-label") || el.getAttribute("title") || "" : "");
+        return String(s || "").slice(0, 40);
+      } catch (err) {
+        return "";
+      }
+    }
+    function insertedAgo(el) {
+      try {
+        const t = insertedAt.get(el);
+        if (typeof t === "number" && isFinite(t)) return Math.max(0, Math.round(now() - t));
+      } catch (err) {
+      }
+      return -1;
+    }
+    function buildTargetInfo(ev) {
+      if (!ev) return null;
+      let el = ev.target || null;
+      try {
+        if (el && typeof el.closest === "function") {
+          const hit = el.closest('a,button,[role="button"],input[type="submit"],input[type="button"]');
+          if (hit) el = hit;
+        }
+      } catch (err) {
+      }
+      if (!el) return null;
+      const tag = String(el.tagName || "").toUpperCase().slice(0, 12);
+      let rawHref = "";
+      try {
+        if (typeof el.getAttribute === "function") rawHref = el.getAttribute("href") || el.getAttribute("data-href") || "";
+        if (!rawHref && typeof el.closest === "function") {
+          const a = el.closest("a[href]");
+          if (a && typeof a.getAttribute === "function") rawHref = a.getAttribute("href") || "";
+        }
+      } catch (err) {
+      }
+      const u = rawHref ? parseUrl(rawHref) : null;
+      const txt = elText(el);
+      return {
+        tag,
+        hidden: isHiddenEl(el, true),
+        dlText: DL_TEXT_RE.test(txt),
+        isDownload: !!(u && isDlHref(u.abs, rawHref, el)) || !u && !!(el && typeof el.hasAttribute === "function" && el.hasAttribute("download")),
+        sameSite: u ? u.sameSite !== false : true,
+        ext: u ? u.ext : "",
+        insertedAgoMs: insertedAgo(el)
+      };
+    }
+    function handleClick(ev) {
+      if (!ev) return;
+      try {
+        if (ev.target === doc) return;
+        const info = buildTargetInfo(ev);
+        if (!info) return;
+        if (!info.isDownload && !info.dlText && info.tag !== "A" && info.tag !== "BUTTON") return;
+        push("click", {
+          dt: dtNow(),
+          kind: "click",
+          trust: ev.isTrusted !== false,
+          visible: !(doc && doc.visibilityState === "hidden"),
+          target: info
+        });
+      } catch (err) {
+      }
+    }
+    function countAnchorDelta(el) {
+      try {
+        if (!el || typeof el.getAttribute !== "function") return { anchors: 0, dl: 0 };
+        let raw = el.getAttribute("href") || "";
+        if (!raw) return { anchors: 0, dl: 0 };
+        const u = parseUrl(raw);
+        const dl = isDlHref(u ? u.abs : "", raw, el) ? 1 : 0;
+        const txt = elText(el);
+        return { anchors: 1, dl: dl || /下载|download/i.test(txt) && DL_EXT_RE.test(raw) ? 1 : 0 };
+      } catch (err) {
+        return { anchors: 0, dl: 0 };
+      }
+    }
+    function degrade() {
+      try {
+        if (counts.degraded) return;
+        counts.degraded = true;
+        if (observer && typeof observer.disconnect === "function") {
+          try {
+            observer.disconnect();
+          } catch (err) {
+          }
+        }
+        observer = null;
+      } catch (err) {
+      }
+    }
+    function handleMutations(records) {
+      if (counts.degraded) return;
+      const _t0 = now();
+      try {
+        counts.observerCalls++;
+        const arr = records || [];
+        const nRec = Math.min(arr.length, MAX_MUTATION_RECORDS);
+        for (let i = 0; i < nRec; i++) {
+          const rec = arr[i];
+          const nodes = rec && rec.addedNodes || [];
+          const nNodes = Math.min(nodes.length, MAX_ADDED_PER_RECORD);
+          for (let j = 0; j < nNodes; j++) {
+            const n = nodes[j];
+            if (!n || n.nodeType !== 1) continue;
+            pending.added++;
+            counts.totalAdded++;
+            try {
+              insertedAt.set(n, now());
+            } catch (err) {
+            }
+            if (isHiddenEl(n, false)) pending.hidden++;
+            const tag = String(n.tagName || "").toLowerCase();
+            if (tag === "iframe" || tag === "frame" || tag === "object" || tag === "embed") pending.iframes++;
+            if (tag === "script") pending.scripts++;
+            if (tag === "a") {
+              const a = countAnchorDelta(n);
+              pending.anchors += a.anchors;
+              pending.dlAnchors += a.dl;
+            }
+            if (tag === "a" || tag === "button") continue;
+            try {
+              if (typeof n.querySelectorAll === "function") {
+                const as = n.querySelectorAll("a[href]");
+                const m = Math.min(as.length, MAX_DESC_ANCHORS);
+                for (let k = 0; k < m; k++) {
+                  const aEl = as[k];
+                  try {
+                    insertedAt.set(aEl, now());
+                  } catch (err) {
+                  }
+                  const a = countAnchorDelta(aEl);
+                  pending.anchors += a.anchors;
+                  pending.dlAnchors += a.dl;
+                }
+              }
+            } catch (err) {
+            }
+          }
+        }
+        if (pending.added > 0) scheduleDomFlush();
+      } catch (err) {
+      }
+      try {
+        const _cost = now() - _t0;
+        if (typeof _cost === "number" && isFinite(_cost) && _cost >= 0) counts.workMs += Math.min(_cost, 1e3);
+        if (counts.observerCalls >= PERF_MIN_CALLS && counts.workMs > PERF_WORK_BUDGET_MS) degrade();
+      } catch (err) {
+      }
+    }
+    function flushDom() {
+      try {
+        if (domTimer) {
+          clearTimeoutFn(domTimer);
+          domTimer = null;
+        }
+        if (!(pending.added > 0)) return;
+        const delta = pending;
+        pending = { added: 0, hidden: 0, iframes: 0, scripts: 0, anchors: 0, dlAnchors: 0 };
+        lastDomAt = dtNow();
+        push("dom_insert", {
+          dt: lastDomAt,
+          kind: "dom_insert",
+          visible: !(doc && doc.visibilityState === "hidden"),
+          delta: {
+            added: Math.min(delta.added, 999),
+            hidden: Math.min(delta.hidden, 999),
+            iframes: Math.min(delta.iframes, 99),
+            scripts: Math.min(delta.scripts, 99),
+            anchors: Math.min(delta.anchors, 99),
+            dlAnchors: Math.min(delta.dlAnchors, 99)
+          }
+        });
+      } catch (err) {
+      }
+    }
+    function scheduleDomFlush() {
+      try {
+        const t = dtNow();
+        if (t - lastDomAt >= DOM_FLUSH_MS) {
+          flushDom();
+          return;
+        }
+        if (domTimer) return;
+        domTimer = setTimeoutFn(function() {
+          domTimer = null;
+          flushDom();
+        }, DOM_FLUSH_MS);
+      } catch (err) {
+      }
+    }
+    function handleResourceEntries(entries) {
+      try {
+        const arr = entries || [];
+        const n = Math.min(arr.length, 12);
+        for (let i = 0; i < n; i++) {
+          const it = arr[i];
+          if (!it || typeof it.name !== "string") continue;
+          const typ = String(it.initiatorType || "").toLowerCase();
+          if (!OBS_RES_TYPES[typ]) continue;
+          const u = parseUrl(it.name);
+          if (!u) continue;
+          if (typ === "script" && u.ext && u.ext !== "js" && u.ext !== "mjs" && u.ext !== "json") continue;
+          if (typ === "other" && u.ext !== "json") continue;
+          push("resource", {
+            dt: dtNow(),
+            kind: "resource",
+            resource: {
+              initiatorType: typ,
+              host: u.host,
+              pathDepth: u.pathDepth,
+              ext: u.ext,
+              sameSite: u.sameSite,
+              durationMs: Math.max(0, Math.min(6e4, Math.round(Number(it.duration) || 0)))
+            }
+          });
+        }
+      } catch (err) {
+      }
+    }
+    function handleVisibility(kind, ev) {
+      try {
+        const visible = !(doc && doc.visibilityState === "hidden");
+        push(kind, { dt: dtNow(), kind, visible, trust: ev ? ev.isTrusted !== false : true });
+      } catch (err) {
+      }
+    }
+    function handleSubmit(ev) {
+      try {
+        const form = ev && ev.target;
+        let raw = "";
+        if (form && typeof form.getAttribute === "function") raw = form.getAttribute("action") || "";
+        const u = raw ? parseUrl(raw) : null;
+        push("form_submit", {
+          dt: dtNow(),
+          kind: "form_submit",
+          trust: ev ? ev.isTrusted !== false : true,
+          sameSite: u ? u.sameSite !== false : true,
+          host: u ? u.host : ""
+        });
+      } catch (err) {
+      }
+    }
+    function captureBaseline() {
+      if (baseline) return;
+      try {
+        if (!doc || typeof doc.querySelectorAll !== "function") return;
+        const all = doc.querySelectorAll("*");
+        const elements = Math.min(all ? all.length : 0, 9999);
+        const links = doc.querySelectorAll("a[href]");
+        const linkCount = Math.min(links ? links.length : 0, 999);
+        let dlEntries = 0;
+        if (links) {
+          const m = Math.min(links.length, MAX_BASELINE_ANCHORS);
+          for (let i = 0; i < m; i++) {
+            const a = links[i];
+            let raw = "";
+            try {
+              raw = a.getAttribute("href") || "";
+            } catch (err) {
+            }
+            if (!raw) continue;
+            const u = parseUrl(raw);
+            if (isDlHref(u ? u.abs : "", raw, a)) dlEntries++;
+          }
+        }
+        let textLen = 0;
+        try {
+          const body = doc.body || doc.documentElement;
+          const txt = String(body && (body.textContent || "") || "").slice(0, MAX_BASELINE_TEXT);
+          textLen = txt.replace(/\s+/g, " ").trim().length;
+        } catch (err) {
+        }
+        baseline = {
+          at: dtNow(),
+          elements,
+          links: linkCount,
+          dlEntries,
+          textLen
+        };
+      } catch (err) {
+      }
+    }
+    function install() {
+      if (installed) return;
+      installed = true;
+      try {
+        if (doc && typeof doc.addEventListener === "function") {
+          doc.addEventListener("click", handleClick, true);
+          doc.addEventListener("visibilitychange", function() {
+            handleVisibility("visibility", null);
+          }, true);
+          doc.addEventListener("submit", handleSubmit, true);
+          if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", function() {
+            captureBaseline();
+          }, { once: true });
+          else setTimeoutFn(captureBaseline, 0);
+        }
+        if (win && typeof win.addEventListener === "function") {
+          win.addEventListener("blur", function(ev) {
+            handleVisibility("blur", ev);
+          }, true);
+          win.addEventListener("focus", function(ev) {
+            handleVisibility("focus", ev);
+          }, true);
+        }
+        if (win && typeof win.addEventListener === "function" && !(doc && typeof doc.addEventListener === "function")) {
+          win.addEventListener("click", handleClick, true);
+        }
+      } catch (err) {
+      }
+      try {
+        if (MO && doc) {
+          observer = new MO(function(records) {
+            handleMutations(records);
+          });
+          const root = doc.documentElement || doc;
+          observer.observe(root, { childList: true, subtree: true });
+        }
+      } catch (err) {
+        observer = null;
+      }
+      try {
+        if (PO && perf) {
+          po = new PO(function(list) {
+            try {
+              handleResourceEntries(list && typeof list.getEntries === "function" ? list.getEntries() : []);
+            } catch (err) {
+            }
+          });
+          po.observe({ entryTypes: ["resource"] });
+        }
+      } catch (err) {
+        po = null;
+      }
+    }
+    function snapshot() {
+      try {
+        const outEv = [];
+        for (let i = 0; i < events.length; i++) {
+          try {
+            outEv.push(JSON.parse(JSON.stringify(events[i])));
+          } catch (err) {
+          }
+        }
+        let baseCopy = null;
+        if (baseline) baseCopy = { at: baseline.at, elements: baseline.elements, links: baseline.links, dlEntries: baseline.dlEntries, textLen: baseline.textLen };
+        return {
+          v: 1,
+          host: pageHost,
+          baseline: baseCopy,
+          events: outEv,
+          truncated: !!truncated,
+          degraded: !!counts.degraded,
+          stats: { events: outEv.length, dropped: counts.dropped, skippedCap: counts.skippedCap, observerCalls: counts.observerCalls, added: counts.totalAdded, workMs: Math.round(counts.workMs), degraded: !!counts.degraded }
+        };
+      } catch (err) {
+        return { v: 1, host: pageHost, baseline: null, events: [], truncated: true };
+      }
+    }
+    function reset() {
+      try {
+        if (domTimer) {
+          clearTimeoutFn(domTimer);
+          domTimer = null;
+        }
+        events = [];
+        pending = { added: 0, hidden: 0, iframes: 0, scripts: 0, anchors: 0, dlAnchors: 0 };
+        baseline = null;
+        truncated = false;
+        seq = 0;
+        revision++;
+        counts.dropped = 0;
+        counts.skippedCap = 0;
+        counts.observerCalls = 0;
+        counts.totalAdded = 0;
+        counts.workMs = 0;
+        counts.degraded = false;
+        lastDomAt = -9999;
+      } catch (err) {
+      }
+    }
+    return {
+      install,
+      snapshot,
+      reset,
+      revision: function() {
+        try {
+          return revision;
+        } catch (err) {
+          return 0;
+        }
+      },
+      captureBaseline,
+      _handleClick: handleClick,
+      _handleMutations: handleMutations,
+      _flushDom: flushDom,
+      _handleResourceEntries: handleResourceEntries,
+      _handleVisibility: handleVisibility,
+      _handleSubmit: handleSubmit
+    };
+  }
+
+  // src/app/content/behavior-probe/index.js
+  var KEY2 = "sfBehaviorProbe";
+  var FLAG = "sfBehaviorProbeOn";
+  var MAX_SHADOWS = 20;
+  var SAME_SIG_MS = 8e3;
+  var MAX_HOST = 80;
+  function createBehaviorProbe(env) {
+    const e = env || {};
+    const storage2 = e.storageLocal || null;
+    const now = typeof e.now === "function" ? e.now : function() {
+      return Date.now();
+    };
+    let lastSig = "";
+    let lastAt = -1e15;
+    let busy = false;
+    let pending = null;
+    function writeOne(info, done) {
+      try {
+        const shadow = Array.isArray(info.shadow) ? info.shadow : [];
+        const stats = info.stats && typeof info.stats === "object" ? info.stats : {};
+        const degraded = info.degraded === true || stats.degraded === true;
+        const truncated = info.truncated === true || stats.truncated === true;
+        const host = String(info.host || "").toLowerCase().slice(0, MAX_HOST);
+        const sig = shadow.map(function(s) {
+          return String(s && s.id || "");
+        }).sort().join(",") + "|" + (degraded ? "D" : "") + (truncated ? "T" : "");
+        const t = now();
+        if (sig === lastSig && t - lastAt < SAME_SIG_MS) {
+          done();
+          return;
+        }
+        lastSig = sig;
+        lastAt = t;
+        storage2.get({ [KEY2]: null, [FLAG]: false }, function(r) {
+          try {
+            const flagOn = !!(r && r[FLAG] === true);
+            const hasShadow = shadow.length > 0;
+            if (!flagOn && !hasShadow && !degraded && !truncated) {
+              done();
+              return;
+            }
+            const rec = r && r[KEY2] && typeof r[KEY2] === "object" ? r[KEY2] : {};
+            const perf = rec.perf && typeof rec.perf === "object" ? rec.perf : {};
+            const nextPerf = {
+              samples: (Number(perf.samples) || 0) + 1,
+              shadowSamples: (Number(perf.shadowSamples) || 0) + (hasShadow ? 1 : 0),
+              degraded: (Number(perf.degraded) || 0) + (degraded ? 1 : 0),
+              truncated: (Number(perf.truncated) || 0) + (truncated ? 1 : 0),
+              maxEvents: Math.max(Number(perf.maxEvents) || 0, Number(stats.events) || 0),
+              maxWorkMs: Math.max(Number(perf.maxWorkMs) || 0, Number(stats.workMs) || 0),
+              maxObserverCalls: Math.max(Number(perf.maxObserverCalls) || 0, Number(stats.observerCalls) || 0),
+              last: t
+            };
+            let list = Array.isArray(rec.shadows) ? rec.shadows.slice() : [];
+            for (let i = 0; i < shadow.length; i++) {
+              const id = String(shadow[i] && shadow[i].id || "");
+              if (!id) continue;
+              const hit = list.filter(function(it) {
+                return it && it.id === id && it.host === host;
+              })[0];
+              if (hit) {
+                hit.count = (Number(hit.count) || 1) + 1;
+                hit.last = t;
+              } else {
+                list.unshift({ id, host, count: 1, first: t, last: t });
+              }
+            }
+            list.sort(function(a, b) {
+              return (Number(b.last) || 0) - (Number(a.last) || 0);
+            });
+            storage2.set({ [KEY2]: { v: 1, perf: nextPerf, shadows: list.slice(0, MAX_SHADOWS) } });
+          } catch (err) {
+          }
+          done();
+        });
+      } catch (err) {
+        try {
+          done();
+        } catch (e2) {
+        }
+      }
+    }
+    function note(info) {
+      if (!storage2 || !info) return;
+      if (busy) {
+        pending = info;
+        return;
+      }
+      busy = true;
+      writeOne(info, function() {
+        busy = false;
+        if (pending) {
+          const p = pending;
+          pending = null;
+          note(p);
+        }
+      });
+    }
+    return { note, KEY: KEY2, FLAG };
+  }
+
   // src/data/oss-endpoints.js
   var OSS_PUBLIC_ENDPOINTS = [
     // ── 公共云 · 亚太-中国（外网）──
@@ -5496,7 +6164,7 @@
   var ACTION_LONG = OSS_LURE_ACTION_TERMS.filter((s) => String(s).length >= 4).map((s) => String(s).toLowerCase());
   var PAYLOAD_EXT_RE2 = /\.(?:exe|msi|msix|scr|com|pif|bat|cmd|vbs|js|hta|lnk|ps1|jar|apk|zip|rar|7z|tar|gz|tgz|iso|img|dmg|pkg|bin)$/i;
   var RESOURCE_EXT_RE = /\.(?:jpe?g|png|gif|webp|svg|ico|css|js|map|mp3|mp4|m4a|ogg|wav|flac|woff2?|ttf|otf|eot)$/i;
-  var DL_TEXT_RE = /下载|download|安装|安装包|电脑版|客户端|立即获取/i;
+  var DL_TEXT_RE2 = /下载|download|安装|安装包|电脑版|客户端|立即获取/i;
   var DL_SRC_DL_RE = /download|dl\/|\/dl(?:[/?]|$)|dsluc|dsnw|type=download|action=download|setup|install/i;
   var DL_PATH_RE2 = /(?:^|\/)(?:download|downloads|dl|go|goto|jump|redirect|redir|out|link|click|event|transfer)(?:\/|$)|dsluc|dsnw|download\.php|type=download|action=download/i;
   var GOTO_PATH_RE = /(?:^|\/)(?:go|goto|jump|redirect|redir|out|link|click|event|transfer)(?:\/|$)/i;
@@ -5659,7 +6327,7 @@
     const decodedPath = _decodeSafe(u.pathname || "");
     const segs = decodedPath.split("/").filter(Boolean);
     const filename = segs.length ? segs[segs.length - 1] : "";
-    const srcDl = DL_TEXT_RE.test(cand.text || "") || DL_SRC_DL_RE.test(cand.sourcePath || "");
+    const srcDl = DL_TEXT_RE2.test(cand.text || "") || DL_SRC_DL_RE.test(cand.sourcePath || "");
     if (filename && RESOURCE_EXT_RE.test(filename)) {
       if (!PAYLOAD_EXT_RE2.test(filename)) return null;
       if (!srcDl) return null;
@@ -7515,6 +8183,8 @@
     let dangerAcknowledged = false;
     let revoked = false;
     let didRun = false;
+    let behaviorRecheckHook = null;
+    let _behaviorNavChain = [];
     let runGen = 0;
     let lastAnalysisMs = 0;
     let lastRunT0 = 0;
@@ -7531,6 +8201,71 @@
     const PORT_CLEAR_INTERVAL = function(id) {
       clearInterval(id);
     };
+    const BEHAVIOR_TRACE = createBehaviorTrace({
+      doc: document,
+      win: window,
+      loc: location,
+      MutationObserver,
+      performance: typeof performance !== "undefined" ? performance : null,
+      PerformanceObserver: typeof PerformanceObserver !== "undefined" ? PerformanceObserver : null,
+      setTimeout: PORT_TIMEOUT,
+      clearTimeout: PORT_CLEAR_TIMEOUT,
+      now: function() {
+        try {
+          return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
+        } catch (e) {
+          return Date.now();
+        }
+      },
+      host: location && location.hostname || "",
+      classifyLink: function(u) {
+        try {
+          return SF && typeof SF.classifyLink === "function" ? SF.classifyLink(u) : "";
+        } catch (e) {
+          return "";
+        }
+      },
+      onChange: function() {
+        if (typeof behaviorRecheckHook === "function") {
+          try {
+            behaviorRecheckHook();
+          } catch (e) {
+          }
+        }
+      }
+    });
+    const BEHAVIOR_PROBE = createBehaviorProbe({
+      storageLocal: storage && storage.local,
+      now: function() {
+        return Date.now();
+      }
+    });
+    function noteBehaviorShadow(data) {
+      try {
+        if (!BEHAVIOR_PROBE || !data || !data.behaviorTrace) return;
+        const tr = data.behaviorTrace;
+        const host = String(data.hostname || tr.host || "").toLowerCase();
+        let shadow = [];
+        if (SF && typeof SF.evaluateBehaviorTrace === "function") {
+          const bv = SF.evaluateBehaviorTrace(tr, {
+            host,
+            isOfficialHost: !!(host && typeof SF.isOfficialDomain === "function" && SF.isOfficialDomain(host)),
+            isTrustedHost: !!(host && typeof SF.isTrustedPlatform === "function" && SF.isTrustedPlatform(host)),
+            title: data.title || "",
+            apiProbes: data.apiProbes || []
+          });
+          if (bv && Array.isArray(bv.shadow)) shadow = bv.shadow;
+        }
+        BEHAVIOR_PROBE.note({
+          host,
+          stats: tr.stats || {},
+          degraded: tr.degraded === true,
+          truncated: tr.truncated === true,
+          shadow
+        });
+      } catch (e) {
+      }
+    }
     const NATIVE = (function() {
       const grab = (obj, name) => {
         try {
@@ -8185,6 +8920,14 @@
       const base = _COLLECT ? _COLLECT.collectCore() : { links: [], scripts: [], iframeSrcs: [], metaRefreshUrls: [], hostname: location.hostname, title: document.title || "", html: "", _seen: /* @__PURE__ */ new Set(), hrefRewrites: 0 };
       try {
         base.apiProbes = RUNTIME_PROBE.snapshot();
+      } catch (e) {
+      }
+      try {
+        base.behaviorTrace = BEHAVIOR_TRACE.snapshot();
+      } catch (e) {
+      }
+      try {
+        if (base.behaviorTrace && _behaviorNavChain.length >= 2) base.behaviorTrace.navChain = _behaviorNavChain;
       } catch (e) {
       }
       return base;
@@ -9285,6 +10028,15 @@
         data.metrics = collectMetrics();
         data.icp = extractIcp();
         try {
+          data.behaviorTrace = BEHAVIOR_TRACE.snapshot();
+        } catch (e) {
+        }
+        try {
+          if (data.behaviorTrace && _behaviorNavChain.length >= 2) data.behaviorTrace.navChain = _behaviorNavChain;
+        } catch (e) {
+        }
+        noteBehaviorShadow(data);
+        try {
           OSS_UNLISTED.note(data);
         } catch (e) {
         }
@@ -9704,9 +10456,11 @@
         return;
       }
       let chained = false;
+      _behaviorNavChain = [];
       try {
         const r = await sendMsg({ type: "sf-check-chain" });
         chained = !!(r && r.tainted);
+        _behaviorNavChain = r && Array.isArray(r.chain) ? r.chain.slice(0, 5) : [];
       } catch (e) {
       }
       if (_gen !== runGen) return;
@@ -9733,6 +10487,57 @@
         if (_gen !== runGen) return;
         data._judged = true;
         analyzeAndAct(settings, chained, data, _gen);
+        try {
+          let _behRev = BEHAVIOR_TRACE.revision();
+          let _behN = 0;
+          let _behTimer = null;
+          const _behSigOf = function() {
+            try {
+              if (!SF || typeof SF.evaluateBehaviorTrace !== "function") return "";
+              const tr = BEHAVIOR_TRACE.snapshot();
+              const h = String(data && data.hostname || location.hostname || "").toLowerCase();
+              const bv = SF.evaluateBehaviorTrace(tr, {
+                host: h,
+                isOfficialHost: !!(h && typeof SF.isOfficialDomain === "function" && SF.isOfficialDomain(h)),
+                isTrustedHost: !!(h && typeof SF.isTrustedPlatform === "function" && SF.isTrustedPlatform(h)),
+                title: data && data.title || "",
+                apiProbes: data && data.apiProbes || []
+              });
+              const ids = [];
+              if (bv && Array.isArray(bv.facts)) for (let i = 0; i < bv.facts.length; i++) ids.push(String(bv.facts[i] && bv.facts[i].id));
+              if (bv && Array.isArray(bv.shadow)) for (let i = 0; i < bv.shadow.length; i++) ids.push("s:" + String(bv.shadow[i] && bv.shadow[i].id));
+              return ids.join(",");
+            } catch (e) {
+              return "";
+            }
+          };
+          let _behSig = _behSigOf();
+          behaviorRecheckHook = function() {
+            if (_gen !== runGen) return;
+            if (_behN >= 3) return;
+            if (lastResult && lastResult.level === "danger") return;
+            if (_behTimer) return;
+            _behTimer = setTimeout(function() {
+              _behTimer = null;
+              if (_gen !== runGen) return;
+              if (lastResult && lastResult.level === "danger") return;
+              const _rev = BEHAVIOR_TRACE.revision();
+              if (!_rev || _rev === _behRev) return;
+              _behRev = _rev;
+              const _sig = _behSigOf();
+              if (!_sig || _sig === _behSig) return;
+              _behSig = _sig;
+              _behN++;
+              try {
+                const _oldHint = NATIVE.byId("sf-hint");
+                if (_oldHint) NATIVE.rm(_oldHint);
+              } catch (e) {
+              }
+              analyzeAndAct(settings, chained, data, _gen);
+            }, 120);
+          };
+        } catch (e) {
+        }
       } catch (e) {
         if (_gen === runGen) reportVerdict("safe");
       }
@@ -10067,6 +10872,10 @@
       GESTURE.install();
     }
     installInbox();
+    try {
+      BEHAVIOR_TRACE.install();
+    } catch (e) {
+    }
     installHardGuards();
     installEntryAudit();
     installSerpLabels();

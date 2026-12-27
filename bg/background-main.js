@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：3.25.16
+ *    版本：4.25.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -6274,6 +6274,91 @@ var SFBundleBackground = (() => {
     };
   }
 
+  // src/app/background/behavior-chain/index.js
+  var behavior_chain_exports = {};
+  __export(behavior_chain_exports, {
+    createBehaviorChain: () => createBehaviorChain
+  });
+  var DEFAULT_TTL_MS = 6e4;
+  var DEFAULT_MAX_HOPS = 5;
+  var MAX_TABS = 128;
+  var MAX_HOST = 80;
+  var MAX_DT = 6e4;
+  function createBehaviorChain(env) {
+    const e = env || {};
+    const now = typeof e.now === "function" ? e.now : function() {
+      return Date.now();
+    };
+    const ttl = typeof e.ttlMs === "number" && e.ttlMs > 0 ? e.ttlMs : DEFAULT_TTL_MS;
+    const maxHops = typeof e.maxHops === "number" && e.maxHops > 0 ? e.maxHops : DEFAULT_MAX_HOPS;
+    const map = /* @__PURE__ */ new Map();
+    function prune(tabId, t) {
+      const list = map.get(tabId);
+      if (!list) return null;
+      const kept = [];
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        if (it && typeof it.at === "number" && t - it.at <= ttl) kept.push(it);
+      }
+      if (!kept.length) {
+        map.delete(tabId);
+        return null;
+      }
+      if (kept.length !== list.length) map.set(tabId, kept);
+      return kept;
+    }
+    function evictOldest(keepTabId) {
+      if (map.size <= MAX_TABS) return;
+      let oldestKey = null;
+      let oldestAt = Infinity;
+      map.forEach(function(arr, key) {
+        if (key === keepTabId || !arr || !arr.length) return;
+        const last = arr[arr.length - 1];
+        if (last && last.at < oldestAt) {
+          oldestAt = last.at;
+          oldestKey = key;
+        }
+      });
+      if (oldestKey !== null) map.delete(oldestKey);
+    }
+    function push(tabId, host) {
+      if (tabId == null || tabId < 0) return;
+      const h = String(host || "").toLowerCase().replace(/^www\./, "").slice(0, MAX_HOST);
+      if (!h) return;
+      const t = now();
+      let list = prune(tabId, t) || [];
+      if (list.length && list[list.length - 1].host === h) {
+        list[list.length - 1].at = t;
+        map.set(tabId, list);
+        return;
+      }
+      list.push({ host: h, at: t });
+      if (list.length > maxHops) list = list.slice(list.length - maxHops);
+      map.set(tabId, list);
+      evictOldest(tabId);
+    }
+    function get(tabId) {
+      if (tabId == null || tabId < 0) return [];
+      const list = prune(tabId, now());
+      if (!list || list.length < 2) return [];
+      const base = list[0].at;
+      const out = [];
+      for (let i = 0; i < list.length; i++) {
+        const dt = Math.round(list[i].at - base);
+        out.push({ dt: Math.max(0, Math.min(MAX_DT, dt)), host: list[i].host });
+      }
+      return out;
+    }
+    function clear(tabId) {
+      if (tabId == null) return;
+      map.delete(tabId);
+    }
+    function size() {
+      return map.size;
+    }
+    return { push, get, clear, size };
+  }
+
   // src/platform/idb.js
   function createIdbStore(opts) {
     const o = opts || {};
@@ -7635,7 +7720,19 @@ var SFBundleBackground = (() => {
       }
       if (msg.type === "sf-check-chain") {
         p.loadState().then(function(state) {
-          sendResponse({ chained: p.isTainted(state, tabId) });
+          return new Promise(function(res) {
+            setTimeout(res, 40);
+          }).then(function() {
+            const resp = { chained: p.isTainted(state, tabId) };
+            try {
+              if (typeof p.navChain === "function") {
+                const chain = p.navChain(tabId);
+                if (Array.isArray(chain) && chain.length >= 2) resp.chain = chain;
+              }
+            } catch (e) {
+            }
+            sendResponse(resp);
+          });
         });
         return true;
       }
@@ -9705,6 +9802,8 @@ var SFBundleBackground = (() => {
     /* 5.8：自动学习的下载黑名单（纯计算在 domain，编排在 app） */
     DLBL: dl_learn_exports,
     BRANDPOOL: brand_pool_exports,
+    /* 2026-12-27：按 tab 的顶级导航短链（内存 Map；只输出少量跳转元数据） */
+    BEHAVIOR_CHAIN: behavior_chain_exports,
     DLBL_PURE: {
       urlsInText,
       urlsFromB64,

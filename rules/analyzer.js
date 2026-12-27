@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/analyzer.js（+ src/domain/{lists,engine}、src/kernel、src/i18n/legacy-sfdt）
  *    构建：node build/build.mjs
- *    版本：3.25.16
+ *    版本：4.25.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundle = (() => {
@@ -4738,6 +4738,49 @@ var SFBundle = (() => {
         return { hardToDanger: 1, strongToDanger: 2, strongPlusOther: 2, mediumToDanger: 3, weakToDanger: 3, icpPlusWeak: 2, useDownloadSocial: true, useFakeSocial: true, useScriptLure: true, useBlackhatDl: true };
     }
   }
+  var BEHAVIOR_FACT_CAP = 40;
+  var BEHAVIOR_FACT_WEIGHTS = {
+    BEH_LOW_GESTURE_DOWNLOAD: 14,
+    BEH_LURE_CLICK: 8,
+    BEH_SHELL_TO_DOWNLOAD: 20,
+    BEH_RUNTIME_LINK_BIND: 22
+  };
+  var BEHAVIOR_FACT_MSG = {
+    BEH_LOW_GESTURE_DOWNLOAD: function() {
+      return M("BEH_LOW_GESTURE_DOWNLOAD_01");
+    },
+    BEH_LURE_CLICK: function() {
+      return M("BEH_LURE_CLICK_02");
+    },
+    BEH_SHELL_TO_DOWNLOAD: function() {
+      return M("BEH_SHELL_DOWNLOAD_03");
+    },
+    BEH_RUNTIME_LINK_BIND: function() {
+      return M("BEH_RUNTIME_LINK_04");
+    }
+  };
+  function detBehavior(data) {
+    const label = M("LBL_BEHAVIOR_EVIDENCE");
+    const facts = data && Array.isArray(data.behaviorFacts) ? data.behaviorFacts : [];
+    if (!facts.length) return mk(false, 0, label, "");
+    const seen = {};
+    const parts = [];
+    let total = 0;
+    for (let i = 0; i < facts.length && i < 32; i++) {
+      const f = facts[i];
+      const id = f && typeof f.id === "string" ? f.id : "";
+      if (!id || seen[id]) continue;
+      const w = BEHAVIOR_FACT_WEIGHTS[id];
+      if (!(w > 0)) continue;
+      seen[id] = true;
+      total += w;
+      const mf = BEHAVIOR_FACT_MSG[id];
+      if (typeof mf === "function") parts.push(mf());
+    }
+    if (!(total > 0) || !parts.length) return mk(false, 0, label, "");
+    if (total > BEHAVIOR_FACT_CAP) total = BEHAVIOR_FACT_CAP;
+    return mk(true, total, label, joinM(parts, "SEP_SEMI"));
+  }
   var ALL = [
     { id: "domainImpersonation", fn: detSpoof },
     { id: "icpMissing", fn: detIcpMissing },
@@ -4780,7 +4823,9 @@ var SFBundle = (() => {
     { id: "antiDeveloper", fn: detAntiDeveloper },
     { id: "thirdPartyWrapper", fn: detThirdPartyWrapper },
     // ★ 2026-12-23：临时对象存储桶（阿里云 OSS）投递维度；放末尾以便使用前序维度已写入的 features 判背景分
-    { id: "tempObjectBucket", fn: detectTempBucket }
+    { id: "tempObjectBucket", fn: detectTempBucket },
+    // ★ 2026-12-27：被动行为事实（只读 data.behaviorFacts；缺省时静默）
+    { id: "behaviorEvidence", fn: detBehavior }
   ];
   function analyze(data, options) {
     options = options || {};
@@ -4906,7 +4951,8 @@ var SFBundle = (() => {
       if (r.hit && options.weights && typeof options.weights[cat.id] === "number") {
         r.weight = _scaleDimWeight(cat.id, r.weight, options.weights[cat.id]);
       }
-      features[cat.id] = r.hit && r.weight > 0 && !r.soft;
+      if (cat.id !== "behaviorEvidence") features[cat.id] = r.hit && r.weight > 0 && !r.soft;
+      else if (r.hit && r.weight > 0 && !r.soft) features[cat.id] = true;
       if (r.hit) {
         if (cat.id === "domainAge" && r.weight < 0) {
           _ageDiscount = r;
@@ -5109,7 +5155,9 @@ var SFBundle = (() => {
     { id: "vmDetection", label: M("LBL_VM_DETECTION"), weight: 40, desc: M("DSC_VM_DETECTION") },
     { id: "antiDeveloper", label: M("LBL_ANTI_DEVELOPER"), weight: 20, desc: M("DSC_ANTI_DEVELOPER") },
     // ★ 2026-12-24：第三方下载器/软件市场代装（品牌落地页，不声称官方；不参与组合升级）
-    { id: "thirdPartyWrapper", label: M("LBL_THIRD_PARTY_WRAPPER"), weight: 40, desc: M("DSC_THIRD_PARTY_WRAPPER") }
+    { id: "thirdPartyWrapper", label: M("LBL_THIRD_PARTY_WRAPPER"), weight: 40, desc: M("DSC_THIRD_PARTY_WRAPPER") },
+    // ★ 2026-12-27：被动行为事实（脚本自动点击 / 分阶段壳页 / 运行时取链绑定 / 诱导点击）
+    { id: "behaviorEvidence", label: M("LBL_BEHAVIOR_EVIDENCE"), weight: 40, desc: M("DSC_BEHAVIOR_EVIDENCE") }
   ];
   var _CAT_BY_ID = (function() {
     const m = {};
@@ -5437,6 +5485,241 @@ var SFBundle = (() => {
   }
   function narrateReasons(list, lang, table) {
     return (list || []).map((r) => narrateReason(r, lang, table));
+  }
+
+  // src/domain/behavior/index.js
+  var MAX_EVENTS = 256;
+  var MAX_DT = 6e4;
+  var HIDDEN_CLICK_INSERT_MS = 600;
+  var SHELL_MAX_ELEMENTS = 50;
+  var SHELL_MAX_TEXT = 250;
+  var SHELL_INJECT_WINDOW_MS = 8e3;
+  var BIND_WINDOW_MS = 2e3;
+  var SHADOW_DELAY_MS = 1500;
+  var SHADOW_TOGGLE_WINDOW_MS = 3e3;
+  var NAV_CHAIN_WINDOW_MS = 3e3;
+  var RESOURCE_TYPES = { fetch: 1, xmlhttprequest: 1, script: 1, iframe: 1, other: 1 };
+  function _num(v) {
+    return typeof v === "number" && isFinite(v) ? v : -1;
+  }
+  function _dt(ev) {
+    const t = ev ? _num(ev.dt) : -1;
+    return t < 0 ? -1 : Math.min(t, MAX_DT);
+  }
+  function _isObj(v) {
+    return !!(v && typeof v === "object");
+  }
+  function _clickTarget(ev) {
+    return _isObj(ev) && _isObj(ev.target) ? ev.target : null;
+  }
+  function _isClick(ev) {
+    return ev && ev.kind === "click";
+  }
+  function _isDlClick(ev) {
+    const t = _clickTarget(ev);
+    return !!t && _isClick(ev) && t.isDownload === true;
+  }
+  function _isDomInsert(ev) {
+    return ev && ev.kind === "dom_insert" && _isObj(ev.delta);
+  }
+  function _isResource(ev) {
+    return ev && ev.kind === "resource" && _isObj(ev.resource);
+  }
+  function _resourceUsable(ev) {
+    if (!_isResource(ev)) return false;
+    const r = ev.resource;
+    const typ = String(r.initiatorType || "").toLowerCase();
+    if (!RESOURCE_TYPES[typ]) return false;
+    const ext = String(r.ext || "").toLowerCase();
+    if (typ === "script" && ext && ext !== "js" && ext !== "mjs" && ext !== "json") return false;
+    return true;
+  }
+  function _isShellBase(b) {
+    if (!_isObj(b)) return false;
+    if (_num(b.at) < 0) return false;
+    if (_num(b.dlEntries) !== 0) return false;
+    const elems = _num(b.elements);
+    const text = _num(b.textLen);
+    return elems >= 0 && elems < SHELL_MAX_ELEMENTS || text >= 0 && text < SHELL_MAX_TEXT;
+  }
+  function _isOfficialCtx(ctx) {
+    return !!(ctx && (ctx.isOfficialHost === true || ctx.isTrustedHost === true));
+  }
+  function evaluateBehaviorTrace(trace, ctx) {
+    const out = { facts: [], shadow: [] };
+    try {
+      let add = function(list, seenMap, id, evidence) {
+        if (!id || seenMap[id]) return;
+        seenMap[id] = true;
+        list.push({ id, evidence: evidence || {} });
+      }, addFact = function(id, evidence) {
+        add(facts, seen, id, evidence);
+      }, addShadow = function(id, evidence) {
+        add(shadow, seenShadow, id, evidence);
+      };
+      if (!_isObj(trace) || !Array.isArray(trace.events)) return out;
+      const facts = out.facts;
+      const shadow = out.shadow;
+      const seen = {};
+      const seenShadow = {};
+      const evs = [];
+      for (let i = 0; i < trace.events.length && evs.length < MAX_EVENTS; i++) {
+        const ev = trace.events[i];
+        if (!_isObj(ev) || typeof ev.kind !== "string") continue;
+        const t = _dt(ev);
+        if (t < 0) continue;
+        evs.push(ev);
+        if (evs.length === MAX_EVENTS) break;
+      }
+      const clicks = evs.filter(_isClick);
+      const dlClicks = clicks.filter(_isDlClick);
+      const base = _isObj(trace.baseline) ? trace.baseline : null;
+      const shellBase = _isShellBase(base);
+      const official = _isOfficialCtx(ctx);
+      const apiProbes = ctx && Array.isArray(ctx.apiProbes) ? ctx.apiProbes : [];
+      for (let i = 0; i < dlClicks.length; i++) {
+        const ev = dlClicks[i];
+        if (ev.trust !== false) continue;
+        const t = _clickTarget(ev);
+        if (!t || t.isDownload !== true) continue;
+        const hidden = t.hidden === true;
+        const filed = _num(t.insertedAgoMs);
+        const fresh = filed >= 0 && filed <= HIDDEN_CLICK_INSERT_MS;
+        const tiny = t.tiny === true;
+        if (!hidden && !fresh && !tiny) continue;
+        addFact("BEH_LOW_GESTURE_DOWNLOAD", { dt: _dt(ev), hidden, fresh });
+        break;
+      }
+      if (!official) {
+        for (let i = 0; i < clicks.length; i++) {
+          const ev = clicks[i];
+          if (ev.trust !== true) continue;
+          const t = _clickTarget(ev);
+          if (!t) continue;
+          if (t.dlText !== true || t.isDownload !== true) continue;
+          addFact("BEH_LURE_CLICK", { dt: _dt(ev) });
+          break;
+        }
+      }
+      if (shellBase) {
+        const baseAt = _num(base.at);
+        for (let i = 0; i < evs.length; i++) {
+          const ev = evs[i];
+          if (!_isDomInsert(ev)) continue;
+          const dt = _dt(ev);
+          if (dt < baseAt) continue;
+          if (_num(ev.delta.dlAnchors) <= 0) continue;
+          if (dt - baseAt > SHELL_INJECT_WINDOW_MS) continue;
+          addFact("BEH_SHELL_TO_DOWNLOAD", { dt, shellText: Math.max(0, _num(base.textLen)), dlAnchors: _num(ev.delta.dlAnchors) });
+          break;
+        }
+      }
+      let apiProbeHit = false;
+      for (let i = 0; i < apiProbes.length; i++) {
+        const p = apiProbes[i];
+        if (!_isObj(p) || p.hasDlLink !== true) continue;
+        if (/\/api\.php(?:[?#]|$)/i.test(String(p.url || ""))) {
+          apiProbeHit = true;
+          break;
+        }
+      }
+      if (!apiProbeHit) {
+        for (let i = 0; i < evs.length; i++) {
+          const r = evs[i];
+          if (!_resourceUsable(r)) continue;
+          const rdt = _dt(r);
+          let hit = "";
+          for (let j = i + 1; j < evs.length; j++) {
+            const ev = evs[j];
+            const dt = _dt(ev);
+            if (dt < rdt) continue;
+            if (dt - rdt > BIND_WINDOW_MS) break;
+            if (_isDlClick(ev) && ev.trust === false) {
+              hit = "click";
+              break;
+            }
+            if (_isDomInsert(ev) && _num(ev.delta.dlAnchors) > 0 && shellBase) {
+              hit = "inject";
+              break;
+            }
+          }
+          if (hit) {
+            addFact("BEH_RUNTIME_LINK_BIND", { dt: rdt, via: hit, initiator: String(r.resource.initiatorType || "").slice(0, 16) });
+            break;
+          }
+        }
+      }
+      if (_isObj(base)) {
+        const baseAt = _num(base.at);
+        if (baseAt >= 0) {
+          for (let i = 0; i < evs.length; i++) {
+            const ev = evs[i];
+            const dt = _dt(ev);
+            if (dt - baseAt < SHADOW_DELAY_MS) continue;
+            const risk = _isDomInsert(ev) && _num(ev.delta.dlAnchors) > 0 || _isDlClick(ev) || _isClick(ev) && _clickTarget(ev) && _clickTarget(ev).dlText === true && _clickTarget(ev).isDownload === true;
+            if (!risk) continue;
+            addShadow("BEH_DELAYED_ACTIVATION", { dt, delayMs: dt - baseAt });
+            break;
+          }
+        }
+      }
+      const toggleEvs = evs.filter(function(ev) {
+        return ev && (ev.kind === "visibility" || ev.kind === "blur" || ev.kind === "focus");
+      });
+      if (toggleEvs.length >= 2) {
+        for (let i = 0; i < toggleEvs.length; i++) {
+          const t0 = _dt(toggleEvs[i]);
+          for (let j = i + 1; j < toggleEvs.length; j++) {
+            if (_dt(toggleEvs[j]) - t0 > SHADOW_TOGGLE_WINDOW_MS) break;
+          }
+          let riskAfter = false;
+          for (let j = 0; j < evs.length; j++) {
+            const ev = evs[j];
+            const dt = _dt(ev);
+            if (dt <= t0 || dt - t0 > SHADOW_TOGGLE_WINDOW_MS) continue;
+            if (_isDomInsert(ev) && _num(ev.delta.dlAnchors) > 0 || _isDlClick(ev)) {
+              riskAfter = true;
+              break;
+            }
+          }
+          if (riskAfter) {
+            addShadow("BEH_CLOAK_TOGGLE", { dt: t0, toggles: toggleEvs.length });
+            break;
+          }
+        }
+      }
+      for (let i = 0; i < evs.length; i++) {
+        const ev = evs[i];
+        if (_isDlClick(ev)) {
+          const t = _clickTarget(ev);
+          if (t && t.sameSite === false) {
+            addShadow("BEH_OFFSITE_NAV", { dt: _dt(ev), trust: ev.trust === true, via: "click" });
+            break;
+          }
+        }
+        if (ev.kind === "form_submit" && ev.sameSite === false) {
+          addShadow("BEH_OFFSITE_NAV", { dt: _dt(ev), trust: ev.trust === true, via: "form" });
+          break;
+        }
+      }
+      if (Array.isArray(trace.navChain) && trace.navChain.length >= 2) {
+        const chain = trace.navChain.filter(function(x) {
+          return _isObj(x) && _num(x.dt) >= 0;
+        });
+        if (chain.length >= 2) {
+          const lastDt = _dt(chain[chain.length - 1]);
+          let k = chain.length - 1;
+          while (k > 0 && lastDt - _dt(chain[k - 1]) <= NAV_CHAIN_WINDOW_MS) k--;
+          const hops = chain.length - k;
+          if (hops >= 2) {
+            addShadow("BEH_REDIRECT_CHAIN", { dt: _dt(chain[k]), hops, spanMs: lastDt - _dt(chain[k]) });
+          }
+        }
+      }
+    } catch (e) {
+      return { facts: [], shadow: [] };
+    }
+    return out;
   }
 
   // src/i18n/catalog/facts.js
@@ -6021,7 +6304,14 @@ var SFBundle = (() => {
     WILD_04: { zh_CN: "TLD 位的 `*` 还包含多级后缀（`com.cn` / `co.uk` / `com.hk`），所以 `*.*deepseek-*.*` 能覆盖 `app.vip-deepseek-offical.com.cn`；其它位置的 `*` 仍不跨 `.`。", en_US: "A `*` in the TLD position also covers multi-level suffixes (`com.cn` / `co.uk` / `com.hk`), so `*.*deepseek-*.*` covers `app.vip-deepseek-offical.com.cn`; `*` elsewhere still does not cross “.”." },
     WILD_05A: { zh_CN: "`*` 可跨标签匹配（等价 `.*`）。", en_US: "`*` may cross labels (equivalent to `.*`)." },
     WILD_05B: { zh_CN: "`*` 不跨标签，跨级要显式多写一段。", en_US: "`*` does not cross labels; write one more segment explicitly to cross levels." },
-    WRAPPER_THIRD_PARTY_01: { zh_CN: "页面说明需先安装第三方软件市场/下载器/工具箱，再由其完成品牌软件安装；属于第三方下载器代装或捆绑分发", en_US: "The page states that a third-party software market / downloader / toolbox must be installed first before the branded software is installed through it; this is a third-party downloader wrapper or bundle distribution" }
+    WRAPPER_THIRD_PARTY_01: { zh_CN: "页面说明需先安装第三方软件市场/下载器/工具箱，再由其完成品牌软件安装；属于第三方下载器代装或捆绑分发", en_US: "The page states that a third-party software market / downloader / toolbox must be installed first before the branded software is installed through it; this is a third-party downloader wrapper or bundle distribution" },
+    // ── 行为引擎（2026-12-27 Phase 1）──
+    LBL_BEHAVIOR_EVIDENCE: { zh_CN: "页面行为异常", en_US: "Suspicious page behavior" },
+    DSC_BEHAVIOR_EVIDENCE: { zh_CN: "被动观察页面行为（脚本自动点击、分阶段注入壳页、运行时取链绑定、诱导点击）补充静态规则覆盖不到的未知变种；只增加风险分，不单独判危", en_US: "Passively observes page behaviour (scripted clicks, staged shell injection, runtime link binding, lure clicks) to cover unknown variants missed by static rules; adds risk only and never trips danger on its own" },
+    BEH_LOW_GESTURE_DOWNLOAD_01: { zh_CN: "未经用户手势的程序化点击直接指向下载物（隐藏或刚插入的元素被脚本触发）", en_US: "A programmatic click without a user gesture points straight at a download (a hidden or newly inserted element triggered by script)" },
+    BEH_LURE_CLICK_02: { zh_CN: "用户真实点击「下载/更新/安装」按钮后指向可执行文件、压缩包或网盘地址，且当前主机不是对应官方站点", en_US: 'A real user click on a "download / update / install" button leads to an executable, archive or netdisk address on a host that is not the official site' },
+    BEH_SHELL_DOWNLOAD_03: { zh_CN: "首屏近乎空白且没有下载入口，随后脚本加载资源并在短时间内注入下载入口（分阶段下发壳页）", en_US: "The first screen is nearly empty with no download entry, then scripts load resources and inject a download entry shortly after (staged shell page)" },
+    BEH_RUNTIME_LINK_04: { zh_CN: "页面运行时加载接口/脚本后立即创建下载入口或触发下载点击（下载地址不在静态 HTML 中）", en_US: "The page loads an API/script at runtime and immediately creates a download entry or triggers a download click (the download URL is not in the static HTML)" }
   };
 
   // src/entries/analyzer.js
@@ -6039,7 +6329,23 @@ var SFBundle = (() => {
     return out;
   }
   function analyzeRendered(data, options) {
-    return renderResult(analyze(data, options));
+    let d = data;
+    try {
+      if (data && data.behaviorTrace && !Array.isArray(data.behaviorFacts)) {
+        const host = String(data.hostname || data.behaviorTrace && data.behaviorTrace.host || "");
+        const bv = evaluateBehaviorTrace(data.behaviorTrace, {
+          host,
+          isOfficialHost: !!(host && isOfficialDomain(host)),
+          isTrustedHost: !!(host && isTrustedPlatform(host)),
+          title: data.title || "",
+          apiProbes: data.apiProbes || []
+        }) || { facts: [], shadow: [] };
+        d = Object.assign({}, data, { behaviorFacts: Array.isArray(bv.facts) ? bv.facts : [] });
+      }
+    } catch (e) {
+      d = data;
+    }
+    return renderResult(analyze(d, options));
   }
   function categoriesRendered() {
     return CATEGORIES.map((c) => Object.assign({}, c, { label: RT(c.label), desc: RT(c.desc) }));
@@ -6113,6 +6419,8 @@ var SFBundle = (() => {
     narrateReason: (r) => narrateReason(r, void 0, FACTS),
     narrateReasons: (list) => narrateReasons(list, void 0, FACTS),
     pick: (zh, en) => ({ $m: 1, code: "@pick", params: { zh, en } }),
+    // 2026-12-27：被动行为 trace 纯判定（内容脚本给本地只读诊断面求影子事实用；不参与评分）
+    evaluateBehaviorTrace,
     // STRONG 特征清单：内容脚本用它判断「等级升级是否由新的强证据引起」，
     // 从而避免同一页面因异步补强的量变而反复跳变（见 content.js 的稳定性护栏）。
     STRONG_FEATURES: FEATURE_STRONG,

@@ -690,6 +690,11 @@ const lastTopUrl = {};
 const prevTopUrl = {};
 // 记录每次顶级导航「提交完成」的时间戳，用于识别「点进即下载 / 服务端强制下载」的自动下载竞速
 const navCommitTime = {};
+// ★ 2026-12-27：按 tab 的顶级导航短链（纯内存，最多 5 跳 / 60s，影子 B7 观测用）。
+//   只记主机 + 时间戳，不落盘、不上送、不参与评分；模块缺失时回落为空桩（静默）。
+const BEHAVIOR_CHAIN = (BG.BEHAVIOR_CHAIN && typeof BG.BEHAVIOR_CHAIN.createBehaviorChain === 'function')
+  ? BG.BEHAVIOR_CHAIN.createBehaviorChain({ now: function () { return Date.now(); } })
+  : { push: function () {}, get: function () { return []; }, clear: function () {} };
 // ★ 2026-11-27（三·C）：每个标签页最后一次判定等级（safe / warn / danger）。
 //   为什么要单独记：`dangerTabs` 只记 danger，`analysisState` 把 warn 和 safe 都归成 'safe'，
 //   于是「判 warn 的页 + 共享对象存储上的高危载荷」这种组合在后台完全看不见 —— 正是它的盲区。
@@ -2231,6 +2236,7 @@ if (PF.webNavigation && PF.webNavigation.onCommitted) {
     const url = _navUrl;
     let host = '';
     try { host = new URL(url).hostname.toLowerCase(); } catch (e) {}
+    try { BEHAVIOR_CHAIN.push(tabId, host); } catch (e) {}
     const prev = lastTopUrl[tabId] || '';
     let prevHost = '';
     try { prevHost = new URL(prev).hostname.toLowerCase(); } catch (e) {}
@@ -2303,6 +2309,7 @@ TABS.createStateCleanup({
     if (lastTopUrl[tabId]) delete lastTopUrl[tabId];
     if (prevTopUrl[tabId]) delete prevTopUrl[tabId];
     if (navCommitTime[tabId]) delete navCommitTime[tabId];
+    try { BEHAVIOR_CHAIN.clear(tabId); } catch (e) {}
     if (analysisState[tabId]) delete analysisState[tabId];
     if (analysisTimers[tabId]) { clearTimeout(analysisTimers[tabId]); delete analysisTimers[tabId]; }
     if (heldDownloads[tabId]) delete heldDownloads[tabId];
@@ -2665,7 +2672,9 @@ MSG_ROUTER.register(MSG.BY_HANDLER['verdict'], BG.HANDLERS.createVerdictHandler(
     try { lastVerdictLevel[tabId] = level; } catch (e) {}
   },
   resolveAnalysis: resolveAnalysis,
-  brandPool: BRAND_POOL
+  brandPool: BRAND_POOL,
+  /* 2026-12-27：按 tab 的导航短链（影子 B7 读；只在 sf-check-chain 回执附带） */
+  navChain: function (tabId) { try { return BEHAVIOR_CHAIN.get(tabId); } catch (e) { return []; } }
 }));
 
 /* ★ 2026-12-24：直接下载压缩包头部探测（Range 只读前 512 字节；后台有 host_permissions）。 */
