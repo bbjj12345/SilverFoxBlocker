@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.25.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.26.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 41 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,7 +21,31 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.25.16**，以 `m
 
 ---
 
-## 🆕 本次更新（v4.25.16）：规则引擎 + 行为引擎（Phase 0/1）、影子观测与本地只读诊断 / Rule engine + behavior engine (Phase 0/1), shadow observations and local read-only diagnostics
+## 🆕 本次更新（v4.26.16）：免费托管页仿冒、文件名信号与下载确认条 30 秒超时、内置名单扩充 / Hosted-page impersonation, filename signals, 30-second download confirmation timeout and expanded built-in lists
+
+**中文**
+
+- **官方域名下的免费托管页不再整站按官方放行**：`sites.google.com`、`forms.office.com`、`forms.cloud.microsoft`、`wj.qq.com`（整主机）以及 `docs.google.com` 的 `/forms/d/ /document/d/ /spreadsheets/d/ /presentation/d/`、`docs.qq.com` 的 `/form/ /doc/ /sheet/ /slide/ /mind/`（仅用户内容路径）不再随父域「整站官方早退」（`resolveListTier` 不再返回内置官网早退；`analyze()` 官方早退加排除；`_isBrandSelfSiteData` 对托管页为 false）。这些主机本身仍不判仿冒（`detectSpoof` / `serpHostSpoof` 保持官方域豁免），`drive.google.com` 与 `*.github.io` 不变。标题含官方身份措辞且命中本地官网表中**不同于父域**的品牌、且页面不被该品牌条目覆盖时，在**域名仿冒**维度计 20 分弱事实（`SPOOF_HOSTED_CLAIM_01`，`soft=true`，不新增维度）；合成「标题声称微信官方 + 外链 exe」页由 `safe 0` 升为 `danger 80`，仅标题声称为 `safe 20`。SERP 官方兜底 / 伙伴正向证据 / 行为 trace 的官方宿主判断同步改为「官方域且非托管页」。
+- **下载文件名信号**：新增 `src/domain/download/name-signals.js`（纯函数、零 import）。文件名含 Unicode 双向控制字符（`U+200E/200F`、`U+202A–202E`、`U+2066–2069`，原始名与 URL 解码后各查一次）→ 本次下载按高危处理并**暂停确认**（`auto-guard` 在硬黑名单之后、每站首次之前给出 `reason='bidi-name'`，即使该站已确认 / 已授权也再问一次；确认条附中英专门提示）；诱饵文件名（30 个主题词，与既有 10 条文件名 IOC 无重合）**仅本地影子观测**，不改判决，只在既有本地诊断中多记三个布尔标记。
+- **下载确认条 30 秒自动取消与状态措辞**：确认条 30 秒内未选择自动关闭并提示「30 秒内未选择，已取消本次下载；需要时请重新点击下载。」；确认条自身插入 DOM 引发的重扫不再把它关掉（仅当入口离开 DOM 或不再是 wrapper / fake 才关）；暂停回调按条目状态区分三态提示 —— 暂停前已完成（`complete`）/ 已中断（`interrupted`）/ 未能暂停仍在跑（`unpaused`），复用 `sf-dl-taken-over` 的可选 `stage`，**不新增消息类型**。
+- **下载入口审计误报修复**：广告容器正则去掉 `promo`（保留 `ad` / `advert` / `advertisement` / `sponsor` / `sponsored` / `guanggao` / `adsbygoogle`），修复 `zonealarm.com` 吸顶横幅下载按钮（`promo-btn`）在页面下滑时被误标「疑似虚假下载」。
+- **检测面增补（并入既有 41 维，不新增维度）**：JSON-LD 交叉核对（发布者 / 作者冒用品牌、`downloadUrl` 指向搜索门户、评分数异常夸大，并入 `fakeOfficial` 共用 16 封顶）；下载类链接为合法公网 IPv4 字面量 +6（`domainStructure`，≤8 弱信号，私网不命中）；外站安装包滥用（品牌标题 + 非官方 + 导航类标签 ≥5 次且 ≥3 种同指同一外站安装包 +8，可信下载平台豁免）；综合软件目录反误报闸门（详情条目 ≥8 且 ≥2 个品牌时只关闭 `brandedExe` / `brandedSoftSite`，其余维度照常）；`spst2.com` 弱指纹 soft 12（强指纹仍 45）；品牌推广词缀补词（`zh / zhcn / chinese / china / for / gf / gw / mac / win`）；`BEH_STRUCT_RISK` 影子（只观测不计分）。
+- **内置名单扩充与冲突清零**：内置黑名单 7,148 → **11,610** 条（新增大类「外部清单审阅（2026-12-27）」9 小项 4,463 条，0 重复）；内置白名单 2,140 → **2,432** 条（新增「官网参考（2026-12-27 补录）」292 条）；ICP 豁免 249 → 248。冲突复核：`clashofficial.com` / `peazip.com` / `vlc.de` / `douyinclaw.z31.web.core.windows.net` 判黑并移出白名单（PeaZip 官网只留 `peazip.github.io`），`deepseek.ai` 移出内置白名单，`processon.com` 移出内置黑名单；`processon.com` / `clashofficial.org` 交云端灰名单；白名单自动派生词护栏新增 19 个通用词。
+- **说明**：**不新增权限（仍 7 项 API + `<all_urls>`）、不新增第三方、不新增请求目标、不新增上送字段、不新增本地存储键、不新增联网行为**。新增测试 `tools/test-hosted-user-content.js` 26 项、`tools/test-optional-signals.js` 52 项、`tools/test-external-list-merge.js` 84 项；两线门禁 Chromium 131/131、FireFox 94/94。
+- 版本号同步到 **v4.26.16**。
+
+**English**
+
+- **User-content pages on official parent domains are no longer treated as the official site**: `sites.google.com`, `forms.office.com`, `forms.cloud.microsoft`, `wj.qq.com` (whole host) and the user-content paths of `docs.google.com` (`/forms/d/ /document/d/ /spreadsheets/d/ /presentation/d/`) and `docs.qq.com` (`/form/ /doc/ /sheet/ /slide/ /mind/`) lose the parent-domain "official early exit" (`resolveListTier` no longer returns the built-in official tier, `analyze()` excludes them from the official early return, `_isBrandSelfSiteData` is false for hosted pages); the hosts themselves are still not spoof verdicts (`detectSpoof` / `serpHostSpoof` keep the official-domain exemption), and `drive.google.com` / `*.github.io` are unchanged. When the title claims an official identity for a brand in the local official-site table that is **not** the parent brand and the host is not covered by that brand's entry, a 20-point soft fact is added to the existing **domain-impersonation** dimension (`SPOOF_HOSTED_CLAIM_01`, `soft=true`, no new dimension); a synthetic "claims WeChat official + external .exe" page moves from `safe 0` to `danger 80` while a title-only claim is `safe 20`. SERP official fallback, partner positive evidence and behavior-trace official-host checks now use "official domain and not a hosted page".
+- **Download filename signals**: new `src/domain/download/name-signals.js` (pure functions, zero imports). A filename containing Unicode bidirectional control characters (`U+200E/200F`, `U+202A–202E`, `U+2066–2069`; checked on the raw name and again after URL decoding) makes the download high-risk and is **paused for confirmation** (`reason='bidi-name'`, emitted after the hard blocklist and before the per-site first-download check — it asks again even on a confirmed / authorized site; the bar shows a dedicated bilingual note). Lure filenames (30 theme words, disjoint from the 10 existing filename IOCs) are **observed only** in the local shadow diagnostic (three boolean flags in the existing local diagnostic record); they never change the verdict.
+- **30-second download confirmation bar and state wording**: a confirmation bar left unanswered for 30 s closes itself and shows "no choice within 30 seconds — this download was cancelled; click again if you still need it"; the bar is no longer closed by the rescan triggered by its own insertion (only when the entry leaves the DOM or is no longer a wrapper / fake); the pause callback reports three states — already complete before pausing (`complete`) / interrupted (`interrupted`) / could not be paused and still running (`unpaused`) — reusing the optional `stage` of `sf-dl-taken-over` with **no new message type**.
+- **Entry-audit false positive fixed**: the ad-container regex no longer treats `promo` as an ad token (keeping `ad` / `advert` / `advertisement` / `sponsor` / `sponsored` / `guanggao` / `adsbygoogle`), fixing the sticky-banner download button (`promo-btn`) on `zonealarm.com` being labelled "suspected fake download" after scrolling.
+- **Detection additions (merged into the existing 41 dimensions)**: JSON-LD cross-checks (publisher / author reusing a brand, `downloadUrl` pointing at a search portal, exaggerated rating counts — merged into `fakeOfficial`, 16-point cap unchanged); download links whose host is a valid public IPv4 literal +6 (`domainStructure`, ≤8 soft fact, private ranges excluded); external-package abuse (+8 when brand title, non-official, navigation-like labels ≥5 times and ≥3 distinct labels all point to the same external installer; trusted download hosts exempt); a software-catalogue guard (≥8 detail entries and ≥2 brands only disables `brandedExe` / `brandedSoftSite`, other dimensions still apply); `spst2.com` weak fingerprint soft 12 (strong fingerprints still 45); extra brand qualifier words (`zh / zhcn / chinese / china / for / gf / gw / mac / win`); `BEH_STRUCT_RISK` shadow fact (observed only, never scored).
+- **Built-in lists expanded and conflicts cleared**: built-in blocklist 7,148 → **11,610** entries (new category "External list review (2026-12-27)", 9 sub-items, 4,463 entries, 0 duplicates); built-in allowlist 2,140 → **2,432** entries (new "Official-site references (2026-12-27 addendum)" 292 entries); ICP exemptions 249 → 248. Conflict review: `clashofficial.com`, `peazip.com`, `vlc.de` and `douyinclaw.z31.web.core.windows.net` are blocked and removed from the allowlist (PeaZip's official site keeps only `peazip.github.io`), `deepseek.ai` is removed from the built-in allowlist, `processon.com` is removed from the built-in blocklist; `processon.com` and `clashofficial.org` go to the cloud graylist; the auto-derived brand-word guard adds 19 generic words.
+- **Notes**: **no new permissions (still 7 APIs + `<all_urls>`), no new third parties, no new request targets, no new uploaded fields, no new local storage keys and no new network behaviour**. New tests: `tools/test-hosted-user-content.js` 26 checks, `tools/test-optional-signals.js` 52 checks, `tools/test-external-list-merge.js` 84 checks; gates Chromium 131/131, FireFox 94/94.
+- Version bumped to **v4.26.16**.
+
+## 🕘 上一版（v4.25.16）：规则引擎 + 行为引擎（Phase 0/1）、影子观测与本地只读诊断 / Rule engine + behavior engine (Phase 0/1), shadow observations and local read-only diagnostics
 
 **中文**
 
@@ -674,7 +698,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v4.25.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v4.26.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -1003,10 +1027,10 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v4.25.16 (`manifest.json` is the source of truth) |
+| Current version | v4.26.16 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
-| Detection | 40 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
+| Detection | 41 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
 | Accounts | none — there is nothing to sign in to |
 | Telemetry / analytics / ads | none |
 | Remote code | none; `script-src 'self'` is enforced by the CSP |

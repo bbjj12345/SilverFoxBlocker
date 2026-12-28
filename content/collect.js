@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/collect.js（+ src/platform/collect/**）
  *    构建：node build/build.mjs
- *    版本：4.25.16
+ *    版本：4.26.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleCollect = (() => {
@@ -128,6 +128,89 @@ var SFBundleCollect = (() => {
         links.push({ href: u, text: textLinkLabel });
       }
     }
+    const jsonLd = [];
+    try {
+      const ldScripts = doc.querySelectorAll("script");
+      let ldUsed = 0;
+      for (let i = 0; i < ldScripts.length && ldUsed < 5; i++) {
+        const sc = ldScripts[i];
+        const typ = String(sc.getAttribute && sc.getAttribute("type") || "").toLowerCase().replace(/\s+/g, "");
+        if (typ.indexOf("application/ld+json") !== 0) continue;
+        const raw = String(sc.textContent || sc.innerText || "").trim();
+        if (!raw || raw.length > 2e5) continue;
+        ldUsed++;
+        let parsed = null;
+        try {
+          parsed = JSON.parse(raw);
+        } catch (e) {
+          continue;
+        }
+        const nodes = [];
+        const pushNode = (v) => {
+          if (!v) return;
+          if (Array.isArray(v)) {
+            for (let k = 0; k < v.length && nodes.length < 12; k++) pushNode(v[k]);
+            return;
+          }
+          if (typeof v !== "object") return;
+          if (Array.isArray(v["@graph"])) {
+            for (let k = 0; k < v["@graph"].length && nodes.length < 12; k++) pushNode(v["@graph"][k]);
+          }
+          nodes.push(v);
+        };
+        pushNode(parsed);
+        for (let n = 0; n < nodes.length && jsonLd.length < 10; n++) {
+          const nd = nodes[n];
+          if (!nd || typeof nd !== "object") continue;
+          const rec = { types: [], downloadHosts: [], publishers: [], authors: [], ratingCount: -1 };
+          const tRaw = nd["@type"];
+          if (typeof tRaw === "string") rec.types.push(tRaw.slice(0, 40));
+          else if (Array.isArray(tRaw)) for (let k = 0; k < tRaw.length && k < 3; k++) {
+            if (typeof tRaw[k] === "string") rec.types.push(tRaw[k].slice(0, 40));
+          }
+          const addUrlHost = (u) => {
+            if (typeof u === "string" && /^https?:\/\//i.test(u) && rec.downloadHosts.length < 4) {
+              try {
+                const h = new URL(u).hostname.toLowerCase().slice(0, 80);
+                if (h && rec.downloadHosts.indexOf(h) === -1) rec.downloadHosts.push(h);
+              } catch (e) {
+              }
+            } else if (u && typeof u === "object") {
+              addUrlHost(u.url || u.contentUrl || u["@id"]);
+            }
+          };
+          if (nd.downloadUrl) {
+            const du = nd.downloadUrl;
+            if (Array.isArray(du)) {
+              for (let k = 0; k < du.length && k < 4; k++) addUrlHost(du[k]);
+            } else addUrlHost(du);
+          }
+          const addNames = (v, out) => {
+            if (!v) return;
+            if (Array.isArray(v)) {
+              for (let k = 0; k < v.length && out.length < 3; k++) addNames(v[k], out);
+              return;
+            }
+            if (typeof v === "string") {
+              const t = v.trim().slice(0, 60);
+              if (t && out.indexOf(t) === -1) out.push(t);
+              return;
+            }
+            if (typeof v === "object" && typeof v.name === "string") addNames(v.name, out);
+          };
+          addNames(nd.publisher, rec.publishers);
+          addNames(nd.author, rec.authors);
+          const ar = nd.aggregateRating;
+          if (ar && typeof ar === "object") {
+            const rc = Array.isArray(ar) ? ar[0] && ar[0].ratingCount : ar.ratingCount;
+            const num = Number(String(rc == null ? "" : rc).replace(/[^0-9.]/g, ""));
+            if (isFinite(num) && num > 0) rec.ratingCount = num;
+          }
+          if (rec.downloadHosts.length || rec.publishers.length || rec.authors.length || rec.types.length || rec.ratingCount > 0) jsonLd.push(rec);
+        }
+      }
+    } catch (e) {
+    }
     return {
       hostname,
       title: doc.title || "",
@@ -137,6 +220,7 @@ var SFBundleCollect = (() => {
       iframeSrcs,
       metaRefreshUrls,
       scriptSrcs,
+      jsonLd,
       _seen: seen,
       // ★ 2026-11-24：供「下载链接运行时改写」维度使用（见 href-watch.js）
       hrefRewrites: env.hrefRewrites || 0

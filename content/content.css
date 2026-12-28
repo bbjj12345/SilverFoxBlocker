@@ -569,7 +569,9 @@
 .sf-entry-confirm .sf-ec-desc { font-size: calc(12.5px * var(--sf-scale, 1)) !important; line-height: 1.55 !important; color: rgba(255, 255, 255, .86) !important;
   margin: 0 0 4px 0 !important; overflow-wrap: anywhere !important; }
 .sf-entry-confirm .sf-ec-host { font-size: calc(11.5px * var(--sf-scale, 1)) !important; color: rgba(255, 255, 255, .6) !important;
-  margin: 0 0 10px 0 !important; word-break: break-all !important; }
+  margin: 0 0 6px 0 !important; word-break: break-all !important; }
+.sf-entry-confirm .sf-ec-note { font-size: calc(11px * var(--sf-scale, 1)) !important; line-height: 1.5 !important; color: rgba(255, 255, 255, .62) !important;
+  margin: 0 0 10px 0 !important; overflow-wrap: anywhere !important; }
 .sf-entry-confirm .sf-ec-row { display: flex !important; gap: 10px !important; justify-content: flex-end !important; }
 .sf-entry-confirm button { cursor: pointer !important; border-radius: 9px !important; padding: 8px 14px !important;
   font-size: calc(12.5px * var(--sf-scale, 1)) !important; font-weight: 700 !important; font-family: inherit !important; }

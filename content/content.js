@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：4.25.16
+ *    版本：4.26.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -1742,15 +1742,17 @@
         const desc = doc.createElement("div");
         desc.className = "sf-xb-d";
         const head = t("来自 " + host + " 的「" + fname + "」", "“" + fname + "” from " + host);
+        const bidiZh = info.reason === "bidi-name" ? "该文件名含隐藏的双向控制字符（可能用于伪装扩展名），请仔细核对。" : "";
+        const bidiEn = info.reason === "bidi-name" ? "The filename contains hidden bidirectional control characters (which may disguise the real extension) - please check it carefully. " : "";
         if (info.siteFirst) {
           desc.textContent = t(
-            head + "已先暂停。这是你在本机第一次从该站点下载可执行文件，扩展先暂停并询问一次；若这次下载是你主动点击的，点「继续下载」即可，确认后同一站点不再重复询问。" + (info.reason === "analysis" ? "（当前页面还在安全分析中。）" : "") + "注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。30 秒内不选择将自动取消这次下载；需要时请回到页面重新点击下载。",
-            head + " was paused. This is the first time you have downloaded an executable from this site on this machine, so the extension paused it to ask once. If you started this download yourself, just choose Resume; once you confirm, this site will not be asked again. " + (info.reason === "analysis" ? "(This page is still being analysed.) " : "") + "Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually. Without a choice within 30 seconds the download is cancelled automatically; click download again on the page if you still need it."
+            bidiZh + head + "已先暂停。这是你在本机第一次从该站点下载可执行文件，扩展先暂停并询问一次；若这次下载是你主动点击的，点「继续下载」即可，确认后同一站点不再重复询问。" + (info.reason === "analysis" ? "（当前页面还在安全分析中。）" : "") + "注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。30 秒内不选择将自动取消这次下载；需要时请回到页面重新点击下载。",
+            bidiEn + head + " was paused. This is the first time you have downloaded an executable from this site on this machine, so the extension paused it to ask once. If you started this download yourself, just choose Resume; once you confirm, this site will not be asked again. " + (info.reason === "analysis" ? "(This page is still being analysed.) " : "") + "Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually. Without a choice within 30 seconds the download is cancelled automatically; click download again on the page if you still need it."
           );
         } else {
           desc.textContent = t(
-            head + "可能不是由你的点击触发的（页面自己开始下载），已先暂停。" + (info.reason === "analysis" ? "当前页面还在安全分析中。" : "") + "本页的第一次下载需要你确认；确认后本页不再重复询问（刷新页面后重新生效）。注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。30 秒内不选择将自动取消这次下载；需要时请回到页面重新点击下载。",
-            head + " may not have been triggered by your click (the page started it by itself), so it was paused. " + (info.reason === "analysis" ? "The page is still being analysed. " : "") + "The first download on this page needs your confirmation; after that this page will not ask again (this resets when the page is reloaded). Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually. Without a choice within 30 seconds the download is cancelled automatically; click download again on the page if you still need it."
+            bidiZh + head + "可能不是由你的点击触发的（页面自己开始下载），已先暂停。" + (info.reason === "analysis" ? "当前页面还在安全分析中。" : "") + "本页的第一次下载需要你确认；确认后本页不再重复询问（刷新页面后重新生效）。注意：若该链接需要登录/鉴权，重新发起可能失效，此时请回到页面手动点击一次。30 秒内不选择将自动取消这次下载；需要时请回到页面重新点击下载。",
+            bidiEn + head + " may not have been triggered by your click (the page started it by itself), so it was paused. " + (info.reason === "analysis" ? "The page is still being analysed. " : "") + "The first download on this page needs your confirmation; after that this page will not ask again (this resets when the page is reloaded). Note: if this link needs a login or authorisation, restarting it may fail — in that case go back to the page and click once manually. Without a choice within 30 seconds the download is cancelled automatically; click download again on the page if you still need it."
           );
         }
         const row = doc.createElement("div");
@@ -2805,12 +2807,13 @@
   // src/app/content/entry-audit/index.js
   var MAX_CANDIDATES2 = 40;
   var MAX_LABEL = 80;
+  var CONFIRM_TIMEOUT_MS = 3e4;
   var CAT_ATTR = "data-sf-entry-cat";
   var BADGE_ATTR = "data-sf-entry-badge";
   var CANDIDATE_RE = /下载|download|安装包|安装程序|客户端|电脑版|pc版|setup|install/i;
   var URL_HINT_RE = /download|\.exe|\.msi|\.dmg|\.apk|\.zip|\.rar|\.7z|\.tgz|\.tar\.gz|installer|setup/i;
   var ATTR_URLS = ["data-url", "data-href", "data-download", "data-link", "data-src", "data-file", "formaction"];
-  var AD_CONTAINER_RE = /(?:^|[-_\s])(?:ads?|advert|advertisement|sponsor|sponsored|promo|guanggao)(?:[-_\s]|$)|adsbygoogle/i;
+  var AD_CONTAINER_RE = /(?:^|[-_\s])(?:ads?|advert|advertisement|sponsor|sponsored|guanggao)(?:[-_\s]|$)|adsbygoogle/i;
   function createEntryAudit(env) {
     const e = env || {};
     const doc = e.doc;
@@ -2831,6 +2834,8 @@
     const clrTO = typeof e.clearTimeout === "function" ? e.clearTimeout : function(id) {
       clearTimeout(id);
     };
+    const onConfirmTimeout = typeof e.onConfirmTimeout === "function" ? e.onConfirmTimeout : function() {
+    };
     const MO = e.MutationObserver || win.MutationObserver || null;
     const baseHref = String(loc.href || "");
     let installed = false;
@@ -2843,6 +2848,7 @@
     let marked = [];
     let lastSummary = null;
     let confirmEl = null;
+    let confirmTimer = null;
     let pendingEntry = null;
     let allowReplay = null;
     function textOf(el) {
@@ -3041,12 +3047,29 @@
       }
     }
     function closeConfirm() {
+      if (confirmTimer) {
+        clrTO(confirmTimer);
+        confirmTimer = null;
+      }
       try {
         if (confirmEl && confirmEl.parentNode) confirmEl.parentNode.removeChild(confirmEl);
       } catch (err) {
       }
       confirmEl = null;
       pendingEntry = null;
+    }
+    function verifyConfirmStillValid() {
+      if (!confirmEl) return;
+      const el = pendingEntry;
+      let ok = false;
+      let cat = "";
+      try {
+        ok = !!(el && el.nodeType === 1 && el.isConnected !== false);
+        if (ok) cat = String(el.getAttribute && el.getAttribute(CAT_ATTR) || "");
+      } catch (err) {
+        ok = false;
+      }
+      if (!ok || cat !== "wrapper" && cat !== "fake") closeConfirm();
     }
     function onSerpPage() {
       try {
@@ -3085,7 +3108,6 @@
         if (observer) observer.disconnect();
       } catch (err) {
       }
-      closeConfirm();
       cleanupMarks();
       const pageHost = String(loc.hostname || "").toLowerCase();
       const pageTitle = String(doc.title || "");
@@ -3153,6 +3175,7 @@
       }));
       lastSummary = summary;
       if (decoratePref) decorate(results, summary);
+      verifyConfirmStillValid();
       scanning = false;
       mutateCount = 0;
       hasScanned = true;
@@ -3260,6 +3283,12 @@
       desc.className = "sf-ec-desc";
       const hostLine = doc.createElement("div");
       hostLine.className = "sf-ec-host";
+      const note = doc.createElement("div");
+      note.className = "sf-ec-note";
+      note.textContent = t(
+        "30 秒内未选择将自动取消本次下载；需要时请重新点击下载。",
+        "Without a choice within 30 seconds this download is cancelled automatically; click download again if you still need it."
+      );
       const row = doc.createElement("div");
       row.className = "sf-ec-row";
       const cancel = doc.createElement("button");
@@ -3318,6 +3347,7 @@
       box.appendChild(title);
       box.appendChild(desc);
       box.appendChild(hostLine);
+      box.appendChild(note);
       box.appendChild(row);
       try {
         host.appendChild(box);
@@ -3326,6 +3356,13 @@
       }
       confirmEl = box;
       pendingEntry = entry;
+      confirmTimer = setTO(function() {
+        closeConfirm();
+        try {
+          onConfirmTimeout();
+        } catch (err) {
+        }
+      }, CONFIRM_TIMEOUT_MS);
     }
     function onClickCapture(ev) {
       if (!decoratePref) return;
@@ -6767,6 +6804,16 @@
               "⚠️ " + fZh + " 已完成下载，扩展未能拦截。请自行检查，必要时删除。",
               "⚠️ " + fEn + " finished downloading and the extension could not stop it. Check it yourself and delete it if needed."
             ));
+          } else if (msg.stage === "interrupted") {
+            toast(bilingual(
+              "⚠️ " + fZh + " 的下载已中断（可能已取消或连接断开），未继续拦截；如仍需下载，请回到页面重新点击。",
+              "⚠️ The download of " + fEn + " was interrupted (cancelled or connection dropped) and was not blocked further; click download again on the page if you still need it."
+            ));
+          } else if (msg.stage === "unpaused") {
+            toast(bilingual(
+              "⚠️ 未能暂停 " + fZh + "（可能仍在下载），扩展已尝试取消；请到浏览器下载栏检查并手动取消或删除。",
+              "⚠️ Could not pause " + fEn + " (it may still be downloading); the extension tried to cancel it — check your browser downloads and cancel or delete it manually."
+            ));
           } else {
             toast(bilingual(
               "⚠️ " + fZh + " 未被拦截：请优先在下载器中取消；点击「继续下载」会重复下载相同的文件。",
@@ -8249,7 +8296,7 @@
         if (SF && typeof SF.evaluateBehaviorTrace === "function") {
           const bv = SF.evaluateBehaviorTrace(tr, {
             host,
-            isOfficialHost: !!(host && typeof SF.isOfficialDomain === "function" && SF.isOfficialDomain(host)),
+            isOfficialHost: !!(host && typeof SF.isOfficialDomain === "function" && SF.isOfficialDomain(host) && !(typeof SF.isHostedUserContent === "function" && SF.isHostedUserContent(host, data.url || location.href || ""))),
             isTrustedHost: !!(host && typeof SF.isTrustedPlatform === "function" && SF.isTrustedPlatform(host)),
             title: data.title || "",
             apiProbes: data.apiProbes || []
@@ -9329,6 +9376,16 @@
       clearTimeout: PORT_CLEAR_TIMEOUT,
       now: function() {
         return Date.now();
+      },
+      // ★ 2026-12-27：入口确认条 30 秒未选择 → 自动取消本次点击，并告知用户可重新点击
+      onConfirmTimeout: function() {
+        try {
+          showToast(SFBI(
+            "30 秒内未选择，已取消本次下载；需要时请重新点击下载。",
+            "No choice within 30 seconds — this download was cancelled; click download again if you still need it."
+          ));
+        } catch (e) {
+        }
       }
     });
     function installEntryAudit() {
@@ -9366,7 +9423,7 @@
       }
       if (!tier.kind) {
         try {
-          if (SF && typeof SF.isOfficialDomain === "function" && SF.isOfficialDomain(host)) {
+          if (SF && typeof SF.isOfficialDomain === "function" && SF.isOfficialDomain(host) && !(typeof SF.isHostedUserContentHost === "function" && SF.isHostedUserContentHost(host))) {
             tier = { kind: "white", key: "builtinWhite" };
           }
         } catch (e) {
@@ -10074,7 +10131,7 @@
           const _pIcpAuth = !!(data && data.icpAuth && data.icpAuth.hasIcp);
           const _pIcpPage = !!(data && data.icp && data.icp.hasIcpNumber && !_pFeat.icpPlaceholder && !_pFeat.icpStolen && !_pFeat.icpFormat);
           const _pOld = !!(data && typeof data.domainAgeDays === "number" && data.domainAgeDays > 365);
-          const _pOfficial = !!(SF.isOfficialDomain && SF.isOfficialDomain(_pHost));
+          const _pOfficial = !!(SF.isOfficialDomain && SF.isOfficialDomain(_pHost) && !(typeof SF.isHostedUserContent === "function" && SF.isHostedUserContent(_pHost, location.href || "")));
           const _pPositive = (_pIcpAuth || _pIcpPage ? 1 : 0) + (_pOld ? 1 : 0) + (_pOfficial ? 1 : 0);
           const _pFresh = _fx.via === "api" ? "fresh" : _fx.freshness || "expired";
           const _pBrand = _fx.official !== true && (!!(SF.isBrandClaimHost && SF.isBrandClaimHost(_pHost)) || !!result.spoof || !!(_pFeat.domainImpersonation || _pFeat.fakeOfficial || _pFeat.brandOfficialClaim));
@@ -10498,7 +10555,7 @@
               const h = String(data && data.hostname || location.hostname || "").toLowerCase();
               const bv = SF.evaluateBehaviorTrace(tr, {
                 host: h,
-                isOfficialHost: !!(h && typeof SF.isOfficialDomain === "function" && SF.isOfficialDomain(h)),
+                isOfficialHost: !!(h && typeof SF.isOfficialDomain === "function" && SF.isOfficialDomain(h) && !(typeof SF.isHostedUserContent === "function" && SF.isHostedUserContent(h, data && data.url || location.href || ""))),
                 isTrustedHost: !!(h && typeof SF.isTrustedPlatform === "function" && SF.isTrustedPlatform(h)),
                 title: data && data.title || "",
                 apiProbes: data && data.apiProbes || []

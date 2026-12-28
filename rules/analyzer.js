@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/analyzer.js（+ src/domain/{lists,engine}、src/kernel、src/i18n/legacy-sfdt）
  *    构建：node build/build.mjs
- *    版本：4.25.16
+ *    版本：4.26.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundle = (() => {
@@ -872,7 +872,7 @@ var SFBundle = (() => {
     if (matchHostList(h, s.customBadDomains, "customBlack")) return { kind: "bad", key: "customBlack" };
     if (url && matchCloudWhiteUrl(url)) return { kind: "white", key: "cloudWhitePath" };
     if (isCloudOfficial(h)) return { kind: "white", key: "cloudWhite" };
-    if (isOfficialDomain(h) && !/\.cn$/.test(h) || extraOfficial) return { kind: "white", key: "builtinWhite" };
+    if (isOfficialDomain(h) && !/\.cn$/.test(h) && !isHostedUserContent(h, url) || extraOfficial) return { kind: "white", key: "builtinWhite" };
     if (matchHostList(h, s.allowlist, "customWhite")) return { kind: "white", key: "customWhite" };
     return { kind: "", key: "" };
   }
@@ -905,6 +905,43 @@ var SFBundle = (() => {
         _wildListHit(EXTRA_OFFICIAL_WILD, h.replace(WWW_RE, ""))
       )
     );
+  }
+  var HOSTED_USER_CONTENT_LIST = Array.isArray(DATA.HOSTED_USER_CONTENT) ? DATA.HOSTED_USER_CONTENT : [];
+  function _hostedPathOf(url) {
+    let rest = String(url || "");
+    if (!rest) return "/";
+    const m = rest.match(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*/);
+    if (m) rest = rest.slice(m[0].length);
+    const q = rest.search(/[?#]/);
+    if (q !== -1) rest = rest.slice(0, q);
+    if (!rest) return "/";
+    if (rest.charAt(0) !== "/") rest = "/" + rest;
+    return rest.toLowerCase();
+  }
+  function isHostedUserContent(hostname, url) {
+    const h = String(hostname || "").toLowerCase().replace(WWW_RE, "").replace(/\.+$/, "");
+    if (!h) return false;
+    const path = _hostedPathOf(url);
+    for (let i = 0; i < HOSTED_USER_CONTENT_LIST.length; i++) {
+      const r = HOSTED_USER_CONTENT_LIST[i];
+      if (!r || typeof r.host !== "string") continue;
+      if (h !== r.host.toLowerCase()) continue;
+      if (!Array.isArray(r.paths) || !r.paths.length) return true;
+      for (let j = 0; j < r.paths.length; j++) {
+        const px = String(r.paths[j] || "").toLowerCase();
+        if (px && path.indexOf(px) === 0) return true;
+      }
+    }
+    return false;
+  }
+  function isHostedUserContentHost(hostname) {
+    const h = String(hostname || "").toLowerCase().replace(WWW_RE, "").replace(/\.+$/, "");
+    if (!h) return false;
+    for (let i = 0; i < HOSTED_USER_CONTENT_LIST.length; i++) {
+      const r = HOSTED_USER_CONTENT_LIST[i];
+      if (r && typeof r.host === "string" && h === r.host.toLowerCase()) return true;
+    }
+    return false;
   }
 
   // src/data/oss-endpoints.js
@@ -2093,12 +2130,24 @@ var SFBundle = (() => {
   }
   function _isBrandSelfSiteData(data) {
     if (!data) return false;
+    if (_hostedUcOf(data)) return false;
     const h = String(data.hostname || "").toLowerCase().replace(WWW_RE, "");
     if (!h) return false;
     if (isOfficialDomain(h)) return true;
     const v = _brandSelfVerdict(h);
     if (!v) return false;
     return !v.needIcp || _icpCorroborated(data);
+  }
+  function _hostedUcOf(data) {
+    if (!data) return false;
+    if (typeof data._hostedUc === "boolean") return data._hostedUc;
+    const url = data.url || (typeof location !== "undefined" && location ? location.href : "");
+    return isHostedUserContent(data.hostname, url);
+  }
+  function _isOfficialPageHost(data) {
+    if (!data) return false;
+    if (!isOfficialDomain(data.hostname)) return false;
+    return !_hostedUcOf(data);
   }
   function _isUnrendered(data) {
     if (data._unrenderedCache !== void 0) return data._unrenderedCache;
@@ -3232,12 +3281,43 @@ var SFBundle = (() => {
     }
     return false;
   }
+  var HOSTED_IMPERSONATION_WEIGHT = 20;
+  var HOSTED_CLAIM_OFFICIAL_RE = /官方网站|官网|官方平台|官方网址|官方入口|唯一官网|唯一官方|官方正版|官方下载|官方客户端|官方版|官方指定|授权下载|正版下载|official\s+(?:website|site|page)/i;
+  function _hostedClaimMismatch(data) {
+    if (!_hostedUcOf(data)) return null;
+    const h = String(data && data.hostname || "").toLowerCase().replace(WWW_RE, "");
+    const t = String(data && data.title || "").trim().toLowerCase();
+    if (!h || !t || !HOSTED_CLAIM_OFFICIAL_RE.test(t)) return null;
+    const tables = _correctTables();
+    let best = null;
+    for (let i = 0; i < tables.brands.length; i++) {
+      const rawKey = tables.brands[i];
+      const key = String(rawKey || "").toLowerCase();
+      if (!key) continue;
+      const e = tables.map.get(rawKey);
+      if (!e || !e.domain && !(e.sites && e.sites.length)) continue;
+      let hit = "";
+      if (_serpTermInTitle(t, key)) hit = key;
+      if (!hit) {
+        const prod = String(e.product || "").toLowerCase();
+        if (prod.length >= 2 && _serpTermInTitle(t, prod)) hit = prod;
+      }
+      if (!hit) continue;
+      if (!best || hit.length > best.len) {
+        best = { brand: key, len: hit.length, entry: e, display: String(e.product || rawKey || key) };
+      }
+    }
+    if (!best) return null;
+    if (_hostCoveredByEntry(h, best.entry)) return null;
+    const officialDomain = String(best.entry.domain || best.entry.sites && best.entry.sites[0] && best.entry.sites[0].host || "");
+    return { brand: best.brand, display: best.display, officialDomain };
+  }
   function serpClaimMismatch(hostname, title) {
     const h = String(hostname || "").toLowerCase().replace(WWW_RE, "");
     const t = String(title || "").trim().toLowerCase();
     if (!h || h.indexOf(".") === -1 || !t) return null;
     if (!_SERP_CLAIM_OFFICIAL_RE.test(t) || _SERP_CLAIM_SKIP_RE.test(t)) return null;
-    if (isTrustedPlatform(h) || isOfficialDomain(h)) return null;
+    if (isTrustedPlatform(h) || isOfficialDomain(h) && !isHostedUserContentHost(h)) return null;
     const tables = _correctTables();
     let best = null;
     for (let i = 0; i < tables.brands.length; i++) {
@@ -3343,6 +3423,18 @@ var SFBundle = (() => {
     const h = (data.hostname || "").toLowerCase().replace(/^www\./, "");
     const isSelfCloud = h && (DATA.CLOUD_DISK_HOSTS || []).some((c) => h.indexOf(c) !== -1);
     if (isSelfCloud) return mk(false, 0, M("LBL_SPOOF"), "");
+    if (_hostedUcOf(data)) {
+      const hm = _hostedClaimMismatch(data);
+      if (!hm) return mk(false, 0, M("LBL_SPOOF"), "");
+      const hr = mk(
+        true,
+        HOSTED_IMPERSONATION_WEIGHT,
+        M("LBL_HOSTED_IMPERSONATION"),
+        M("SPOOF_HOSTED_CLAIM_01", { p0: hm.display, p1: h })
+      );
+      hr.soft = true;
+      return hr;
+    }
     const sig = getBrandSignal(data);
     if (!sig) return mk(false, 0, M("LBL_SPOOF"), "");
     const r = mk(true, sig.weight, sig.tier === "basic" ? M("LBL_SPOOF") : M("LBL_SPOOF_VARIANT"), sig.detail);
@@ -3462,6 +3554,46 @@ var SFBundle = (() => {
     if (w > 28) w = 28;
     return w > 0 ? mk(true, w, M("LBL_CODE_ENGINEERING"), joinM(bits, "DOM_CODE_ENGINEERING_24")) : mk(false, 0, M("LBL_CODE_ENGINEERING"), "");
   }
+  function _extPkgAbuse(data) {
+    const pageHost = (data.hostname || "").toLowerCase().replace(WWW_RE, "");
+    const pageReg = getRegistrableDomain(pageHost);
+    const pageBrand = getSiteBrandLabel(pageHost);
+    const title = (data.title || "").toLowerCase();
+    if (!title || !blobHasBrand(_cleanBrandBlob(title))) return null;
+    if (_isOfficialPageHost(data)) return null;
+    if (_isBrandSelfSiteData(data)) return null;
+    if (isTrustedDownloadHost(pageHost)) return null;
+    const NAV_RE = /(?:帮助|文档|关于|客服|支持|教程|指南|说明书|常见问题|下载说明|help|docs?|documentation|about|support|contact|guide|manual|tutorial|faq)/i;
+    const FILE_RE = /\.(?:exe|msi|msix|msp|zip|rar|7z|apk|dmg|pkg|scr|bat|cmd|vbs|lnk)(?:[?#]|$)/i;
+    const byHref = {};
+    const links = data.links || [];
+    for (let i = 0; i < links.length; i++) {
+      const l = links[i];
+      const href = l && l.href || "";
+      if (!href || SKIP_HREF_RE.test(href)) continue;
+      const label = String(l && l.text || "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 40);
+      if (!label || !NAV_RE.test(label)) continue;
+      let host = "";
+      try {
+        host = _linkHost(l, pageHost);
+      } catch (e) {
+        continue;
+      }
+      if (!host || host === pageHost) continue;
+      if (pageReg && getRegistrableDomain(host) === pageReg || pageBrand && getSiteBrandLabel(host) === pageBrand) continue;
+      const c = classifyLinkCached(l);
+      if (!(c === "exec" || c === "archive" || FILE_RE.test(href))) continue;
+      if (!byHref[href]) byHref[href] = { n: 0, labels: {}, host };
+      byHref[href].n++;
+      byHref[href].labels[label] = 1;
+    }
+    for (const k in byHref) {
+      const rec = byHref[k];
+      const labels = Object.keys(rec.labels).length;
+      if (rec.n >= 5 && labels >= 3) return { n: rec.n, labels, host: rec.host };
+    }
+    return null;
+  }
   function detLinkAnalysis(data) {
     const links = data.links || [];
     const pageHost = (data.hostname || "").toLowerCase().replace(WWW_RE, "");
@@ -3512,6 +3644,11 @@ var SFBundle = (() => {
     if (domains.size >= 6 && dlRatio >= 0.25) {
       w += 8;
       bits.push(M("DL_LINK_ANALYSIS_25", { p0: domains.size }));
+    }
+    const _epa = _extPkgAbuse(data);
+    if (_epa) {
+      w += 8;
+      bits.push(M("DL_EXT_PKG_ABUSE_01", { p0: _epa.labels, p1: _epa.n, p2: _epa.host }));
     }
     if (w > 24) w = 24;
     if (brandSelf && w > 8) w = 8;
@@ -3820,13 +3957,75 @@ var SFBundle = (() => {
     ]));
     return mk(false, 0, M("LBL_SOCIAL"), "");
   }
+  var JSONLD_SEARCH_SUFFIXES = ["bing.com", "google.com", "google.com.hk", "google.co.jp", "baidu.com", "sogou.com", "so.com", "sm.cn", "yandex.com", "yandex.ru", "duckduckgo.com", "search.yahoo.com", "yahoo.com", "naver.com"];
+  function _jsonLdSignals(data) {
+    const out = { publisherBrand: "", searchHost: "", ratingInflated: false };
+    const arr = Array.isArray(data.jsonLd) ? data.jsonLd : [];
+    if (!arr.length) return out;
+    const pageBrand = getSiteBrandLabel((data.hostname || "").toLowerCase().replace(WWW_RE, ""));
+    const body = data._lowerHtml || "";
+    for (let i = 0; i < arr.length; i++) {
+      const rec = arr[i];
+      if (!rec || typeof rec !== "object") continue;
+      const hosts = Array.isArray(rec.downloadHosts) ? rec.downloadHosts : [];
+      for (let k = 0; k < hosts.length && !out.searchHost; k++) {
+        const h = String(hosts[k] || "").toLowerCase();
+        if (!h) continue;
+        for (let si = 0; si < JSONLD_SEARCH_SUFFIXES.length; si++) {
+          const suf = JSONLD_SEARCH_SUFFIXES[si];
+          if (h === suf || h.slice(-(suf.length + 1)) === "." + suf) {
+            out.searchHost = h;
+            break;
+          }
+        }
+      }
+      if (!out.publisherBrand) {
+        const names = [].concat(Array.isArray(rec.publishers) ? rec.publishers : []).concat(Array.isArray(rec.authors) ? rec.authors : []);
+        for (let k = 0; k < names.length; k++) {
+          const nm = String(names[k] || "").toLowerCase();
+          if (!nm || !blobHasBrand(nm)) continue;
+          const b = _matchedBrand(nm);
+          if (b && b !== pageBrand) {
+            out.publisherBrand = b;
+            break;
+          }
+        }
+      }
+      if (!out.ratingInflated && Number(rec.ratingCount) >= 1e5) {
+        out.ratingInflated = /(?:\d+(?:\.\d+)?\s*(?:亿|万)\s*(?:用户|人|下载|次)|\b\d+(?:\.\d+)?\s*(?:million|billion)\s*(?:users?|downloads?))/i.test(body);
+      }
+    }
+    return out;
+  }
   function detFakeOfficial(data) {
-    if (isOfficialDomain(data.hostname)) return mk(false, 0, M("LBL_FAKE_OFFICIAL"), "");
+    if (_isOfficialPageHost(data)) return mk(false, 0, M("LBL_FAKE_OFFICIAL"), "");
     if (_isBrandSelfSiteData(data)) return mk(false, 0, M("LBL_FAKE_OFFICIAL"), "");
-    const text = data._titleHtmlLower;
+    const text = data._titleHtmlLower || "";
     let n = 0;
     for (const kw of FAKE_OFFICIAL_LOWER) if (text.includes(kw)) n++;
-    if (n > 0) return mk(true, Math.min(n * 4, 16), M("LBL_FAKE_OFFICIAL"), M("SCAM_FAKE_OFFICIAL_03", { p0: n }));
+    const jl = _jsonLdSignals(data);
+    const bits = [];
+    if (n > 0) bits.push(M("SCAM_FAKE_OFFICIAL_03", { p0: n }));
+    let extra = 0;
+    if (jl.publisherBrand) {
+      extra++;
+      bits.push(M("SCAM_FAKE_OFFICIAL_JSONLD_01", { p0: jl.publisherBrand }));
+    }
+    if (jl.searchHost) {
+      extra++;
+      bits.push(M("SCAM_JSONLD_DL_SEARCH_02", { p0: jl.searchHost }));
+    }
+    if (jl.ratingInflated) {
+      extra++;
+      bits.push(M("SCAM_JSONLD_RATING_03"));
+    }
+    const total = n + extra;
+    if (total > 0) return mk(
+      true,
+      Math.min(total * 4, 16),
+      M("LBL_FAKE_OFFICIAL"),
+      bits.length === 1 ? bits[0] : joinM(bits, "SEP_SEMI")
+    );
     return mk(false, 0, M("LBL_FAKE_OFFICIAL"), "");
   }
   function _isExternalRedirectTarget(url, pageHost) {
@@ -3980,7 +4179,29 @@ var SFBundle = (() => {
       return c === "exec" || c === "archive" || c === "cloud" || c === "download";
     });
   }
+  function _isSoftwareCatalog(data) {
+    if (data._softCatalog !== void 0) return data._softCatalog;
+    let items = 0;
+    const brands = /* @__PURE__ */ new Set();
+    const links = data.links || [];
+    for (let i = 0; i < links.length; i++) {
+      const l = links[i];
+      const href = String(l && l.href || "");
+      if (!href) continue;
+      if (!/(?:\/(?:detail|details|soft|software|app|apps|down|xiazai|az)\/|[?&](?:id|softid|appid|soft_id)=\d)/i.test(href)) continue;
+      items++;
+      const blob = _cleanBrandBlob((l && l.text || "") + " " + href);
+      if (blobHasBrand(blob)) {
+        const b = _matchedBrand(blob);
+        if (b) brands.add(b);
+      }
+      if (items >= 40) break;
+    }
+    data._softCatalog = items >= 8 && brands.size >= 2;
+    return data._softCatalog;
+  }
   function detBrandedExe(data) {
+    if (_isSoftwareCatalog(data)) return mk(false, 0, M("LBL_BRANDED_EXE"), "");
     const links = data.links || [];
     const pageHost = (data.hostname || "").toLowerCase().replace(WWW_RE, "");
     let trustedHit = null;
@@ -4025,6 +4246,7 @@ var SFBundle = (() => {
     return mk(false, 0, M("LBL_BRANDED_EXE"), "");
   }
   function detBrandedSoftSite(data) {
+    if (_isSoftwareCatalog(data)) return mk(false, 0, M("LBL_BRANDED_SOFT_SITE"), "");
     if (!hasDownloadLink(data)) return mk(false, 0, M("LBL_BRANDED_SOFT_SITE"), "");
     const pageHost = (data.hostname || "").toLowerCase().replace(WWW_RE, "");
     const pageBrand = getSiteBrandLabel(pageHost);
@@ -4230,7 +4452,7 @@ var SFBundle = (() => {
       if (pageHost.indexOf(b) !== -1 || pageTitle.indexOf(b) !== -1) ownBrands.add(b);
     }
     const pageReg = _regDomain(pageHost);
-    if (isOfficialDomain(pageHost)) return mk(false, 0, M("LBL_FRIENDLY_LINKS"), "");
+    if (_isOfficialPageHost(data)) return mk(false, 0, M("LBL_FRIENDLY_LINKS"), "");
     const unrelated = /* @__PURE__ */ new Set();
     for (const l of links) {
       const href = (l.href || "").trim();
@@ -4412,7 +4634,7 @@ var SFBundle = (() => {
     const label = M("LBL_THIRD_PARTY_WRAPPER");
     const title = String(data.title || "").toLowerCase();
     if (!title || !blobHasBrand(title)) return mk(false, 0, label, "");
-    if (isOfficialDomain(data.hostname)) return mk(false, 0, label, "");
+    if (_isOfficialPageHost(data)) return mk(false, 0, label, "");
     const pageHost = (data.hostname || "").toLowerCase().replace(WWW_RE, "");
     if (isTrustedDownloadHost(pageHost)) return mk(false, 0, label, "");
     if (getSpoof(data)) return mk(false, 0, label, "");
@@ -4492,6 +4714,7 @@ var SFBundle = (() => {
   }
   var ADSEO_RE = /(?:https?:)?\/\/(?:[a-z0-9-]+\.)*adseo\.com\.cn(?=[\/:'"?\s]|$)/i;
   var NOAH_API_RE = /(?:https?:)?\/\/((?:[a-z0-9-]+\.)*noah[a-z0-9.-]*)\/[a-z0-9_\/\-]*api\.php/gi;
+  var SPST2_RE = /(?:https?:)?\/\/(?:[a-z0-9-]+\.)*spst2\.com(?=[\/:'"?\s]|$)/i;
   function isNoahInfraHost(host, pageHost) {
     host = String(host || "").toLowerCase();
     if (!host) return false;
@@ -4524,7 +4747,14 @@ var SFBundle = (() => {
     if (extHits.length && extHits[0] && extHits[0].host) {
       hits.push(M("INTEL_BLACKHAT_FINGERPRINT_05", { p0: String(extHits[0].host).slice(0, 80) }));
     }
-    if (!hits.length) return mk(false, 0, M("LBL_BLACKHAT_FINGERPRINT"), "");
+    if (!hits.length) {
+      if (SPST2_RE.test(hay)) {
+        const r = mk(true, 12, M("LBL_BLACKHAT_FINGERPRINT"), M("INTEL_BLACKHAT_FINGERPRINT_06"));
+        r.soft = true;
+        return r;
+      }
+      return mk(false, 0, M("LBL_BLACKHAT_FINGERPRINT"), "");
+    }
     return mk(true, 45, M("LBL_BLACKHAT_FINGERPRINT"), M("INTEL_BLACKHAT_MAIN", { p0: joinM(hits, "INTEL_BLACKHAT_FINGERPRINT_01") }));
   }
   function detAntiDeveloper(data) {
@@ -4541,6 +4771,41 @@ var SFBundle = (() => {
     if (!sig.length) return mk(false, 0, M("LBL_ANTI_DEVELOPER"), "");
     return mk(true, 20, M("LBL_ANTI_DEVELOPER"), M("DOM_ANTI_DEVELOPER_MAIN", { p0: joinM(sig, "DOM_ANTI_DEVELOPER_14") }));
   }
+  function _isPublicIpv4(host) {
+    const s = String(host || "").trim();
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(s)) return false;
+    const parts = s.split(".").map(Number);
+    for (let i = 0; i < 4; i++) if (!(parts[i] >= 0 && parts[i] <= 255)) return false;
+    const a = parts[0], b = parts[1];
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    return true;
+  }
+  function _publicIpDownloadHost(data) {
+    const pageHost = (data.hostname || "").toLowerCase().replace(WWW_RE, "");
+    const links = data.links || [];
+    const seen = {};
+    for (let i = 0; i < links.length; i++) {
+      const l = links[i];
+      const href = l && l.href || "";
+      if (!href || SKIP_HREF_RE.test(href)) continue;
+      const c = classifyLinkCached(l);
+      if (c !== "exec" && c !== "archive" && c !== "download" && c !== "cloud") continue;
+      let host = "";
+      try {
+        host = _linkHost(l, pageHost);
+      } catch (e) {
+        continue;
+      }
+      if (!host || seen[host]) continue;
+      if (_isPublicIpv4(host)) return host;
+      seen[host] = 1;
+    }
+    return "";
+  }
   function detSuspiciousTld(data) {
     const h = (data.hostname || "").toLowerCase();
     const tld = h.split(".").pop();
@@ -4556,9 +4821,23 @@ var SFBundle = (() => {
       }
       return d >= 4 && a >= 4;
     });
-    if (inList || randomish) {
-      const d = inList ? M("DOM_SUSPICIOUS_TLD_13", { p0: tld }) : M("DOM_SUSPICIOUS_TLD_12");
-      return mk(true, inList ? 8 : 20, M("LBL_DOMAIN_STRUCTURE"), d);
+    const bits = [];
+    let w = 0;
+    if (inList) {
+      w = 8;
+      bits.push(M("DOM_SUSPICIOUS_TLD_13", { p0: tld }));
+    } else if (randomish) {
+      w = 20;
+      bits.push(M("DOM_SUSPICIOUS_TLD_12"));
+    }
+    const ipHost = _publicIpDownloadHost(data);
+    if (ipHost) {
+      w += 6;
+      if (w > 20) w = 20;
+      bits.push(M("DOM_IP_HOST_DOWNLOAD_01", { p0: ipHost }));
+    }
+    if (w > 0) {
+      return mk(true, w, M("LBL_DOMAIN_STRUCTURE"), bits.length === 1 ? bits[0] : joinM(bits, "SEP_SEMI"));
     }
     return mk(false, 0, M("LBL_DOMAIN_STRUCTURE"), "");
   }
@@ -4891,8 +5170,10 @@ var SFBundle = (() => {
       };
     }
     const _cloudWhitePath = matchCloudWhiteUrl(_pageUrl);
+    const _hostedUc = isHostedUserContent(data.hostname, _pageUrl);
+    data._hostedUc = _hostedUc;
     const _officialHost = isOfficialDomain(data.hostname);
-    if (_cloudWhitePath || _officialHost && _officialExitConfirmed(data)) {
+    if (_cloudWhitePath || _officialHost && !_hostedUc && _officialExitConfirmed(data)) {
       const _cloudWhite = isCloudOfficial(data.hostname);
       const _key = _cloudWhitePath ? "cloudWhitePath" : _cloudWhite ? "cloudWhite" : "builtinWhite";
       return {
@@ -5499,6 +5780,41 @@ var SFBundle = (() => {
   var SHADOW_TOGGLE_WINDOW_MS = 3e3;
   var NAV_CHAIN_WINDOW_MS = 3e3;
   var RESOURCE_TYPES = { fetch: 1, xmlhttprequest: 1, script: 1, iframe: 1, other: 1 };
+  var STRUCT_CN_SUFFIX_RE = /\.(?:com|net|org|gov|edu|ac)\.cn$|\.hl\.cn$/;
+  var STRUCT_PROMO_TOKENS = " official guanfang guanwang xiazai download down setup install pc win mac for free zh zhcn chinese china gf gw app apps soft cloud pro plus ";
+  function _structRisk(host, official) {
+    const h = String(host || "").toLowerCase().replace(/^www\./, "").replace(/:\d+$/, "");
+    if (!h || h.indexOf(".") === -1) return null;
+    const labels = h.split(".");
+    const cnSuffix = STRUCT_CN_SUFFIX_RE.test("." + h);
+    const mainLabel = cnSuffix ? labels[labels.length - 3] || "" : labels[labels.length - 2] || "";
+    const cnHyphen = !!(cnSuffix && mainLabel && mainLabel.indexOf("-") !== -1);
+    let randomLabel = false;
+    let hyphenAffix = false;
+    for (let i = 0; i < labels.length - 1; i++) {
+      const l = labels[i];
+      if (l.length >= 14 && /^[a-z0-9]+$/.test(l)) {
+        let d = 0, a = 0;
+        for (let j = 0; j < l.length; j++) {
+          const c = l.charCodeAt(j);
+          if (c >= 48 && c <= 57) d++;
+          else if (c >= 97 && c <= 122) a++;
+        }
+        if (d >= 4 && a >= 4) randomLabel = true;
+      }
+      if (l.indexOf("-") !== -1) {
+        const parts = l.split("-");
+        for (let k = 0; k < parts.length; k++) {
+          if (parts[k] && STRUCT_PROMO_TOKENS.indexOf(" " + parts[k] + " ") !== -1) {
+            hyphenAffix = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!cnHyphen && !randomLabel && !hyphenAffix) return null;
+    return { cnHyphen, randomLabel, hyphenAffix, official: !!official, labelLen: mainLabel.length };
+  }
   function _num(v) {
     return typeof v === "number" && isFinite(v) ? v : -1;
   }
@@ -5716,6 +6032,11 @@ var SFBundle = (() => {
           }
         }
       }
+      const _host = ctx && typeof ctx.host === "string" ? ctx.host : "";
+      if (_host) {
+        const sr = _structRisk(_host, official);
+        if (sr) addShadow("BEH_STRUCT_RISK", sr);
+      }
     } catch (e) {
       return { facts: [], shadow: [] };
     }
@@ -5844,6 +6165,11 @@ var SFBundle = (() => {
       zh_CN: (p) => `发现 ${p.p0} 个第三方域名承载下载/可执行入口`,
       en_US: (p) => `${p.p0} third-party domain(s) serve download / executable entries`
     },
+    // ★ 2026-12-27（DEVELOP5 P2）：常规导航标签被劫持到同一外部安装包
+    DL_EXT_PKG_ABUSE_01: {
+      zh_CN: (p) => `帮助/文档/关于等 ${p.p0} 种导航标签共 ${p.p1} 处均指向同一外部安装包（${p.p2}）`,
+      en_US: (p) => `${p.p0} kinds of navigation labels (help/docs/about, ${p.p1} occurrences) all point to the same external installer (${p.p2})`
+    },
     // ★ 2026-12-23（对齐原版「可信下载平台只降权」）：可信分发平台的跨域下载按 3 分/个降权计分
     DL_CROSS_DOMAIN_DOWNWEIGHT_27: {
       zh_CN: (p) => `其中 ${p.p0} 个为可信分发平台（降权计分）`,
@@ -5907,6 +6233,11 @@ var SFBundle = (() => {
     DOM_SUSPICIOUS_TLD_13: {
       zh_CN: (p) => `域名使用廉价/免费 TLD(.${p.p0})`,
       en_US: (p) => `Domain uses a cheap / free TLD (.${p.p0})`
+    },
+    // ★ 2026-12-27（DEVELOP5 P2）：下载链接目标为公网 IP
+    DOM_IP_HOST_DOWNLOAD_01: {
+      zh_CN: (p) => `下载链接直指公网 IP（${p.p0}）`,
+      en_US: (p) => `Download link points directly to a public IP address (${p.p0})`
     },
     // ★ 2026-12-22 P0：阈值抬到 95 后，两类「机制组合」仍应直接判危（不靠裸分堆到 95）
     DOM_SUSPICIOUS_TLD_14: { zh_CN: "脚本集中下载地址 + 占位下载按钮 + 反调试/假冒官方话术，判定为具有较高风险", en_US: "central download endpoint via script plus placeholder download buttons and anti-debug / fake-official wording; rated high risk" },
@@ -5988,6 +6319,7 @@ var SFBundle = (() => {
     INTEL_BLACKHAT_FINGERPRINT_01: { zh_CN: "、", en_US: ", " },
     INTEL_BLACKHAT_FINGERPRINT_03: { zh_CN: "noah 域名的 /api.php（银狐系取链后端）", en_US: "/api.php on a noah domain (a Silver Fox link-fetching backend)" },
     INTEL_BLACKHAT_FINGERPRINT_04: { zh_CN: "adseo.com.cn（黑产 SEO 站群服务）", en_US: "adseo.com.cn (black-hat SEO network service)" },
+    INTEL_BLACKHAT_FINGERPRINT_06: { zh_CN: "引用 spst2.com 统计/推广脚本资源", en_US: "References spst2.com stats / promotion script resources" },
     // ★ 2026-12-24：外部脚本源码里引用已知恶意域名（只读扫描结果）
     INTEL_BLACKHAT_FINGERPRINT_05: {
       zh_CN: (p) => `外部脚本引用了已知恶意域名 ${p.p0}`,
@@ -6018,6 +6350,19 @@ var SFBundle = (() => {
       zh_CN: (p) => `非官方域名却使用「${p.p0}」处官方话术`,
       en_US: (p) => `A non-official domain uses official-sounding wording ${p.p0} time(s)`
     },
+    // ★ 2026-12-27（DEVELOP5 P1）：JSON-LD 交叉核对（并入 fakeOfficial 补充证据，不单独立维）
+    SCAM_FAKE_OFFICIAL_JSONLD_01: {
+      zh_CN: (p) => `JSON-LD 发布者自称「${p.p0}」品牌`,
+      en_US: (p) => `JSON-LD publisher claims the "${p.p0}" brand`
+    },
+    SCAM_JSONLD_DL_SEARCH_02: {
+      zh_CN: (p) => `JSON-LD 下载地址指向搜索引擎/门户（${p.p0}）`,
+      en_US: (p) => `JSON-LD download URL points to a search engine / portal (${p.p0})`
+    },
+    SCAM_JSONLD_RATING_03: {
+      zh_CN: "「JSON-LD 评分数异常夸大且正文宣称巨量用户」",
+      en_US: "JSON-LD rating count is implausibly inflated alongside huge user-count claims in the text"
+    },
     SCAM_SOCIAL_04: { zh_CN: "（非交付页，弱词不计分）", en_US: " (not a delivery page, so weak terms are not scored)" },
     SCAM_SOCIAL_05: {
       zh_CN: (p) => `命中强诱导话术 ${p.p0} 处、一般可疑词 ${p.p1} 处`,
@@ -6025,6 +6370,10 @@ var SFBundle = (() => {
     },
     // ── SPOOF ──
     SPOOF_BRAND_OFFICIAL_CLAIM_01: { zh_CN: "；页面同时以「官方」身份自居", en_US: '; the page also presents itself as "official"' },
+    SPOOF_HOSTED_CLAIM_01: {
+      zh_CN: (p) => `托管页「${p.p1}」上的页面声称「${p.p0}」官方，但该主机不属于该品牌官网`,
+      en_US: (p) => `The page on hosted host "${p.p1}" claims to be the official site of "${p.p0}", but this host does not belong to that brand`
+    },
     SPOOF_ECT_BRAND_VARIANT_02: {
       zh_CN: (p) => `域名「${p.p0}」与品牌词「${p.p1}」编辑距离 ${p.p2}（首尾分别保留 ${p.p3}/${p.p4} 个字符，中间被替换或调换），疑似拼写变体仿冒`,
       en_US: (p) => `Domain "${p.p0}" is edit-distance ${p.p2} from the brand keyword "${p.p1}" (first ${p.p3} and last ${p.p4} characters kept, middle replaced or transposed) — likely a spelling variant`
@@ -6135,6 +6484,7 @@ var SFBundle = (() => {
     LBL_SPOOF: { zh_CN: "域名仿冒官方品牌", en_US: "Domain impersonates an official brand" },
     LBL_TRUSTED_SUFFIX: { zh_CN: "政府/教育/科研机构信任域", en_US: "Trusted government / education / research domain" },
     LBL_SPOOF_VARIANT: { zh_CN: "域名仿冒官方品牌（拼写变体）", en_US: "Domain impersonates an official brand (spelling variant)" },
+    LBL_HOSTED_IMPERSONATION: { zh_CN: "免费托管页仿冒官方品牌", en_US: "Free hosted page impersonates an official brand" },
     LBL_ICP_MISSING: { zh_CN: "缺少备案号（ICP）", en_US: "Missing ICP filing number" },
     LBL_ICP_STOLEN: { zh_CN: "盗用他人备案号", en_US: "Stolen ICP filing number" },
     LBL_LOW_QUALITY: { zh_CN: "低质量/AI生成痕迹", en_US: "Low-quality / AI-generated" },
@@ -6335,7 +6685,8 @@ var SFBundle = (() => {
         const host = String(data.hostname || data.behaviorTrace && data.behaviorTrace.host || "");
         const bv = evaluateBehaviorTrace(data.behaviorTrace, {
           host,
-          isOfficialHost: !!(host && isOfficialDomain(host)),
+          // 2026-12-27 P0：官方父域下的用户内容托管页不算「官方主机」（行为事实照常生效）
+          isOfficialHost: !!(host && isOfficialDomain(host) && !isHostedUserContent(host, data.url || "")),
           isTrustedHost: !!(host && isTrustedPlatform(host)),
           title: data.title || "",
           apiProbes: data.apiProbes || []
@@ -6359,6 +6710,8 @@ var SFBundle = (() => {
     LIST_TEXT,
     listReason: (k, w) => narrateReason(listReason(k, w), void 0, FACTS),
     isOfficialDomain,
+    isHostedUserContent,
+    isHostedUserContentHost,
     isExceptionHost,
     isBrandSelfSite,
     registerCloudOfficial,

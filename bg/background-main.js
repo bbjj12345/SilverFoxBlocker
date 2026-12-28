@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：4.25.16
+ *    版本：4.26.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -648,6 +648,35 @@ var SFBundleBackground = (() => {
     };
   }
 
+  // src/domain/download/name-signals.js
+  var BIDI_CONTROL_RE = /[\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+  var HIGH_RISK_NAME_EXT_RE = /\.(?:exe|msi|msix|msixbundle|msp|scr|com|pif|bat|cmd|vbs|vbe|js|jse|wsf|wsh|ps1|hta|lnk|msc|cpl|reg|jar|zip|rar|7z|tgz|gz|tar|bz2|xz|iso|img|dmg|pkg|apk|xapk|app)(?:[?#\s]|$)/i;
+  function _text(name) {
+    if (name == null) return "";
+    let s = String(name);
+    try {
+      s = decodeURIComponent(s);
+    } catch (e) {
+    }
+    return s.replace(/^.*[\\/]/, "");
+  }
+  function hasBidiControl(name) {
+    const raw = String(name == null ? "" : name);
+    if (!raw) return false;
+    if (BIDI_CONTROL_RE.test(raw)) return true;
+    return BIDI_CONTROL_RE.test(_text(raw));
+  }
+  function isLureFilename(name, themes) {
+    const s = _text(name).toLowerCase();
+    if (!s || !HIGH_RISK_NAME_EXT_RE.test(s)) return false;
+    const arr = Array.isArray(themes) ? themes : [];
+    for (let i = 0; i < arr.length; i++) {
+      const kw = String(arr[i] || "").toLowerCase();
+      if (kw && s.indexOf(kw) !== -1) return true;
+    }
+    return false;
+  }
+
   // src/domain/download/auto-guard.js
   var AUTO_ACTION = {
     /** 不干预，交给后续链路 */
@@ -682,6 +711,9 @@ var SFBundleBackground = (() => {
     if (!f.enabledGlobal) return { action: AUTO_ACTION.SKIP, reason: "disabled", siteKey };
     if (!f.autoDownloadGuard && !f.analyzing) {
       return { action: AUTO_ACTION.SKIP, reason: "guard-off", siteKey };
+    }
+    if (f.bidiName) {
+      return { action: AUTO_ACTION.CONFIRM, reason: "bidi-name", siteKey };
     }
     if (siteKey && !f.siteSeen) {
       return {
@@ -4052,8 +4084,10 @@ var SFBundleBackground = (() => {
         reason: reason || "auto"
       });
     }
-    function takenOverSimple(tabId, host, filename) {
-      tabMsg(tabId, { type: "sf-dl-taken-over", host, filename });
+    function takenOverSimple(tabId, host, filename, stage) {
+      const msg = { type: "sf-dl-taken-over", host, filename };
+      if (stage) msg.stage = stage;
+      tabMsg(tabId, msg);
     }
     function takenOver(tabIds, host, url, filename, stage) {
       each(tabIds, function(tid) {
@@ -4271,16 +4305,18 @@ var SFBundleBackground = (() => {
     function confirm(item, tabId, reason, siteKey) {
       const host = p.hostOf(item.url) || "";
       const filename = item.filename || p.fileOfUrl(item.url) || "";
-      p.pauseDownload(item.id, function(pausedOk) {
+      p.pauseDownload(item.id, function(pausedOk, pausedItem) {
         const tid = tabId != null && tabId >= 0 ? tabId : p.dlUiTab(item);
         if (!pausedOk) {
+          const st = pausedItem && pausedItem.state;
+          const stage = st === "complete" ? "complete" : st === "interrupted" ? "interrupted" : st === "in_progress" ? "unpaused" : "";
           try {
             if (tid != null && tid >= 0) {
-              notify.takenOverSimple(tid, host, filename);
+              notify.takenOverSimple(tid, host, filename, stage);
             }
           } catch (e) {
           }
-          log("[auto-dl] 下载已被下载器接管，未弹确认条：" + item.url);
+          log("[auto-dl] 下载未能暂停（" + (stage || "taken-over") + "），未弹确认条：" + item.url);
           return;
         }
         if (tid != null && tid >= 0) {
@@ -5009,7 +5045,7 @@ var SFBundleBackground = (() => {
     function note(rec) {
       try {
         if (!rec || !rec.url) return;
-        if (rec.highRisk) return;
+        if (rec.highRisk && !rec.nameSignal) return;
         const t = now();
         const url = String(rec.url);
         const prev = lastAt.get(url);
@@ -9715,7 +9751,7 @@ var SFBundleBackground = (() => {
     /* 4.2：下载判定的三个纯策略模型 + 补齐的闸门状态机 */
     createDownloadPolicy,
     createAnalysisGate,
-    url: { hostOf, originOfUrl, fileOfUrl, isLowRiskAsset },
+    url: { hostOf, originOfUrl, fileOfUrl, isLowRiskAsset, hasBidiControl, isLureFilename },
     limits: {
       STRONG_MATCH_MS,
       STRONG_RECENT_MS,

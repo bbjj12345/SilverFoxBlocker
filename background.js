@@ -586,12 +586,18 @@ function checkAutoDownload(item, settings, tabId) {
 
     // 采事实：全部是内存查表，无副作用，所以可以一次算齐
     // ★ 2026-12-15：highRisk 只算一次 —— assetSave 依赖它（高危永远不走静态资源豁免）
-    const _highRisk = isHighRiskFile(item.url, item);
+    // ★ 2026-12-27（DEVELOP5 P1）：文件名信号 —— BiDi 控制字符（强，直接押住确认）与诱饵词（影子观测）。
+    //   文件名优先取 item.filename（服务端定的最终名），缺失时退回 URL 末段。
+    const _dlNameRaw = item.filename || URLX.fileOfUrl(item.url) || '';
+    const _bidiName = !!(URLX.hasBidiControl && URLX.hasBidiControl(_dlNameRaw));
+    const _lureName = !!(URLX.isLureFilename && URLX.isLureFilename(_dlNameRaw, (self.SF_IOCS && self.SF_IOCS.LURE_THEMES) || []));
+    const _highRisk = isHighRiskFile(item.url, item) || _bidiName;
     const facts = {
       // 其它扩展（迅雷 / IDM 等）发起的下载交给 onCreated 里专门的分支，这里不抢判定
       byExtensionOther: !!item.byExtensionId && item.byExtensionId !== PF.runtime.id,
       // ★ 2026-11-27（四·F）：把 item 传进去 —— blob:/data: 下载只能靠 mime / 文件名判类型
       highRisk: _highRisk,
+      bidiName: _bidiName,
       /* 2026-12-15：图片/音视频/字体这类低危静态资源 → 不参与「无手势」判定。
          判据在 domain/download/url.js 的 isLowRiskAsset（文件名优先、mime/URL 兜底），
          这里只负责「先排除高危」再问它 —— 判定口径不在编排层复制第二份。 */
@@ -628,6 +634,9 @@ function checkAutoDownload(item, settings, tabId) {
         initiator: item.initiator || '',
         referrer: item.referrer || '',
         byExtensionId: item.byExtensionId || '',
+        bidiName: _bidiName,
+        lureName: _lureName,
+        nameSignal: !!(_bidiName || _lureName),
         highRisk: facts.highRisk,
         assetSave: facts.assetSave,
         gesture: facts.gesture,
