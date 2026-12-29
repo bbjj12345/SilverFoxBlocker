@@ -1685,21 +1685,26 @@ var AUTO_REPORT_FORBIDDEN_KEYS = {
   host: 1, landing: 1, brands: 1, vendors: 1, publishers: 1,
   downloadHosts: 1, generator: 1, hosts: 1, items: 1, targetHosts: 1
 };
+// 按键名递归拦截 0 态字段时会误伤同名的 1 态计数字段：fingerprint.counts.brands 是数字
+// （品牌槽位计数），不是 0 态的 brands 数组。按完整路径放行这一处，其余位置仍一律拒收。
+var AUTO_REPORT_FORBIDDEN_EXEMPT = { "fingerprint.counts.brands": 1 };
 
-function autoReportForbiddenKey(obj, depth) {
+function autoReportForbiddenKey(obj, depth, path) {
   if (!obj || typeof obj !== "object" || depth > 8) return "";
   if (Array.isArray(obj)) {
     for (var i = 0; i < obj.length && i < 200; i++) {
-      var r = autoReportForbiddenKey(obj[i], depth + 1);
-      if (r) return r;
+      var ra = autoReportForbiddenKey(obj[i], depth + 1, path || "");
+      if (ra) return ra;
     }
     return "";
   }
+  var base = path || "";
   var keys = Object.keys(obj);
   for (var k = 0; k < keys.length; k++) {
     var key = keys[k];
-    if (AUTO_REPORT_FORBIDDEN_KEYS[key]) return key;
-    var sub = autoReportForbiddenKey(obj[key], depth + 1);
+    var next = base ? (base + "." + key) : key;
+    if (AUTO_REPORT_FORBIDDEN_KEYS[key] && !AUTO_REPORT_FORBIDDEN_EXEMPT[next]) return key;
+    var sub = autoReportForbiddenKey(obj[key], depth + 1, next);
     if (sub) return sub;
   }
   return "";
@@ -1737,7 +1742,7 @@ async function handleAutoReport(request, env, cors) {
     if (!it || typeof it !== "object" || it.schema !== "sf-auto-1") {
       return autoReportJson({ ok: false, error: "INVALID_ITEM", index: i }, 400, cors);
     }
-    var bad = autoReportForbiddenKey(it, 0);
+    var bad = autoReportForbiddenKey(it, 0, "");
     if (bad) {
       return autoReportJson({ ok: false, error: "FORBIDDEN_FIELD", field: bad, index: i }, 400, cors);
     }
