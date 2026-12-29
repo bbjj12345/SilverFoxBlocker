@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：4.27.16
+ *    版本：4.28.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -2805,6 +2805,16 @@
     else if (WRAPPER_CTA_RE.test(label)) labelKind = "cta";
     else if (WRAPPER_ROLE_RE.test(label)) labelKind = "role";
     else if (/下载|download|安装|install|setup/i.test(label)) labelKind = "download";
+    let labelWrapperVendor = false;
+    if (!host) {
+      for (let i = 0; i < _VENDORS.length; i++) {
+        if (vendorMentions(label, _VENDORS[i])) {
+          labelWrapperVendor = true;
+          break;
+        }
+      }
+    }
+    const wrapperCtx = /通过|使用|管家|卫士|毒霸|软件管理|软件市场|下载器/.test(label);
     if (flags.hidden) evidence.push("hidden_element");
     if (flags.zeroOpacity) evidence.push("zero_opacity");
     if (flags.overlayCovered) evidence.push("overlay_covered");
@@ -2843,6 +2853,10 @@
       return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "", labelKind };
     }
     if (!host) {
+      if (ctaLabel && labelWrapperVendor && wrapperCtx) {
+        evidence.push("wrapper_cta_js");
+        return { category: "fake", evidence, host: "", destVendor: "", labelKind };
+      }
       if (cleanLabel) evidence.push("clean_label_unresolved");
       evidence.push(flags.jsPseudo ? "js_pseudo" : "no_href");
       return { category: "unknown", evidence, host: "", destVendor: "", labelKind };
@@ -2852,6 +2866,26 @@
       return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "", labelKind };
     }
     return { category: "unknown", evidence, host, destVendor: destVendor ? destVendor.key : "", labelKind };
+  }
+  function promotePseudoCleanDirect(results) {
+    const arr = Array.isArray(results) ? results : [];
+    let hasPseudoBad = false;
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i] && arr[i].audit;
+      if (a && a.category === "fake" && Array.isArray(a.evidence) && a.evidence.indexOf("wrapper_cta_js") !== -1) {
+        hasPseudoBad = true;
+        break;
+      }
+    }
+    if (!hasPseudoBad) return arr;
+    for (let i = 0; i < arr.length; i++) {
+      const r = arr[i];
+      const a = r && r.audit;
+      if (!a || a.category !== "unknown" || a.labelKind !== "clean") continue;
+      if (!Array.isArray(a.evidence) || a.evidence.indexOf("js_pseudo") === -1) continue;
+      r.audit = { category: "direct", evidence: ["clean_pair_direct"], host: "", destVendor: "", labelKind: "clean" };
+    }
+    return arr;
   }
   function summarize(results) {
     const arr = Array.isArray(results) ? results : [];
@@ -3273,6 +3307,7 @@
         });
         results.push({ el: c.el, label: c.label, href: c.hrefInfo.abs, audit, linkClass });
       }
+      promotePseudoCleanDirect(results);
       const summary = summarize(results.map(function(r) {
         const a = r.audit || {};
         return Object.assign({}, a, { href: r.href || "" });
@@ -9530,7 +9565,10 @@
       hagezi: { enabled: false, lastUpdated: 0, variant: "full" },
       // 第四 / 第五个静态名单源（AdBlock 语法，只收录整站域名规则）
       badware: { enabled: false, lastUpdated: 0 },
-      dsam: { enabled: false, lastUpdated: 0 }
+      dsam: { enabled: false, lastUpdated: 0 },
+      // ★ 2026-12-29：自动上报（嵌套 enabled，默认关）。必须列在本表：sync.get(DEFAULTS) 只返回
+      //   这里列出的键，漏掉它会让 settings.autoReport 恒为 undefined，内容脚本永远不入队本地记录。
+      autoReport: { enabled: false }
     };
     let lastResult = { analyzed: false };
     let unblocked = false;
@@ -11419,6 +11457,33 @@
         return;
       }
       const _inh = _inheritedLevel(location.hostname);
+      const _bp = data && data.brandPool;
+      const _makeTemplateReport = function() {
+        const _ea = data && data.entryAudit || {};
+        const _bpOk = !!(_bp && _bp.ok);
+        return {
+          host: location.hostname,
+          landing: String(location.pathname || "/").slice(0, 120),
+          brands: _bpOk && Array.isArray(_bp.brands) ? _bp.brands.slice(0, 8) : [],
+          vendors: _bpOk && Array.isArray(_bp.vendors) ? _bp.vendors.slice(0, 8) : [],
+          pool: !!(_bpOk && (_bp.pool || _bp.cloudGray)),
+          cloudGray: !!(_bpOk && _bp.cloudGray),
+          grayVersion: String(_bpOk && _bp.grayVersion || ""),
+          entryAudit: {
+            total: _ea.total || 0,
+            direct: _ea.direct || 0,
+            clean: _ea.clean || 0,
+            wrapper: _ea.wrapper || 0,
+            fake: _ea.fake || 0,
+            unknown: _ea.unknown || 0,
+            bad: _ea.bad || 0,
+            allBad: !!_ea.allBad,
+            hosts: Array.isArray(_ea.hosts) ? _ea.hosts.slice(0, 8) : [],
+            evidence: _ea.evidence && typeof _ea.evidence === "object" ? _ea.evidence : {},
+            labels: _ea.labels && typeof _ea.labels === "object" ? _ea.labels : {}
+          }
+        };
+      };
       let result;
       if (_badKey) {
         result = {
@@ -11548,7 +11613,6 @@
             });
           }
         }
-        const _bp = data && data.brandPool;
         if (_bp && _bp.ok && (_bp.pool || _bp.cloudGray)) {
           const _bpVendors = Array.isArray(_bp.vendors) ? _bp.vendors.slice(0, 8) : [];
           const _bpBrands = Array.isArray(_bp.brands) ? _bp.brands.slice(0, 8) : [];
@@ -11586,34 +11650,8 @@
             });
           }
         }
-        const _makeTemplateReport2 = function() {
-          const _ea = data && data.entryAudit || {};
-          const _bpOk = !!(_bp && _bp.ok);
-          return {
-            host: location.hostname,
-            landing: String(location.pathname || "/").slice(0, 120),
-            brands: _bpOk && Array.isArray(_bp.brands) ? _bp.brands.slice(0, 8) : [],
-            vendors: _bpOk && Array.isArray(_bp.vendors) ? _bp.vendors.slice(0, 8) : [],
-            pool: !!(_bpOk && (_bp.pool || _bp.cloudGray)),
-            cloudGray: !!(_bpOk && _bp.cloudGray),
-            grayVersion: String(_bpOk && _bp.grayVersion || ""),
-            entryAudit: {
-              total: _ea.total || 0,
-              direct: _ea.direct || 0,
-              clean: _ea.clean || 0,
-              wrapper: _ea.wrapper || 0,
-              fake: _ea.fake || 0,
-              unknown: _ea.unknown || 0,
-              bad: _ea.bad || 0,
-              allBad: !!_ea.allBad,
-              hosts: Array.isArray(_ea.hosts) ? _ea.hosts.slice(0, 8) : [],
-              evidence: _ea.evidence && typeof _ea.evidence === "object" ? _ea.evidence : {},
-              labels: _ea.labels && typeof _ea.labels === "object" ? _ea.labels : {}
-            }
-          };
-        };
         if (_bp && _bp.ok && Array.isArray(_bp.brands) && _bp.brands.length) {
-          result.templateReport = _makeTemplateReport2();
+          result.templateReport = _makeTemplateReport();
         }
         recomputeLevel(result, settings.sensitivity);
         if (chained && result.level !== "danger") {
