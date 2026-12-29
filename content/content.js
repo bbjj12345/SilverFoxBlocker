@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：4.26.16
+ *    版本：4.27.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -457,9 +457,12 @@
     function show(info) {
       const nb = info && typeof info.black === "number" ? info.black : 0;
       const nw = info && typeof info.white === "number" ? info.white : 0;
+      const ng = info && typeof info.gray === "number" ? info.gray : null;
+      const grayZh = ng !== null ? "、灰名单 " + ng + " 条" : "";
+      const grayEn = ng !== null ? ", " + ng + " gray-list entries" : "";
       const subText = t(
-        "本次同步：云端黑名单 " + nb + " 条、白名单 " + nw + " 条。重判会按新名单重新给本页打分，可能解除或新增拦截。",
-        "This sync: " + nb + " cloud blocklist entries and " + nw + " allowlist entries. Re-checking re-scores this page against the new lists and may add or lift blocks."
+        "本次同步：云端黑名单 " + nb + " 条" + grayZh + "、白名单 " + nw + " 条。重判会按新名单重新给本页打分，可能解除或新增拦截。",
+        "This sync: " + nb + " cloud blocklist entries" + grayEn + " and " + nw + " allowlist entries. Re-checking re-scores this page against the new lists and may add or lift blocks."
       );
       const exist = doc.getElementById("sfCloudUpdated");
       if (exist) {
@@ -997,7 +1000,8 @@
     sfCloudBlack: [],
     sfCloudCorrect: [],
     sfCloudException: [],
-    sfCloudListMeta: null
+    sfCloudListMeta: null,
+    sfCloudGray: null
   };
   function createCloudListStore(env) {
     const storageLocal = env.storageLocal || null;
@@ -1018,7 +1022,8 @@
         register.correct(o && Array.isArray(o.sfCloudCorrect) ? o.sfCloudCorrect : []);
       }
       const m = o && o.sfCloudListMeta;
-      rev = m && m.black && m.black.updated || 0;
+      const g = o && o.sfCloudGray;
+      rev = Math.max(m && m.black && m.black.updated || 0, g && typeof g.updated === "number" ? g.updated : 0);
     }
     function ensure() {
       if (promise) return promise;
@@ -1092,17 +1097,20 @@
       if (t - checkedAt < minIntervalMs) return;
       checkedAt = t;
       try {
-        storageLocal.get({ sfCloudListMeta: null, sfCloudBlack: [], sfCloudWhite: [] }, function(o) {
+        storageLocal.get({ sfCloudListMeta: null, sfCloudBlack: [], sfCloudWhite: [], sfCloudGray: null }, function(o) {
           try {
             if (runtime2) void runtime2.lastError;
           } catch (e) {
           }
           const m = o && o.sfCloudListMeta;
-          const r = m && m.black && m.black.updated || 0;
+          const gs = o && o.sfCloudGray;
+          const r = Math.max(m && m.black && m.black.updated || 0, gs && typeof gs.updated === "number" ? gs.updated : 0);
           if (!r || r <= store.rev()) return;
           apply({
             black: o && Array.isArray(o.sfCloudBlack) ? o.sfCloudBlack.length : 0,
             white: o && Array.isArray(o.sfCloudWhite) ? o.sfCloudWhite.length : 0,
+            gray: gs && Array.isArray(gs.domains) ? gs.domains.length : 0,
+            grayVersion: gs && gs.version ? String(gs.version) : "",
             updated: r
           });
         });
@@ -1117,7 +1125,7 @@
         visible = true;
       }
       if (!visible) {
-        pending = { black: msg.black, white: msg.white, updated: msg.updated || 0 };
+        pending = { black: msg.black, white: msg.white, gray: msg.gray, grayVersion: msg.grayVersion || "", updated: msg.updated || 0 };
       } else {
         apply(msg);
       }
@@ -2661,6 +2669,72 @@
     }
     return s.charAt(0) === "/" ? s : "/" + s;
   }
+  function entryPathOf(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    try {
+      const u = new URL(s, "https://local.invalid/");
+      const path = String(u.pathname || "/");
+      const query = String(u.search || "").replace(/^\?/, "");
+      if (!query) return path.slice(0, 160);
+      const keys = [];
+      const pairs = query.split("&").slice(0, 8);
+      for (let i = 0; i < pairs.length; i++) {
+        const eq = pairs[i].indexOf("=");
+        let k = eq === -1 ? pairs[i] : pairs[i].slice(0, eq);
+        try {
+          k = decodeURIComponent(k);
+        } catch (e) {
+        }
+        k = String(k || "").toLowerCase().replace(/[^a-z0-9_.-]/g, "").slice(0, 20);
+        if (k && keys.indexOf(k) === -1) keys.push(k);
+      }
+      keys.sort();
+      return (path + (keys.length ? "?" + keys.slice(0, 4).join("&") : "")).slice(0, 160);
+    } catch (e) {
+      return "";
+    }
+  }
+  var _DL_ACTION_SEG_RE = /^(?:download|down|dl)$/;
+  var _DL_ACTION_FILE_RE = /^(?:download|down)\.(?:php|html?|aspx?|ashx|jsp|cgi|do|action)$/;
+  var _DL_QUERY_KEYS = { module: 1, action: 1, act: 1, do: 1, op: 1, cmd: 1, method: 1, type: 1, task: 1 };
+  var _DL_QUERY_VAL_RE = /(?:^|[-_])(?:download|down)(?:$|[-_])/;
+  function isDownloadActionUrl(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return false;
+    let u = null;
+    try {
+      u = new URL(s, "https://local.invalid/");
+    } catch (e) {
+      return false;
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const path = String(u.pathname || "/").toLowerCase();
+    const segs = path.split("/").filter(Boolean);
+    const last = segs.length ? segs[segs.length - 1] : "";
+    if (_DL_ACTION_SEG_RE.test(last) || _DL_ACTION_FILE_RE.test(last)) return true;
+    for (let i = 0; i < segs.length; i++) {
+      if (!_DL_ACTION_SEG_RE.test(segs[i]) && !_DL_ACTION_FILE_RE.test(segs[i])) continue;
+      if (i === segs.length - 1) return true;
+      if (i === segs.length - 2 && /^(?:\d+|[0-9a-f][0-9a-f-]{7,})$/.test(segs[i + 1])) return true;
+    }
+    const q = u.search ? u.search.slice(1).toLowerCase() : "";
+    if (!q) return false;
+    const pairs = q.split("&");
+    for (let i = 0; i < pairs.length; i++) {
+      const eq = pairs[i].indexOf("=");
+      let k = eq === -1 ? pairs[i] : pairs[i].slice(0, eq);
+      let v = eq === -1 ? "" : pairs[i].slice(eq + 1);
+      try {
+        k = decodeURIComponent(k);
+        v = decodeURIComponent(v);
+      } catch (e) {
+      }
+      if ((k === "download" || k === "dl") && v !== "" && v !== "0" && v !== "false" && v !== "no") return true;
+      if (_DL_QUERY_KEYS[k] && _DL_QUERY_VAL_RE.test(v)) return true;
+    }
+    return false;
+  }
   function isSerpPage(hostname, pathOrHref) {
     const h = cleanHost(hostname);
     if (!h) return false;
@@ -2726,13 +2800,18 @@
     const vendorSelf = !!destVendor && (!!pageVendor && pageVendor.key === destVendor.key || vendorMentions(titleAndLabel, destVendor));
     const adHost = isAdHost(host);
     const evidence = [];
+    let labelKind = "other";
+    if (CLEAN_LABEL_RE.test(label)) labelKind = "clean";
+    else if (WRAPPER_CTA_RE.test(label)) labelKind = "cta";
+    else if (WRAPPER_ROLE_RE.test(label)) labelKind = "role";
+    else if (/下载|download|安装|install|setup/i.test(label)) labelKind = "download";
     if (flags.hidden) evidence.push("hidden_element");
     if (flags.zeroOpacity) evidence.push("zero_opacity");
     if (flags.overlayCovered) evidence.push("overlay_covered");
     if (flags.adContainer) evidence.push("ad_container");
     if (adHost) evidence.push("ad_host");
     if (evidence.length) {
-      return { category: "fake", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+      return { category: "fake", evidence, host, destVendor: destVendor ? destVendor.key : "", labelKind };
     }
     const directFile = linkClass === "exec" || linkClass === "archive" || FILE_EXT_RE.test(pathQuery) || FILE_EXT_RE.test(lowerHref);
     const wrapperPath = !!pathQuery && WRAPPER_PATH_RE.test(pathQuery) && !vendorSelf;
@@ -2751,41 +2830,61 @@
     }
     const isWrapper = wrapperPath || wrapperHost || roleLabel && !directFile && (wrapperPath || wrapperHost || ctaLabel || crossSite) || ctaLabel && !directFile && crossSite && !vendorSelf;
     if (isWrapper) {
-      return { category: "wrapper", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+      return { category: "wrapper", evidence, host, destVendor: destVendor ? destVendor.key : "", labelKind };
     }
     if (vendorSelf && (directFile || linkClass === "download" || linkClass === "other")) {
       evidence.push("vendor_official");
       if (directFile) evidence.push("direct_file");
-      return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+      return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "", labelKind };
     }
     if (directFile) {
       evidence.push("direct_file");
       if (!crossSite) evidence.push("same_site");
-      return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+      return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "", labelKind };
     }
     if (!host) {
       if (cleanLabel) evidence.push("clean_label_unresolved");
       evidence.push(flags.jsPseudo ? "js_pseudo" : "no_href");
-      return { category: "unknown", evidence, host: "", destVendor: "" };
+      return { category: "unknown", evidence, host: "", destVendor: "", labelKind };
     }
-    if (linkClass === "download" && !crossSite) {
+    if (linkClass === "download" && !crossSite && isDownloadActionUrl(rawHref)) {
       evidence.push("same_site_download");
-      return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+      return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "", labelKind };
     }
-    return { category: "unknown", evidence, host, destVendor: destVendor ? destVendor.key : "" };
+    return { category: "unknown", evidence, host, destVendor: destVendor ? destVendor.key : "", labelKind };
   }
   function summarize(results) {
     const arr = Array.isArray(results) ? results : [];
     let direct = 0, wrapper = 0, fake = 0, unknown = 0, maybeClean = 0;
+    const hosts = [];
+    const evidence = {};
+    const labels = { clean: 0, role: 0, cta: 0, download: 0, other: 0 };
+    const entries = [];
     for (let i = 0; i < arr.length; i++) {
-      const c = arr[i] && arr[i].category;
+      const r = arr[i] || {};
+      const c = r.category;
       if (c === "direct") direct++;
       else if (c === "wrapper") wrapper++;
       else if (c === "fake") fake++;
       else {
         unknown++;
-        const ev = arr[i] && arr[i].evidence || [];
+        const ev = r.evidence || [];
         if (ev.indexOf("clean_label_unresolved") !== -1) maybeClean++;
+      }
+      if (entries.length < 12) {
+        const cat = c === "direct" || c === "wrapper" || c === "fake" || c === "unknown" ? c : "unknown";
+        entries.push({ category: cat, path: entryPathOf(r.href) });
+      }
+      const lk = String(r.labelKind || "other");
+      if (labels[lk] == null) labels.other++;
+      else labels[lk]++;
+      const h = String(r.host || "");
+      if (h && hosts.indexOf(h) === -1 && hosts.length < 8) hosts.push(h);
+      const evs = Array.isArray(r.evidence) ? r.evidence : [];
+      for (let k = 0; k < evs.length; k++) {
+        const code = String(evs[k] || "");
+        if (!code) continue;
+        evidence[code] = (evidence[code] || 0) + 1;
       }
     }
     const total = arr.length;
@@ -2800,7 +2899,11 @@
       fake,
       unknown,
       bad,
-      allBad
+      allBad,
+      hosts,
+      evidence,
+      labels,
+      entries
     };
   }
 
@@ -2811,7 +2914,7 @@
   var CAT_ATTR = "data-sf-entry-cat";
   var BADGE_ATTR = "data-sf-entry-badge";
   var CANDIDATE_RE = /下载|download|安装包|安装程序|客户端|电脑版|pc版|setup|install/i;
-  var URL_HINT_RE = /download|\.exe|\.msi|\.dmg|\.apk|\.zip|\.rar|\.7z|\.tgz|\.tar\.gz|installer|setup/i;
+  var URL_HINT_RE = /\.exe|\.msi|\.dmg|\.apk|\.zip|\.rar|\.7z|\.tgz|\.tar\.gz|installer|setup/i;
   var ATTR_URLS = ["data-url", "data-href", "data-download", "data-link", "data-src", "data-file", "formaction"];
   var AD_CONTAINER_RE = /(?:^|[-_\s])(?:ads?|advert|advertisement|sponsor|sponsored|guanggao)(?:[-_\s]|$)|adsbygoogle/i;
   function createEntryAudit(env) {
@@ -3122,7 +3225,7 @@
           if (isSfUiElement(el)) continue;
           const label = textOf(el);
           const hrefInfo = extractHref(el);
-          const downloadish = CANDIDATE_RE.test(label) || hrefInfo.abs && (CANDIDATE_RE.test(hrefInfo.abs) || URL_HINT_RE.test(hrefInfo.abs));
+          const downloadish = CANDIDATE_RE.test(label) || hrefInfo.abs && (URL_HINT_RE.test(hrefInfo.abs) || isDownloadActionUrl(hrefInfo.abs));
           if (!downloadish) continue;
           candidates.push({ el, label: label.slice(0, MAX_LABEL), hrefInfo });
         }
@@ -3171,7 +3274,8 @@
         results.push({ el: c.el, label: c.label, href: c.hrefInfo.abs, audit, linkClass });
       }
       const summary = summarize(results.map(function(r) {
-        return r.audit;
+        const a = r.audit || {};
+        return Object.assign({}, a, { href: r.href || "" });
       }));
       lastSummary = summary;
       if (decoratePref) decorate(results, summary);
@@ -3552,7 +3656,7 @@
   var SERP_REPORT_SECRET_CODES = [100, 101, 102, 51, 50, 98, 54, 101, 50, 101, 50, 52, 54, 51, 54, 98, 99, 101, 50, 49, 101, 101, 102, 97, 101, 52, 101, 97, 53, 48, 53, 99, 53, 54, 49, 54, 48, 50, 53, 51, 48, 102, 52, 102, 50, 101, 101, 48, 97, 98, 57, 56, 51, 51, 49, 98, 49, 55, 50, 98, 49, 55, 49, 97];
 
   // src/app/content/serp-labels/feedback.js
-  var FEEDBACK_MAX = 2e3;
+  var FEEDBACK_MAX = 3e3;
   var TS_TIMEOUT_MS = 12e4;
   var POST_TIMEOUT_MS = 15e3;
   function decodeCodes(arr) {
@@ -5404,10 +5508,10 @@
     }
     function push(kind, ev) {
       try {
-        const cap = LIMITS[kind] || 0;
+        const cap2 = LIMITS[kind] || 0;
         let used = 0;
         for (let i = 0; i < events.length; i++) if (events[i] && events[i].kind === kind) used++;
-        if (cap > 0 && used >= cap) {
+        if (cap2 > 0 && used >= cap2) {
           truncated = true;
           counts.skippedCap++;
           return false;
@@ -6249,10 +6353,10 @@
     }
     return out;
   }
-  function _urlsInText(txt, out, cap) {
+  function _urlsInText(txt, out, cap2) {
     const re = /https?:\/\/[^\s"'<>\\]+/ig;
     let m, guard = 0;
-    while ((m = re.exec(String(txt || ""))) && guard++ < 200 && out.length < cap) {
+    while ((m = re.exec(String(txt || ""))) && guard++ < 200 && out.length < cap2) {
       out.push(m[0].replace(/[.,;]+$/, ""));
     }
   }
@@ -6309,16 +6413,16 @@
     }
     return out;
   }
-  function _extractFromText(text, kind, out, cap) {
+  function _extractFromText(text, kind, out, cap2) {
     const s = String(text || "");
     const reAbs = /https?:\/\/[^\s"'<>\\)\]}]+/ig;
     let m, guard = 0;
-    while ((m = reAbs.exec(s)) && guard++ < 300 && out.length < cap) {
+    while ((m = reAbs.exec(s)) && guard++ < 300 && out.length < cap2) {
       out.push({ raw: m[0].replace(/[.,;]+$/, ""), kind, text: "" });
     }
     const reRel = /['"](\/(?:go|goto|jump|redirect|redir|out|link|click|event|transfer|dl|download)(?:\/[^'"\s<>]{0,200})?)['"]/gi;
     guard = 0;
-    while ((m = reRel.exec(s)) && guard++ < 200 && out.length < cap) {
+    while ((m = reRel.exec(s)) && guard++ < 200 && out.length < cap2) {
       out.push({ raw: m[1], kind, text: "" });
     }
   }
@@ -6740,6 +6844,1213 @@
       if (e.id === id) return en ? e.en || e.id : e.zh || e.id;
     }
     return String(id || "");
+  }
+  function brandTerms(id) {
+    const key = String(id || "");
+    if (!key) return [];
+    for (let i = 0; i < BRAND_POOL_CATALOG.length; i++) {
+      const e = BRAND_POOL_CATALOG[i];
+      if (e.id !== key) continue;
+      const out = [];
+      const add = function(v) {
+        const s = String(v == null ? "" : v).trim();
+        if (s && out.indexOf(s) === -1) out.push(s);
+      };
+      add(e.id);
+      add(e.zh);
+      add(e.en);
+      const terms = Array.isArray(e.terms) ? e.terms : [];
+      for (let j = 0; j < terms.length; j++) add(terms[j]);
+      return out;
+    }
+    return [key];
+  }
+
+  // src/domain/fingerprint/index.js
+  var FP_SCHEMA = "sf-fp-4";
+  var MAX_SKELETON_TOKENS = 240;
+  var MAX_SCRIPT_PATHS = 8;
+  var MAX_API_TEMPLATES = 10;
+  var MAX_REDIRECT_PATHS = 8;
+  var MAX_CDN_HOSTS = 10;
+  var MAX_ITEMS2 = 6;
+  var MAX_TEMPLATE_LEN = 48;
+  var MAX_DOM_TAGS = 8;
+  var MAX_NET_HOSTS = 8;
+  var MAX_CLASS_TOKENS = 20;
+  var SKIP_SKELETON_TAGS = {
+    SCRIPT: 1,
+    STYLE: 1,
+    NOSCRIPT: 1,
+    TEMPLATE: 1,
+    SVG: 1,
+    PATH: 1,
+    LINK: 1,
+    META: 1,
+    BASE: 1,
+    TITLE: 1
+  };
+  var ENDPOINT_RE = /(?:^|\/)api(?:\/|\.|$)|\.(?:php|asp|aspx|ashx|jsp|do|cgi)(?:\?|$)|\/(?:download|dl|go|redirect|link|get|file|soft|update|ajax)(?:\/|\?|$)/i;
+  var DL_PATH_RE3 = /\.(?:exe|msi|scr|bat|cmd|ps1|vbs|zip|rar|7z|dmg|pkg|apk|iso|tar|gz)(?:\?|$)|\/(?:download|dl|down|go|out|link|redirect|file|soft)(?:\/|\?|$)/i;
+  function toHex8(n) {
+    let s = (n >>> 0).toString(16);
+    while (s.length < 8) s = "0" + s;
+    return s;
+  }
+  function fpHash(input) {
+    const s = String(input == null ? "" : input);
+    let a = 2166136261 >>> 0;
+    let b = 2654435769 >>> 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      a ^= c;
+      a = Math.imul(a, 16777619) >>> 0;
+      b ^= c + i * 31 & 65535;
+      b = Math.imul(b, 2246822507) >>> 0;
+    }
+    return toHex8(a) + toHex8(b);
+  }
+  function cap(n) {
+    const v = Number(n);
+    if (!isFinite(v) || v <= 0) return 0;
+    return Math.min(9999, Math.floor(v));
+  }
+  function safeDecode(seg) {
+    try {
+      return decodeURIComponent(seg);
+    } catch (e) {
+      return seg;
+    }
+  }
+  function normHashedFile(s) {
+    const m = /^(.*?)([._-])([0-9a-f]{6,32})(\.[a-z0-9]{1,8}(?:\.[a-z0-9]{1,8})?)$/.exec(s);
+    if (!m || !m[1]) return "";
+    if (!/[a-f]/.test(m[3]) || !/[0-9]/.test(m[3])) return "";
+    return m[1] + m[2] + ":hex" + m[4];
+  }
+  function normSegment(seg) {
+    let s = safeDecode(seg).toLowerCase();
+    if (!s) return "";
+    const hashed = normHashedFile(s);
+    if (hashed) return hashed;
+    if (/^\d+$/.test(s)) return ":n";
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)) return ":uuid";
+    if (/^[0-9a-f]{12,}$/.test(s)) return ":hex";
+    if (s.length >= 16 && /[a-z]/.test(s) && /\d/.test(s)) return ":rand";
+    if (/^[a-z0-9_-]{24,}$/.test(s)) return ":rand";
+    return s.replace(/[^a-z0-9._-]/g, "-").replace(/-+/g, "-").slice(0, 32) || "-";
+  }
+  function fpPathTemplate(raw) {
+    let s = String(raw == null ? "" : raw).trim();
+    if (!s) return "";
+    if (/^(?:javascript:|mailto:|tel:|data:|blob:|about:)/i.test(s)) return "";
+    s = s.replace(/^[a-z][a-z0-9+.-]*:\/\/[^\/?#]*/i, "").replace(/^\/\/[^\/?#]*/, "");
+    s = s.split("#")[0];
+    let query = "";
+    const qi = s.indexOf("?");
+    if (qi >= 0) {
+      query = s.slice(qi + 1);
+      s = s.slice(0, qi);
+    }
+    if (!s) s = "/";
+    if (s.charAt(0) !== "/") s = "/" + s;
+    const rawParts = s.split("/");
+    const parts = [];
+    for (let i = 0; i < rawParts.length; i++) {
+      if (!rawParts[i]) continue;
+      const n = normSegment(rawParts[i]);
+      if (n) parts.push(n);
+    }
+    let out = "/" + parts.slice(0, 8).join("/");
+    if (query) {
+      const keys = [];
+      const pairs = query.split("&").slice(0, 8);
+      for (let i = 0; i < pairs.length; i++) {
+        const k = safeDecode(pairs[i].split("=")[0]).toLowerCase().replace(/[^a-z0-9_.-]/g, "").slice(0, 20);
+        if (k && keys.indexOf(k) === -1) keys.push(k);
+      }
+      if (keys.length) out += "?" + keys.sort().slice(0, 4).join("&");
+    }
+    return out.slice(0, 96) || "/";
+  }
+  function shortTpl(t) {
+    const s = String(t == null ? "" : t);
+    return s.length > MAX_TEMPLATE_LEN ? s.slice(0, MAX_TEMPLATE_LEN) : s;
+  }
+  function fpHost(raw) {
+    let h = String(raw == null ? "" : raw).trim().toLowerCase();
+    if (!h) return "";
+    h = h.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^\/\//, "");
+    h = h.split(/[\/?#]/)[0];
+    h = h.split(":")[0];
+    h = h.replace(/^www\./, "");
+    return /^[a-z0-9.-]{1,80}$/.test(h) ? h : "";
+  }
+  function _htmlSlice(data) {
+    const html = data && typeof data.html === "string" ? data.html : "";
+    return html.length > 2e5 ? html.slice(0, 2e5) : html;
+  }
+  function _skeletonFromHtml(html) {
+    let s = String(html || "");
+    if (!s) return [];
+    s = s.replace(/<!--[\s\S]*?-->/g, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ");
+    const out = [];
+    const re = /<([a-z][a-z0-9:-]*)\b[^>]*>/gi;
+    let m;
+    while ((m = re.exec(s)) && out.length < MAX_SKELETON_TOKENS) {
+      const tag = m[1].toLowerCase();
+      if (SKIP_SKELETON_TAGS[tag.toUpperCase()]) continue;
+      out.push(tag);
+    }
+    return out;
+  }
+  function _skeleton(data) {
+    let tokens = data && Array.isArray(data.skeletonTokens) ? data.skeletonTokens.slice() : [];
+    if (!tokens.length) tokens = _skeletonFromHtml(data && data.html);
+    const clean = [];
+    for (let i = 0; i < tokens.length && clean.length < MAX_SKELETON_TOKENS; i++) {
+      const t = String(tokens[i] == null ? "" : tokens[i]).toLowerCase();
+      if (/^[a-z][a-z0-9:-]{0,23}$/.test(t)) clean.push(t);
+    }
+    return {
+      hash: fpHash(clean.join(",")),
+      n: clean.length,
+      seq: clean.slice(0, 36).join(">")
+    };
+  }
+  function _scriptPaths(data) {
+    const out = [];
+    const add = function(raw) {
+      if (out.length >= MAX_SCRIPT_PATHS) return;
+      const t = fpPathTemplate(raw);
+      if (t && out.indexOf(t) === -1) out.push(t);
+    };
+    const srcs = data && Array.isArray(data.scriptSrcs) ? data.scriptSrcs : [];
+    for (let i = 0; i < srcs.length; i++) add(srcs[i]);
+    if (!out.length) {
+      const html = _htmlSlice(data);
+      const re = /<script[^>]+src\s*=\s*["']([^"']+)["']/gi;
+      let m;
+      while ((m = re.exec(html)) && out.length < MAX_SCRIPT_PATHS) add(m[1]);
+    }
+    out.sort();
+    return out;
+  }
+  function _apiTemplates(data) {
+    const all = [];
+    const add = function(raw) {
+      const t = fpPathTemplate(raw);
+      if (!t || all.indexOf(t) !== -1) return;
+      all.push(t);
+    };
+    const probes = data && Array.isArray(data.apiProbes) ? data.apiProbes : [];
+    for (let i = 0; i < probes.length && i < 20; i++) {
+      if (probes[i] && probes[i].url) add(probes[i].url);
+    }
+    const links = data && Array.isArray(data.links) ? data.links : [];
+    for (let i = 0; i < links.length && i < 200; i++) {
+      const href = links[i] && typeof links[i].href === "string" ? links[i].href : "";
+      if (!href) continue;
+      const t = fpPathTemplate(href);
+      if (t && ENDPOINT_RE.test(t) && all.indexOf(t) === -1) all.push(t);
+    }
+    const html = _htmlSlice(data);
+    if (html) {
+      const re = /<form\b[^>]*\baction\s*=\s*["']([^"']+)["']/gi;
+      let m;
+      while (m = re.exec(html)) add(m[1]);
+    }
+    all.sort();
+    return all.slice(0, MAX_API_TEMPLATES);
+  }
+  function _redirectShape(data) {
+    const all = [];
+    const add = function(raw) {
+      const t = fpPathTemplate(raw);
+      if (t && all.indexOf(t) === -1) all.push(t);
+    };
+    const probes = data && Array.isArray(data.apiProbes) ? data.apiProbes : [];
+    for (let i = 0; i < probes.length && i < 20; i++) {
+      if (probes[i] && probes[i].url) add(probes[i].url);
+    }
+    const mrs = data && Array.isArray(data.metaRefreshUrls) ? data.metaRefreshUrls : [];
+    for (let i = 0; i < mrs.length && i < 8; i++) {
+      const u = mrs[i] && (mrs[i].url || (typeof mrs[i] === "string" ? mrs[i] : ""));
+      if (u) add(u);
+    }
+    const links = data && Array.isArray(data.links) ? data.links : [];
+    for (let i = 0; i < links.length && i < 200; i++) {
+      const href = links[i] && typeof links[i].href === "string" ? links[i].href : "";
+      if (!href) continue;
+      const t = fpPathTemplate(href);
+      if (t && DL_PATH_RE3.test(t) && all.indexOf(t) === -1) all.push(t);
+    }
+    all.sort();
+    const items = all.slice(0, MAX_REDIRECT_PATHS);
+    const meta = mrs.length > 0;
+    const rewrite = cap(data && data.hrefRewrites) > 0;
+    const probesN = probes.length;
+    return {
+      hash: fpHash((meta ? "1" : "0") + (rewrite ? "1" : "0") + probesN + "|" + items.join("|")),
+      meta,
+      rewrite,
+      probes: cap(probesN),
+      n: items.length,
+      items: items.slice(0, MAX_ITEMS2)
+    };
+  }
+  function _cdnHosts(data, pageHost) {
+    const hosts = [];
+    const add = function(raw) {
+      if (hosts.length >= MAX_CDN_HOSTS * 3) return;
+      let s = String(raw == null ? "" : raw).trim();
+      if (!s || s.length > 300) return;
+      if (/^(?:data:|javascript:|mailto:|tel:|blob:|about:|#)/i.test(s)) return;
+      if (s.indexOf("//") === 0) s = "https:" + s;
+      if (!/^https?:\/\//i.test(s)) return;
+      let h = "";
+      try {
+        h = new URL(s).hostname.toLowerCase();
+      } catch (e) {
+        const m = /^https?:\/\/([^\/?#:]+)/i.exec(s);
+        if (m) h = m[1].toLowerCase();
+      }
+      h = h.replace(/^www\./, "");
+      if (!h || !/^[a-z0-9.-]{1,80}$/.test(h)) return;
+      if (pageHost && h === pageHost) return;
+      if (hosts.indexOf(h) !== -1) return;
+      hosts.push(h);
+    };
+    const srcs = data && Array.isArray(data.scriptSrcs) ? data.scriptSrcs : [];
+    for (let i = 0; i < srcs.length; i++) add(srcs[i]);
+    const frames = data && Array.isArray(data.iframeSrcs) ? data.iframeSrcs : [];
+    for (let i = 0; i < frames.length; i++) add(frames[i]);
+    const html = _htmlSlice(data);
+    if (html) {
+      const re = /<(?:script|img|link|iframe|source|video|audio|embed|object)\b[^>]*?\b(?:src|href|data-src)\s*=\s*["']([^"']+)["']/gi;
+      let m;
+      let n = 0;
+      while ((m = re.exec(html)) && n < 120) {
+        add(m[1]);
+        n++;
+      }
+    }
+    hosts.sort();
+    const list = hosts.slice(0, MAX_CDN_HOSTS);
+    return { hash: fpHash(list.join("|")), n: list.length, hosts: list.slice(0, MAX_ITEMS2) };
+  }
+  function _countForms(data) {
+    const html = _htmlSlice(data);
+    if (!html) return 0;
+    const m = html.match(/<form\b/gi);
+    return m ? m.length : 0;
+  }
+  function _frameworkToken(v) {
+    const s = String(v == null ? "" : v).toLowerCase();
+    return /^[a-z]{1,16}$/.test(s) ? s : "";
+  }
+  function _domSection(data) {
+    const st = data && data.domStats && typeof data.domStats === "object" ? data.domStats : null;
+    let nodes = 0, maxDepth = 0;
+    let tagMap = {};
+    if (st) {
+      nodes = cap(st.nodes);
+      maxDepth = cap(st.maxDepth);
+      if (st.tags && typeof st.tags === "object") {
+        const ks = Object.keys(st.tags);
+        for (let i = 0; i < ks.length; i++) {
+          const k = String(ks[i]).toLowerCase();
+          if (!/^[a-z][a-z0-9:-]{0,23}$/.test(k)) continue;
+          const v = cap(st.tags[ks[i]]);
+          if (v > 0) tagMap[k] = v;
+        }
+      }
+    } else {
+      const toks = _skeletonFromHtml(_htmlSlice(data));
+      for (let i = 0; i < toks.length; i++) tagMap[toks[i]] = (tagMap[toks[i]] || 0) + 1;
+      nodes = toks.length;
+    }
+    const entries = Object.keys(tagMap).map(function(k) {
+      return [k, tagMap[k]];
+    });
+    entries.sort(function(a, b) {
+      return b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    });
+    const full = entries.map(function(e) {
+      return e[0] + ":" + e[1];
+    }).join("|");
+    return {
+      hash: fpHash(full),
+      nodes,
+      maxDepth,
+      nTags: entries.length,
+      top: entries.slice(0, MAX_DOM_TAGS).map(function(e) {
+        return e[0] + ":" + e[1];
+      })
+    };
+  }
+  function _classSection(data) {
+    const counts = /* @__PURE__ */ Object.create(null);
+    const pre = data && data.domStats && data.domStats.classes && typeof data.domStats.classes === "object" ? data.domStats.classes : null;
+    if (pre) {
+      const ks = Object.keys(pre);
+      for (let i = 0; i < ks.length; i++) {
+        const tok = String(ks[i]).toLowerCase();
+        if (!/^[a-z][a-z0-9_-]{1,24}$/.test(tok)) continue;
+        if (/^[0-9a-f]{6,}$/.test(tok)) continue;
+        const digits = (tok.match(/[0-9]/g) || []).length;
+        if (digits >= 4) continue;
+        counts[tok] = cap(pre[ks[i]]);
+      }
+    } else {
+      const html = _htmlSlice(data);
+      let seen = 0;
+      const re = /\bclass\s*=\s*(?:"([^"]{0,4000})"|'([^']{0,4000})')/gi;
+      let m;
+      while ((m = re.exec(html)) && seen < 2500) {
+        seen++;
+        const raw = m[1] != null ? m[1] : m[2] || "";
+        const parts = raw.split(/\s+/);
+        for (let i = 0; i < parts.length && i < 60; i++) {
+          const tok = parts[i].toLowerCase();
+          if (!/^[a-z][a-z0-9_-]{1,24}$/.test(tok)) continue;
+          if (/^[0-9a-f]{6,}$/.test(tok)) continue;
+          const digits = (tok.match(/[0-9]/g) || []).length;
+          if (digits >= 4) continue;
+          counts[tok] = (counts[tok] || 0) + 1;
+        }
+      }
+    }
+    const keys = Object.keys(counts);
+    keys.sort(function(a, b) {
+      return counts[b] - counts[a] || (a < b ? -1 : a > b ? 1 : 0);
+    });
+    const top = keys.slice(0, MAX_CLASS_TOKENS);
+    return { hash: fpHash(top.join("|")), n: keys.length };
+  }
+  function _generator(data) {
+    const html = _htmlSlice(data);
+    if (!html) return "";
+    const re = /<meta\b[^>]*>/gi;
+    let m, n = 0;
+    while ((m = re.exec(html)) && n < 120) {
+      n++;
+      const tag = m[0];
+      if (!/\bname\s*=\s*["']?generator(?:["'\s>])/i.test(tag)) continue;
+      const cm = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+      if (!cm) continue;
+      const raw = String(cm[1] != null ? cm[1] : (cm[2] != null ? cm[2] : cm[3]) || "");
+      const s = raw.toLowerCase().replace(/[^a-z0-9 ._+()/-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+      if (s) return s;
+    }
+    return "";
+  }
+  var _CMS_KEYS = [
+    "wordpress",
+    "shopify",
+    "nextjs",
+    "wix",
+    "squarespace",
+    "webflow",
+    "drupal",
+    "joomla",
+    "ghost",
+    "hexo",
+    "hugo",
+    "discuz",
+    "typecho",
+    "zblog"
+  ];
+  function _cmsFlags(data, generator) {
+    const g = String(generator || "").toLowerCase();
+    const h = _htmlSlice(data).toLowerCase();
+    const fw = _frameworkToken(data && data.metrics && data.metrics.framework);
+    const flags = {};
+    for (let i = 0; i < _CMS_KEYS.length; i++) flags[_CMS_KEYS[i]] = false;
+    if (g.indexOf("wordpress") !== -1 || /\/wp-(?:content|includes)\/|wp-json|wp-content\//.test(h)) flags.wordpress = true;
+    if (g.indexOf("shopify") !== -1 || /cdn\.shopify\.com|shopify\.theme/.test(h)) flags.shopify = true;
+    if (g.indexOf("next") !== -1 || /__next_data__|\/_next\/static\/|next-route-announcer|data-nextjs/.test(h) || fw === "next") flags.nextjs = true;
+    if (g.indexOf("wix") !== -1 || /wixstatic\.com|\/wix\/|wix\.com/.test(h)) flags.wix = true;
+    if (g.indexOf("squarespace") !== -1 || /squarespace\.com|static\d*\.squarespace\.com/.test(h)) flags.squarespace = true;
+    if (g.indexOf("webflow") !== -1 || /webflow\.(?:com|io)|assets\.website-files\.com/.test(h)) flags.webflow = true;
+    if (g.indexOf("drupal") !== -1 || /\/sites\/default\/files\/|drupal-settings-json/.test(h)) flags.drupal = true;
+    if (g.indexOf("joomla") !== -1 || /\/media\/jui\/|option=com_/.test(h)) flags.joomla = true;
+    if (g.indexOf("ghost") !== -1 || /ghost(?:-url)?\.(?:com|org)|\/ghost\/assets\//.test(h)) flags.ghost = true;
+    if (g.indexOf("hexo") !== -1) flags.hexo = true;
+    if (g.indexOf("hugo") !== -1) flags.hugo = true;
+    if (/discuz/.test(h) || /forum\.php\?mod=|\/static\/image\/common\//.test(h)) flags.discuz = true;
+    if (/typecho/.test(h) || /\/usr\/themes\//.test(h)) flags.typecho = true;
+    if (/z-blog|\/zb_system\//.test(h)) flags.zblog = true;
+    return flags;
+  }
+  function _isAsciiWordChar(ch) {
+    if (!ch) return false;
+    const c = ch.charCodeAt(0);
+    return c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122;
+  }
+  function _termInText(tLower, termLower) {
+    if (!tLower || !termLower) return false;
+    let idx = tLower.indexOf(termLower);
+    while (idx !== -1) {
+      const before = idx > 0 ? tLower[idx - 1] : "";
+      const after = idx + termLower.length < tLower.length ? tLower[idx + termLower.length] : "";
+      const needB = _isAsciiWordChar(termLower[0]);
+      const needA = _isAsciiWordChar(termLower[termLower.length - 1]);
+      const okB = !needB || !_isAsciiWordChar(before);
+      const okA = !needA || !_isAsciiWordChar(after);
+      if (okB && okA) return true;
+      idx = tLower.indexOf(termLower, idx + 1);
+    }
+    return false;
+  }
+  function _brandTermList(data) {
+    const out = [];
+    const add = function(raw) {
+      if (out.length >= 16) return;
+      const s = String(raw == null ? "" : raw).trim().toLowerCase().slice(0, 40);
+      if (s.length < 2 || out.indexOf(s) !== -1) return;
+      out.push(s);
+    };
+    const terms = data && Array.isArray(data.brandTerms) ? data.brandTerms : [];
+    for (let i = 0; i < terms.length && out.length < 16; i++) add(terms[i]);
+    if (!out.length) {
+      const ids = data && data.brandPool && Array.isArray(data.brandPool.brands) ? data.brandPool.brands : [];
+      for (let i = 0; i < ids.length && out.length < 16; i++) add(ids[i]);
+    }
+    return out;
+  }
+  function _anyTermIn(text, terms) {
+    const t = String(text == null ? "" : text).toLowerCase();
+    if (!t) return false;
+    for (let i = 0; i < terms.length; i++) if (_termInText(t, terms[i])) return true;
+    return false;
+  }
+  function _stripTags(s) {
+    return String(s || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function _brandSlots(data) {
+    const slots = { title: false, heading: false, logo: false, button: false, jsonld: false };
+    const terms = _brandTermList(data);
+    if (!terms.length) return slots;
+    const html = _htmlSlice(data);
+    if (_anyTermIn(data && data.title, terms)) slots.title = true;
+    if (!slots.title && html) {
+      const tm = /<title[^>]*>([\s\S]{0,500}?)<\/title>/i.exec(html);
+      if (tm && _anyTermIn(_stripTags(tm[1]), terms)) slots.title = true;
+    }
+    if (html) {
+      const hre = /<h[12]\b[^>]*>([\s\S]{0,400}?)<\/h[12]>/gi;
+      let hm, hn = 0;
+      while ((hm = hre.exec(html)) && hn < 12) {
+        hn++;
+        if (_anyTermIn(_stripTags(hm[1]), terms)) {
+          slots.heading = true;
+          break;
+        }
+      }
+      if (!slots.logo) {
+        const ire = /<img\b[^>]*>/gi;
+        let im, in_ = 0;
+        while ((im = ire.exec(html)) && in_ < 80) {
+          in_++;
+          const tag = im[0];
+          const am = /\b(?:alt|title|aria-label)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+          let x;
+          while (x = am.exec(tag)) {
+            const v = x[1] != null ? x[1] : x[2];
+            if (_anyTermIn(v, terms)) {
+              slots.logo = true;
+              break;
+            }
+          }
+          if (slots.logo) break;
+        }
+      }
+      if (!slots.logo) {
+        const lre = /<(?:a|div|span|section|header)\b[^>]*(?:class|id)\s*=\s*["'][^"']*(?:logo|brand)[^"']*["'][^>]*>([\s\S]{0,200}?)<\//gi;
+        let lm, ln = 0;
+        while ((lm = lre.exec(html)) && ln < 30) {
+          ln++;
+          if (_anyTermIn(_stripTags(lm[1]), terms)) {
+            slots.logo = true;
+            break;
+          }
+        }
+      }
+      if (!slots.button) {
+        const bre = /<(?:button|a)\b[^>]*>([\s\S]{0,200}?)<\/(?:button|a)>/gi;
+        let bm, bn = 0;
+        while ((bm = bre.exec(html)) && bn < 120) {
+          bn++;
+          if (_anyTermIn(_stripTags(bm[1]), terms)) {
+            slots.button = true;
+            break;
+          }
+        }
+      }
+      if (!slots.button) {
+        const vre = /<input\b[^>]*>/gi;
+        let vm, vn = 0;
+        while ((vm = vre.exec(html)) && vn < 60) {
+          vn++;
+          const tag = vm[0];
+          if (!/\btype\s*=\s*["']?(?:submit|button)["'\s>]/i.test(tag)) continue;
+          const vmatch = /\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+          if (vmatch && _anyTermIn(vmatch[1] != null ? vmatch[1] : vmatch[2] != null ? vmatch[2] : vmatch[3], terms)) {
+            slots.button = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!slots.button) {
+      const links = data && Array.isArray(data.links) ? data.links : [];
+      for (let i = 0; i < links.length && i < 200; i++) {
+        const l = links[i] || {};
+        if (_anyTermIn(l.text, terms)) {
+          slots.button = true;
+          break;
+        }
+      }
+    }
+    const jd = data && Array.isArray(data.jsonLd) ? data.jsonLd : [];
+    for (let i = 0; i < jd.length && !slots.jsonld; i++) {
+      const rec = jd[i] || {};
+      const arrs = [rec.publishers, rec.authors];
+      for (let k = 0; k < arrs.length && !slots.jsonld; k++) {
+        const arr = Array.isArray(arrs[k]) ? arrs[k] : [];
+        for (let j = 0; j < arr.length && j < 8; j++) {
+          if (_anyTermIn(arr[j], terms)) {
+            slots.jsonld = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!slots.jsonld && html) {
+      const lre = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]{0,20000}?)<\/script>/gi;
+      let lm, ln = 0;
+      while ((lm = lre.exec(html)) && ln < 5) {
+        ln++;
+        if (_anyTermIn(lm[1], terms)) {
+          slots.jsonld = true;
+          break;
+        }
+      }
+    }
+    return slots;
+  }
+  function _templateSection(data, generator) {
+    const cms = _cmsFlags(data, generator);
+    const brandSlots = _brandSlots(data);
+    const framework = _frameworkToken(data && data.metrics && data.metrics.framework);
+    const generatorHash = generator ? fpHash(generator) : "";
+    const sig = JSON.stringify({ g: generator || "", h: generatorHash, cms, fw: framework, slots: brandSlots });
+    return {
+      generatorPresent: !!generator,
+      generatorHash,
+      cms,
+      framework,
+      brandSlots,
+      hash: fpHash(sig)
+    };
+  }
+  var _TOKEN_MAX = 32;
+  var _TOKEN_GENERIC = {
+    "ext:js": 1,
+    "ext:css": 1,
+    "dir:public": 1,
+    "dir:static": 1,
+    "dir:js": 1,
+    "dir:css": 1,
+    "dir:assets": 1,
+    "dir:images": 1,
+    "dir:img": 1,
+    "dir:fonts": 1,
+    "q:id": 1,
+    "q:v": 1,
+    "q:ver": 1,
+    "q:version": 1
+  };
+  function _topTokens(list) {
+    const counts = /* @__PURE__ */ Object.create(null);
+    for (let i = 0; i < list.length; i++) {
+      const tk = String(list[i] || "");
+      if (!tk || tk.length > 64) continue;
+      counts[tk] = (counts[tk] || 0) + 1;
+    }
+    const keys = Object.keys(counts);
+    keys.sort(function(a, b) {
+      return counts[b] - counts[a] || (a < b ? -1 : a > b ? 1 : 0);
+    });
+    return keys.slice(0, _TOKEN_MAX);
+  }
+  function _filterGeneric(tokens) {
+    if (!tokens.length) return tokens;
+    let specific = false;
+    for (let i = 0; i < tokens.length; i++) {
+      if (!_TOKEN_GENERIC[tokens[i]]) {
+        specific = true;
+        break;
+      }
+    }
+    return specific ? tokens : [];
+  }
+  function _queryKeysOf(tpl) {
+    const qi = tpl.indexOf("?");
+    if (qi === -1) return [];
+    const out = [];
+    const parts = tpl.slice(qi + 1).split("&").slice(0, 8);
+    for (let i = 0; i < parts.length; i++) {
+      const k = String(parts[i] || "").split("=")[0].toLowerCase();
+      if (k && out.indexOf(k) === -1) out.push(k);
+    }
+    return out;
+  }
+  function _scriptTokensFromTemplate(tpl) {
+    const t = String(tpl || "");
+    if (!t) return [];
+    const qi = t.indexOf("?");
+    const path = qi === -1 ? t : t.slice(0, qi);
+    const segs = path.split("/").filter(Boolean);
+    if (!segs.length) return [];
+    const out = [];
+    const last = segs[segs.length - 1];
+    const isFile = /\.[a-z0-9]{1,8}(?:\.[a-z0-9]{1,8})?$/i.test(last);
+    const dirs = isFile ? segs.slice(0, -1) : segs;
+    for (let i = 0; i < dirs.length && i < 8; i++) {
+      const s = dirs[i];
+      if (/^:[a-z]+$/i.test(s)) out.push("dir:" + s.slice(1).toLowerCase());
+      else out.push("dir:" + s.slice(0, 24));
+    }
+    if (isFile) {
+      const f = last.slice(0, 48);
+      out.push("file:" + f);
+      const extm = /\.([a-z0-9]{1,8})(?:\.[a-z0-9]{1,8})?$/i.exec(f);
+      if (extm) out.push("ext:" + extm[1].toLowerCase());
+    }
+    const qk = _queryKeysOf(t);
+    for (let i = 0; i < qk.length; i++) out.push("q:" + qk[i]);
+    return _filterGeneric(out);
+  }
+  function _apiTokensFromTemplate(tpl) {
+    const t = String(tpl || "");
+    if (!t) return [];
+    const qi = t.indexOf("?");
+    const path = qi === -1 ? t : t.slice(0, qi);
+    let segs = path.split("/").filter(Boolean);
+    if (segs.length > 1 && segs[0].toLowerCase() === "api") segs = segs.slice(1);
+    if (!segs.length) return [];
+    const out = [];
+    for (let i = 0; i < segs.length && i < 8; i++) {
+      const s = segs[i];
+      if (/^:[a-z]+$/i.test(s)) out.push("api:param_id");
+      else out.push("api:" + s.slice(0, 32));
+    }
+    const qk = _queryKeysOf(t);
+    for (let i = 0; i < qk.length; i++) out.push("q:" + qk[i]);
+    return _filterGeneric(out);
+  }
+  function _entryTokens(data) {
+    const ea = data && data.entryAudit && typeof data.entryAudit === "object" ? data.entryAudit : {};
+    const entries = Array.isArray(ea.entries) ? ea.entries : [];
+    const out = [];
+    for (let i = 0; i < entries.length && i < 12; i++) {
+      const e = entries[i] || {};
+      const rawCat = String(e.category || "unknown").toLowerCase();
+      const cat = rawCat === "direct" || rawCat === "wrapper" || rawCat === "fake" ? rawCat : "unknown";
+      out.push("dl:" + cat);
+      const tpl = fpPathTemplate(e.path || "");
+      if (!tpl) continue;
+      const qi = tpl.indexOf("?");
+      const path = qi === -1 ? tpl : tpl.slice(0, qi);
+      const segs = path.split("/").filter(Boolean);
+      const shape = [];
+      let hasId = false;
+      for (let j = 0; j < segs.length && j < 8; j++) {
+        const s = segs[j];
+        if (/^:(?:n|hex|uuid|rand)$/i.test(s)) {
+          hasId = true;
+          shape.push(":id");
+        } else if (j === segs.length - 1 && /\.[a-z0-9]{1,8}$/i.test(s)) shape.push(":file");
+        else shape.push(s.slice(0, 24));
+      }
+      if (shape.length) out.push("dl:path:" + shape.join("/"));
+      if (hasId) out.push("dl:path::id");
+      const lower = path.toLowerCase();
+      let redir = cat === "wrapper" || cat === "fake" || /(?:^|\/)(?:go|redirect|jump|out|link|url)(?:\/|$)/.test(lower);
+      if (!redir && qi !== -1) {
+        const qk = _queryKeysOf(tpl);
+        for (let k = 0; k < qk.length; k++) {
+          if (qk[k] === "url" || qk[k] === "u" || qk[k] === "target" || qk[k] === "to" || qk[k] === "redirect" || qk[k] === "goto" || qk[k] === "link") {
+            redir = true;
+            break;
+          }
+        }
+      }
+      if (redir) out.push("dl:redirect");
+    }
+    return _topTokens(out);
+  }
+  function _basenamePattern(entryPath) {
+    const raw = String(entryPath || "");
+    if (!raw) return null;
+    const tpl = fpPathTemplate(raw);
+    if (!tpl) return null;
+    const path = tpl.split("?")[0];
+    const segs = path.split("/").filter(Boolean);
+    if (!segs.length) return null;
+    const tplSeg = segs[segs.length - 1];
+    const extm = /\.([a-z0-9]{1,8})$/i.exec(tplSeg);
+    if (!extm) return null;
+    const ext = "." + extm[1].toLowerCase();
+    const rawPath = raw.split("?")[0];
+    const rsegs = rawPath.split("/").filter(Boolean);
+    let rawBase = "";
+    try {
+      rawBase = safeDecode(rsegs[rsegs.length - 1] || "").toLowerCase();
+    } catch (e) {
+    }
+    if (!rawBase) return null;
+    const stem = rawBase.slice(-ext.length) === ext ? rawBase.slice(0, -ext.length) : rawBase;
+    const len = stem.length;
+    const lenBucket = len <= 8 ? "short" : len <= 20 ? "med" : "long";
+    const randomSeg = /:(?:hex|rand|uuid|n)\b/.test(tplSeg) || /\d{4,}/.test(stem) || /^(?=.*[a-z])(?=.*\d)[a-z0-9_-]{12,}$/.test(stem);
+    return { ext, lenBucket, randomSeg };
+  }
+  function _filenamePattern(data) {
+    const ea = data && data.entryAudit && typeof data.entryAudit === "object" ? data.entryAudit : {};
+    const entries = Array.isArray(ea.entries) ? ea.entries : [];
+    const counts = /* @__PURE__ */ Object.create(null);
+    const first = /* @__PURE__ */ Object.create(null);
+    for (let i = 0; i < entries.length && i < 12; i++) {
+      const p = _basenamePattern(entries[i] && entries[i].path);
+      if (!p) continue;
+      const key = p.ext + "|" + p.lenBucket + "|" + (p.randomSeg ? "1" : "0");
+      counts[key] = (counts[key] || 0) + 1;
+      if (!first[key]) first[key] = p;
+    }
+    const keys = Object.keys(counts);
+    if (!keys.length) return { ext: "", lenBucket: "", randomSeg: false };
+    keys.sort(function(a, b) {
+      return counts[b] - counts[a] || (a < b ? -1 : a > b ? 1 : 0);
+    });
+    return first[keys[0]];
+  }
+  var _NET_AD_RE = /(?:doubleclick|googlesyndication|googleadservices|adsystem|adservice|adsterra|propellerads|popads|popcash|exoclick|clickadu|mgid|taboola|outbrain|adnxs|pubmatic|rubicon|criteo|amazon-adsystem)/i;
+  var _NET_AN_RE = /(?:google-analytics|googletagmanager|\/gtm|clarity\.ms|hotjar|mixpanel|segment|amplitude|matomo|piwik|sentry|umami|plausible|cnzz|umeng|statcounter|quantserve|scorecardresearch|analytics)/i;
+  var _NET_CDN_RE = /(?:^(?:cdn|static|assets?|img|images?|js|css|fonts?)\.|cdn|cloudfront|akamai|jsdelivr|unpkg|cloudflare|fastly|gstatic|sftcdn|bdstatic|alicdn|qpic|gtimg|hdslb|byteimg|jsdelivr|bunny\.net)/i;
+  function _netSection(data) {
+    const perf = data && data.perf && typeof data.perf === "object" ? data.perf : {};
+    const redirects = cap(perf.redirects);
+    const raw = Array.isArray(perf.resHosts) ? perf.resHosts : [];
+    const seen = /* @__PURE__ */ Object.create(null);
+    const hosts = [];
+    for (let i = 0; i < raw.length && hosts.length < 24; i++) {
+      let h = String(raw[i] == null ? "" : raw[i]).trim().toLowerCase().replace(/^www\./, "");
+      if (!h || !/^[a-z0-9.-]{1,80}$/.test(h)) continue;
+      if (seen[h]) continue;
+      seen[h] = 1;
+      hosts.push(h);
+    }
+    hosts.sort();
+    let ad = 0, analytics = 0, cdn = 0, other = 0;
+    for (let i = 0; i < hosts.length; i++) {
+      const h = hosts[i];
+      if (_NET_AD_RE.test(h)) ad++;
+      else if (_NET_AN_RE.test(h)) analytics++;
+      else if (_NET_CDN_RE.test(h)) cdn++;
+      else other++;
+    }
+    const list = hosts.slice(0, MAX_NET_HOSTS);
+    return {
+      hash: fpHash(list.join("|")),
+      redirects,
+      hostsN: hosts.length,
+      ad,
+      analytics,
+      cdn,
+      other,
+      hosts: list
+    };
+  }
+  function _entrySection(data) {
+    const ea = data && data.entryAudit && typeof data.entryAudit === "object" ? data.entryAudit : {};
+    const labels = { clean: 0, role: 0, cta: 0, download: 0, other: 0 };
+    const srcLabels = ea.labels && typeof ea.labels === "object" ? ea.labels : null;
+    if (srcLabels) {
+      const ks = Object.keys(srcLabels).sort();
+      for (let i = 0; i < ks.length; i++) {
+        const k = String(ks[i]);
+        if (labels[k] == null) continue;
+        labels[k] = cap(srcLabels[k]);
+      }
+    }
+    const evidence = {};
+    const srcEv = ea.evidence && typeof ea.evidence === "object" ? ea.evidence : null;
+    if (srcEv) {
+      const ks = Object.keys(srcEv).sort().slice(0, 20);
+      for (let i = 0; i < ks.length; i++) {
+        const k = String(ks[i]).slice(0, 40);
+        if (!/^[a-z0-9_]+$/.test(k)) continue;
+        evidence[k] = cap(srcEv[ks[i]]);
+      }
+    }
+    const sig = JSON.stringify({ labels, evidence });
+    return { hash: fpHash(sig), labels, evidence };
+  }
+  function buildFingerprint(data) {
+    const src = data && typeof data === "object" ? data : {};
+    const pageHost = fpHost(src.hostname || "");
+    const skeleton = _skeleton(src);
+    const scripts = _scriptPaths(src);
+    const apis = _apiTemplates(src);
+    const cdn = _cdnHosts(src, pageHost);
+    const redir = _redirectShape(src);
+    const dom = _domSection(src);
+    const classes = _classSection(src);
+    const generator = _generator(src);
+    const template = _templateSection(src, generator);
+    const net = _netSection(src);
+    const entrySec = _entrySection(src);
+    const scriptTokenList = [];
+    for (let i = 0; i < scripts.length; i++) {
+      const ts = _scriptTokensFromTemplate(scripts[i]);
+      for (let j = 0; j < ts.length; j++) scriptTokenList.push(ts[j]);
+    }
+    const apiTokenList = [];
+    for (let i = 0; i < apis.length; i++) {
+      const ts = _apiTokensFromTemplate(apis[i]);
+      for (let j = 0; j < ts.length; j++) apiTokenList.push(ts[j]);
+    }
+    const tokens = {
+      scriptTokens: _topTokens(scriptTokenList),
+      apiTokens: _topTokens(apiTokenList),
+      entryTokens: _entryTokens(src),
+      hash: ""
+    };
+    tokens.hash = fpHash(JSON.stringify({ s: tokens.scriptTokens, a: tokens.apiTokens, e: tokens.entryTokens }));
+    const filenamePattern = _filenamePattern(src);
+    const metrics = src.metrics && typeof src.metrics === "object" ? src.metrics : {};
+    const entry = src.entryAudit && typeof src.entryAudit === "object" ? src.entryAudit : {};
+    const brands = src.brandPool && Array.isArray(src.brandPool.brands) ? src.brandPool.brands.length : 0;
+    const counts = {
+      links: cap(Array.isArray(src.links) ? src.links.length : 0),
+      scripts: cap(Array.isArray(src.scripts) ? src.scripts.length : 0),
+      scriptSrcs: cap(Array.isArray(src.scriptSrcs) ? src.scriptSrcs.length : 0),
+      iframes: cap(Array.isArray(src.iframeSrcs) ? src.iframeSrcs.length : 0),
+      metaRefresh: cap(Array.isArray(src.metaRefreshUrls) ? src.metaRefreshUrls.length : 0),
+      forms: cap(_countForms(src)),
+      apiProbes: cap(Array.isArray(src.apiProbes) ? src.apiProbes.length : 0),
+      jsonLd: cap(Array.isArray(src.jsonLd) ? src.jsonLd.length : 0),
+      downloads: cap(entry.total || 0),
+      brands: cap(brands),
+      skeleton: cap(skeleton.n),
+      hrefRewrites: cap(src.hrefRewrites || 0),
+      framework: _frameworkToken(metrics.framework)
+    };
+    const digest = fpHash([
+      FP_SCHEMA,
+      skeleton.hash,
+      fpHash(scripts.join("|")),
+      fpHash(apis.join("|")),
+      redir.hash,
+      cdn.hash,
+      dom.hash,
+      classes.hash,
+      generator || "",
+      template.hash,
+      net.hash,
+      entrySec.hash,
+      tokens.hash,
+      JSON.stringify(filenamePattern),
+      JSON.stringify(counts)
+    ].join("|"));
+    return {
+      schema: FP_SCHEMA,
+      shadow: true,
+      digest,
+      skeleton,
+      scriptPaths: {
+        hash: fpHash(scripts.join("|")),
+        n: scripts.length,
+        items: scripts.slice(0, MAX_ITEMS2).map(shortTpl)
+      },
+      apiTemplates: {
+        hash: fpHash(apis.join("|")),
+        n: apis.length,
+        items: apis.slice(0, MAX_ITEMS2).map(shortTpl)
+      },
+      redirectShape: redir,
+      cdnSet: cdn,
+      dom,
+      classes,
+      generator,
+      template,
+      tokens,
+      filenamePattern,
+      net,
+      entry: entrySec,
+      counts
+    };
+  }
+
+  // src/domain/report-policy/index.js
+  var POLICY_VERSION = "sf-rp-1";
+  var AUTO_SCHEMA = "sf-auto-1";
+  var STATE_LOCAL = 0;
+  var STATE_AS_IS = 1;
+  var STATE_TRANSFORM = 2;
+  var RAW_FIELDS = [
+    /* ---- 上报样本：身份与判定 ---- */
+    ["reportType", 1],
+    ["host", 0],
+    ["landing", 0],
+    ["brands", 0],
+    ["vendors", 0],
+    ["pool", 1],
+    ["cloudGray", 1],
+    ["grayVersion", 1],
+    ["level", 1],
+    ["score", 1],
+    ["weakSignals", 1],
+    ["reasonCodes", 1],
+    /* ---- 入口审计 ---- */
+    ["entryAudit.total", 1],
+    ["entryAudit.direct", 1],
+    ["entryAudit.clean", 1],
+    ["entryAudit.wrapper", 1],
+    ["entryAudit.fake", 1],
+    ["entryAudit.unknown", 1],
+    ["entryAudit.bad", 1],
+    ["entryAudit.allBad", 1],
+    ["entryAudit.hosts", 2, "hashList", "entryAudit.hostHashes"],
+    ["entryAudit.evidence", 1],
+    ["entryAudit.labels", 1],
+    /* ---- JSON-LD 结构化摘要 ---- */
+    ["structuredData.types", 1],
+    ["structuredData.ratingCount", 1],
+    ["structuredData.publishers", 0],
+    ["structuredData.downloadHosts", 2, "hashList", "structuredData.downloadHostHashes"],
+    /* ---- 行为摘要 ---- */
+    ["behavior.events", 1],
+    ["behavior.domAdded", 1],
+    ["behavior.baselineLinks", 1],
+    ["behavior.baselineDlEntries", 1],
+    ["behavior.truncated", 1],
+    ["behavior.degraded", 1],
+    /* ---- 结构指纹：元信息 ---- */
+    ["fingerprint.schema", 1],
+    ["fingerprint.shadow", 1],
+    ["fingerprint.digest", 1],
+    /* ---- 骨架 ---- */
+    ["fingerprint.skeleton.hash", 1],
+    ["fingerprint.skeleton.n", 1],
+    ["fingerprint.skeleton.seq", 1],
+    /* ---- 脚本路径模板 ---- */
+    ["fingerprint.scriptPaths.hash", 1],
+    ["fingerprint.scriptPaths.n", 1],
+    ["fingerprint.scriptPaths.items", 2, "hashList", "fingerprint.scriptPaths.itemHashes"],
+    /* ---- 接口路径模板 ---- */
+    ["fingerprint.apiTemplates.hash", 1],
+    ["fingerprint.apiTemplates.n", 1],
+    ["fingerprint.apiTemplates.items", 2, "hashList", "fingerprint.apiTemplates.itemHashes"],
+    /* ---- 跳转形态 ---- */
+    ["fingerprint.redirectShape.hash", 1],
+    ["fingerprint.redirectShape.meta", 1],
+    ["fingerprint.redirectShape.rewrite", 1],
+    ["fingerprint.redirectShape.probes", 1],
+    ["fingerprint.redirectShape.n", 1],
+    ["fingerprint.redirectShape.items", 2, "hashList", "fingerprint.redirectShape.itemHashes"],
+    /* ---- CDN / 静态资源主机 ---- */
+    ["fingerprint.cdnSet.hash", 1],
+    ["fingerprint.cdnSet.n", 1],
+    ["fingerprint.cdnSet.hosts", 2, "hashList", "fingerprint.cdnSet.hostHashes"],
+    /* ---- DOM 结构 ---- */
+    ["fingerprint.dom.hash", 1],
+    ["fingerprint.dom.nodes", 1],
+    ["fingerprint.dom.maxDepth", 1],
+    ["fingerprint.dom.nTags", 1],
+    ["fingerprint.dom.top", 1],
+    /* ---- class 哈希 ---- */
+    ["fingerprint.classes.hash", 1],
+    ["fingerprint.classes.n", 1],
+    /* ---- generator 原文：只留哈希（见 template.generatorHash），原文不离机 ---- */
+    ["fingerprint.generator", 0],
+    /* ---- 模板特征 ---- */
+    ["fingerprint.template.generatorPresent", 1],
+    ["fingerprint.template.generatorHash", 1],
+    ["fingerprint.template.cms", 1],
+    ["fingerprint.template.framework", 1],
+    ["fingerprint.template.brandSlots", 1],
+    ["fingerprint.template.hash", 1],
+    /* ---- 语义 token 集合 ---- */
+    ["fingerprint.tokens.scriptTokens", 1],
+    ["fingerprint.tokens.apiTokens", 1],
+    ["fingerprint.tokens.entryTokens", 1],
+    ["fingerprint.tokens.hash", 1],
+    /* ---- 下载文件名模式（仅 ext / 长度桶 / 随机段） ---- */
+    ["fingerprint.filenamePattern.ext", 1],
+    ["fingerprint.filenamePattern.lenBucket", 1],
+    ["fingerprint.filenamePattern.randomSeg", 1],
+    /* ---- 资源域分类 ---- */
+    ["fingerprint.net.hash", 1],
+    ["fingerprint.net.redirects", 1],
+    ["fingerprint.net.hostsN", 1],
+    ["fingerprint.net.ad", 1],
+    ["fingerprint.net.analytics", 1],
+    ["fingerprint.net.cdn", 1],
+    ["fingerprint.net.other", 1],
+    ["fingerprint.net.hosts", 2, "hashList", "fingerprint.net.hostHashes"],
+    /* ---- 入口审计在指纹里的汇总 ---- */
+    ["fingerprint.entry.hash", 1],
+    ["fingerprint.entry.labels", 1],
+    ["fingerprint.entry.evidence", 1],
+    /* ---- 结构计数 ---- */
+    ["fingerprint.counts.links", 1],
+    ["fingerprint.counts.scripts", 1],
+    ["fingerprint.counts.scriptSrcs", 1],
+    ["fingerprint.counts.iframes", 1],
+    ["fingerprint.counts.metaRefresh", 1],
+    ["fingerprint.counts.forms", 1],
+    ["fingerprint.counts.apiProbes", 1],
+    ["fingerprint.counts.jsonLd", 1],
+    ["fingerprint.counts.downloads", 1],
+    ["fingerprint.counts.brands", 1],
+    ["fingerprint.counts.skeleton", 1],
+    ["fingerprint.counts.hrefRewrites", 1],
+    ["fingerprint.counts.framework", 1]
+  ];
+  var META_AS_IS = ["extVersion", "sensitivity", "trigger"];
+  var MAX_HASH_LIST = 24;
+  var FIELDS = RAW_FIELDS.map(function(r) {
+    return {
+      path: String(r[0]),
+      state: Number(r[1]) || STATE_LOCAL,
+      transform: r[2] ? String(r[2]) : "",
+      out: r[3] ? String(r[3]) : String(r[0])
+    };
+  });
+  function rpHash(input) {
+    const s = String(input == null ? "" : input);
+    let a = 2166136261 >>> 0;
+    let b = 2654435769 >>> 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      a ^= c;
+      a = Math.imul(a, 16777619) >>> 0;
+      b ^= c + i * 31 & 65535;
+      b = Math.imul(b, 2246822507) >>> 0;
+    }
+    function hex8(n) {
+      let x = (n >>> 0).toString(16);
+      while (x.length < 8) x = "0" + x;
+      return x;
+    }
+    return hex8(a) + hex8(b);
+  }
+  function _get(obj, path) {
+    const parts = path.split(".");
+    let cur = obj;
+    for (let i = 0; i < parts.length; i++) {
+      if (cur == null || typeof cur !== "object") return void 0;
+      cur = cur[parts[i]];
+    }
+    return cur;
+  }
+  function _set(obj, path, val) {
+    const parts = path.split(".");
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const k = parts[i];
+      if (!cur[k] || typeof cur[k] !== "object" || Array.isArray(cur[k])) cur[k] = {};
+      cur = cur[k];
+    }
+    cur[parts[parts.length - 1]] = val;
+  }
+  function _clone(v) {
+    if (Array.isArray(v)) {
+      const a = [];
+      for (let i = 0; i < v.length; i++) a.push(_clone(v[i]));
+      return a;
+    }
+    if (v && typeof v === "object") {
+      const o = {};
+      const ks = Object.keys(v);
+      for (let i = 0; i < ks.length; i++) o[ks[i]] = _clone(v[ks[i]]);
+      return o;
+    }
+    return v;
+  }
+  function _transform(kind, v) {
+    if (kind === "hashList") {
+      if (!Array.isArray(v)) return [];
+      const seen = /* @__PURE__ */ Object.create(null);
+      const out = [];
+      for (let i = 0; i < v.length && out.length < MAX_HASH_LIST; i++) {
+        const s = String(v[i] == null ? "" : v[i]).trim();
+        if (!s) continue;
+        const h = rpHash(s);
+        if (seen[h]) continue;
+        seen[h] = 1;
+        out.push(h);
+      }
+      out.sort();
+      return out;
+    }
+    if (kind === "hash") {
+      const s = String(v == null ? "" : v).trim();
+      return s ? rpHash(s) : "";
+    }
+    return "";
+  }
+  function _dayBucket(ms) {
+    try {
+      if (typeof ms !== "number" || !isFinite(ms)) return "";
+      return new Date(ms).toISOString().slice(0, 10);
+    } catch (e) {
+      return "";
+    }
+  }
+  function policySummary() {
+    let a = 0, b = 0, c = 0;
+    for (let i = 0; i < FIELDS.length; i++) {
+      const s = FIELDS[i].state;
+      if (s === STATE_AS_IS) b++;
+      else if (s === STATE_TRANSFORM) c++;
+      else a++;
+    }
+    return { version: POLICY_VERSION, schema: AUTO_SCHEMA, total: FIELDS.length, local: a, asIs: b, transform: c };
+  }
+  function buildAutoReport(report, ctx) {
+    const src = report && typeof report === "object" ? report : {};
+    const c = ctx && typeof ctx === "object" ? ctx : {};
+    const out = { schema: AUTO_SCHEMA, policyVersion: POLICY_VERSION };
+    for (let i = 0; i < META_AS_IS.length; i++) {
+      const k = META_AS_IS[i];
+      const v = c[k];
+      if (typeof v === "string" && v) out[k] = v.slice(0, 40);
+    }
+    if (typeof c.nonce === "string" && c.nonce) out.nonce = c.nonce.slice(0, 64);
+    if (typeof c.now === "number" && isFinite(c.now)) {
+      const d = _dayBucket(c.now);
+      if (d) out.day = d;
+    }
+    for (let i = 0; i < FIELDS.length; i++) {
+      const f = FIELDS[i];
+      if (f.state === STATE_LOCAL) continue;
+      const v = _get(src, f.path);
+      if (v === void 0 || v === null) continue;
+      let ov;
+      if (f.state === STATE_AS_IS) ov = _clone(v);
+      else if (f.state === STATE_TRANSFORM) ov = _transform(f.transform, v);
+      else continue;
+      if (ov === void 0 || ov === null) continue;
+      if (Array.isArray(ov) && !ov.length) continue;
+      if (typeof ov === "string" && !ov) continue;
+      _set(out, f.out, ov);
+    }
+    return out;
   }
 
   // src/app/content/inbox/index.js
@@ -8718,19 +10029,49 @@
       }, wait);
     }
     const _dimEls = [];
+    const _dimLedger = /* @__PURE__ */ new WeakSet();
     let _dimTimer = null;
     let _dimObs = null;
     const DIM_MAX = 200;
+    function _cleanClonedDim(el) {
+      try {
+        if (!el || el.nodeType !== 1 || !el.dataset) return false;
+        if (!el.dataset.sfDimmed || _dimLedger.has(el)) return false;
+        delete el.dataset.sfDimmed;
+        el.style.opacity = "";
+        el.style.filter = "";
+        el.style.cursor = "";
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+    function _cleanClonedDimIn(root) {
+      try {
+        if (!root || root.nodeType !== 1) return;
+        _cleanClonedDim(root);
+        if (root.querySelectorAll) {
+          const list = root.querySelectorAll("[data-sf-dimmed]");
+          for (let i = 0; i < list.length; i++) _cleanClonedDim(list[i]);
+        }
+      } catch (e) {
+      }
+    }
     function _dimOne(el) {
       try {
         if (!el || el.nodeType !== 1) return;
-        if (el.dataset && (el.dataset.sfDimmed || el.dataset.sfBlocked)) return;
+        if (el.dataset && el.dataset.sfBlocked) return;
+        if (el.dataset && el.dataset.sfDimmed) {
+          if (!_dimLedger.has(el)) _cleanClonedDim(el);
+          else return;
+        }
         if (isSfUiElement(el)) return;
         if (!isDownloadEntry(el) && !findDownloadAncestor(el)) return;
         el.dataset.sfDimmed = "1";
         el.style.opacity = "0.42";
         el.style.filter = "grayscale(0.9)";
         el.style.cursor = "not-allowed";
+        _dimLedger.add(el);
         _dimEls.push(el);
       } catch (e) {
       }
@@ -8763,7 +10104,15 @@
         } else {
           dimDownloadEntries();
         }
-        _dimObs = new MutationObserver(function() {
+        _dimObs = new MutationObserver(function(muts) {
+          try {
+            for (let i = 0; i < muts.length; i++) {
+              const added = muts[i] && muts[i].addedNodes;
+              if (!added) continue;
+              for (let j = 0; j < added.length; j++) _cleanClonedDimIn(added[j]);
+            }
+          } catch (e) {
+          }
           if (analyzing) _scheduleDim();
         });
         _dimObs.observe(document.documentElement, { childList: true, subtree: true });
@@ -8793,6 +10142,24 @@
         }
       }
       _dimEls.length = 0;
+      try {
+        const left = NATIVE.qsAll(document, "[data-sf-dimmed]");
+        for (let i = 0; i < left.length; i++) {
+          const el = left[i];
+          if (_dimLedger.has(el)) {
+            try {
+              el.style.opacity = "";
+              el.style.filter = "";
+              el.style.cursor = "";
+              if (el.dataset) delete el.dataset.sfDimmed;
+            } catch (e2) {
+            }
+          } else {
+            _cleanClonedDim(el);
+          }
+        }
+      } catch (e) {
+      }
     }
     function setAnalyzing(v) {
       analyzing = !!v;
@@ -10158,7 +11525,7 @@
             gates: Array.isArray(_pSig.gates) ? _pSig.gates.slice() : []
           };
           if (_pSig.kind === "penalize") {
-            result.score = Math.min(100, (result.score || 0) + _pSig.delta);
+            result.score = (result.score || 0) + _pSig.delta;
             result.foxapiUnlisted = true;
             pushReason(result, {
               label: SF.pick("合作者官网名单未收录", "Partner official list: not listed"),
@@ -10219,23 +11586,34 @@
             });
           }
         }
-        if (_bp && _bp.ok && Array.isArray(_bp.brands) && _bp.brands.length) {
-          const _ea = data.entryAudit || {};
-          result.templateReport = {
+        const _makeTemplateReport2 = function() {
+          const _ea = data && data.entryAudit || {};
+          const _bpOk = !!(_bp && _bp.ok);
+          return {
             host: location.hostname,
             landing: String(location.pathname || "/").slice(0, 120),
-            brands: _bp.brands.slice(0, 8),
-            vendors: (_bp.vendors || []).slice(0, 8),
-            pool: !!(_bp.pool || _bp.cloudGray),
-            cloudGray: !!_bp.cloudGray,
-            grayVersion: String(_bp.grayVersion || ""),
+            brands: _bpOk && Array.isArray(_bp.brands) ? _bp.brands.slice(0, 8) : [],
+            vendors: _bpOk && Array.isArray(_bp.vendors) ? _bp.vendors.slice(0, 8) : [],
+            pool: !!(_bpOk && (_bp.pool || _bp.cloudGray)),
+            cloudGray: !!(_bpOk && _bp.cloudGray),
+            grayVersion: String(_bpOk && _bp.grayVersion || ""),
             entryAudit: {
               total: _ea.total || 0,
+              direct: _ea.direct || 0,
+              clean: _ea.clean || 0,
               wrapper: _ea.wrapper || 0,
               fake: _ea.fake || 0,
-              direct: _ea.direct || 0
+              unknown: _ea.unknown || 0,
+              bad: _ea.bad || 0,
+              allBad: !!_ea.allBad,
+              hosts: Array.isArray(_ea.hosts) ? _ea.hosts.slice(0, 8) : [],
+              evidence: _ea.evidence && typeof _ea.evidence === "object" ? _ea.evidence : {},
+              labels: _ea.labels && typeof _ea.labels === "object" ? _ea.labels : {}
             }
           };
+        };
+        if (_bp && _bp.ok && Array.isArray(_bp.brands) && _bp.brands.length) {
+          result.templateReport = _makeTemplateReport2();
         }
         recomputeLevel(result, settings.sensitivity);
         if (chained && result.level !== "danger") {
@@ -10284,7 +11662,141 @@
         result.detected = true;
         result.stabilizedKept = true;
       }
+      if (!result.templateReport && result.level === "danger") {
+        result.templateReport = _makeTemplateReport();
+      }
+      try {
+        const _fpBrands = result.templateReport && Array.isArray(result.templateReport.brands) ? result.templateReport.brands.length : 0;
+        const _fpDownloads = data.entryAudit && typeof data.entryAudit.total === "number" ? data.entryAudit.total : 0;
+        const _fpCand = result.level === "warn" || result.level === "danger" || !!result.templateReport || _fpBrands > 0 && _fpDownloads > 0;
+        if (_fpCand) {
+          let _fpTerms = [];
+          try {
+            const _fpIds = data && data.brandPool && Array.isArray(data.brandPool.brands) ? data.brandPool.brands : [];
+            for (let _bi = 0; _bi < _fpIds.length && _fpTerms.length < 16; _bi++) {
+              const _ts = brandTerms(_fpIds[_bi]);
+              for (let _tj = 0; _tj < _ts.length && _fpTerms.length < 16; _tj++) {
+                if (_fpTerms.indexOf(_ts[_tj]) === -1) _fpTerms.push(_ts[_tj]);
+              }
+            }
+          } catch (e) {
+          }
+          const _fpData = _fpTerms.length ? Object.assign({}, data, { brandTerms: _fpTerms }) : data;
+          const _fp = buildFingerprint(_fpData);
+          result.fingerprint = _fp;
+          if (result.templateReport) result.templateReport.fingerprint = _fp;
+        }
+      } catch (e) {
+      }
+      if (result.templateReport) {
+        result.templateReport.level = result.level;
+        result.templateReport.score = typeof result.score === "number" ? result.score : 0;
+        result.templateReport.reportType = result.level === "danger" ? "false_positive" : result.level === "safe" ? "false_negative" : "template";
+        if (result.level === "safe") result.templateReport.weakSignals = ["brand_claim", "download_entry"];
+        try {
+          const _codes = [];
+          const _raw = Array.isArray(result.rawReasons) ? result.rawReasons : [];
+          for (let _i = 0; _i < _raw.length && _codes.length < 16; _i++) {
+            const _rr = _raw[_i] || {};
+            const _d = _rr.detail && _rr.detail.code ? String(_rr.detail.code) : "";
+            const _l = _rr.label && _rr.label.code ? String(_rr.label.code) : "";
+            if (_d && _codes.indexOf(_d) === -1) _codes.push(_d.slice(0, 48));
+            if (_l && _codes.length < 16 && _codes.indexOf(_l) === -1) _codes.push(_l.slice(0, 48));
+          }
+          result.templateReport.reasonCodes = _codes;
+        } catch (e) {
+        }
+        try {
+          const _jd = Array.isArray(data.jsonLd) ? data.jsonLd : [];
+          const _jdTypes = [], _jdPubs = [], _jdHosts = [];
+          let _jdRating = 0;
+          for (let _i = 0; _i < _jd.length; _i++) {
+            const _n = _jd[_i] || {};
+            const _ts = Array.isArray(_n.types) ? _n.types : [];
+            for (let _k = 0; _k < _ts.length && _jdTypes.length < 8; _k++) {
+              const _t = String(_ts[_k] || "").slice(0, 40);
+              if (_t && _jdTypes.indexOf(_t) === -1) _jdTypes.push(_t);
+            }
+            const _ps = (Array.isArray(_n.publishers) ? _n.publishers : []).concat(Array.isArray(_n.authors) ? _n.authors : []);
+            for (let _k = 0; _k < _ps.length && _jdPubs.length < 5; _k++) {
+              const _p = String(_ps[_k] || "").slice(0, 60);
+              if (_p && _jdPubs.indexOf(_p) === -1) _jdPubs.push(_p);
+            }
+            const _hs = Array.isArray(_n.downloadHosts) ? _n.downloadHosts : [];
+            for (let _k = 0; _k < _hs.length && _jdHosts.length < 6; _k++) {
+              const _h = String(_hs[_k] || "").slice(0, 80);
+              if (_h && _jdHosts.indexOf(_h) === -1) _jdHosts.push(_h);
+            }
+            if (typeof _n.ratingCount === "number" && _n.ratingCount > _jdRating) _jdRating = _n.ratingCount;
+          }
+          if (_jdTypes.length || _jdPubs.length || _jdHosts.length || _jdRating > 0) {
+            result.templateReport.structuredData = {
+              types: _jdTypes,
+              publishers: _jdPubs,
+              downloadHosts: _jdHosts,
+              ratingCount: _jdRating
+            };
+          }
+        } catch (e) {
+        }
+        try {
+          const _bt = data.behaviorTrace;
+          if (_bt && typeof _bt === "object") {
+            const _st = _bt.stats || {};
+            const _bl = _bt.baseline || {};
+            result.templateReport.behavior = {
+              events: Number(_st.events) || 0,
+              domAdded: Number(_st.added) || 0,
+              baselineLinks: Number(_bl.links) || 0,
+              baselineDlEntries: Number(_bl.dlEntries) || 0,
+              truncated: !!_bt.truncated,
+              degraded: !!_bt.degraded
+            };
+          }
+        } catch (e) {
+        }
+        try {
+          let _extVer = "";
+          try {
+            _extVer = String(runtime && runtime.getManifest && runtime.getManifest().version || "");
+          } catch (e) {
+          }
+          result.templateReport.autoPolicy = policySummary();
+          result.templateReport.autoReport = buildAutoReport(result.templateReport, {
+            extVersion: _extVer,
+            sensitivity: settings && settings.sensitivity,
+            trigger: result.level,
+            now: Date.now()
+          });
+        } catch (e) {
+        }
+      }
       lastResult = Object.assign({ analyzed: true, hostname: location.hostname, blockedCount: 0 }, result);
+      try {
+        const _apSet = settings && settings.autoReport;
+        const _ar = result.templateReport && result.templateReport.autoReport;
+        if (_apSet && _apSet.enabled === true && _ar) {
+          const _tr = result.templateReport;
+          const _eaRec = data.entryAudit || {};
+          runtime.sendMessage({
+            type: "sf-auto-record",
+            record: {
+              host: location.hostname,
+              landing: String(location.pathname || "/").slice(0, 120),
+              brands: Array.isArray(_tr.brands) ? _tr.brands : [],
+              vendors: Array.isArray(_tr.vendors) ? _tr.vendors : [],
+              targetHosts: Array.isArray(_eaRec.hosts) ? _eaRec.hosts : [],
+              report: _ar
+            }
+          }, function() {
+            try {
+              void runtime.lastError;
+            } catch (e) {
+            }
+          });
+        }
+      } catch (e) {
+      }
       if (result.level === "danger") {
         dangerActive = true;
         navBlock = NAV_BLOCK_FEATURES.some((f) => result.features && result.features[f]) || !!result.chained;

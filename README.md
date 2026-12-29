@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.26.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.27.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 41 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,7 +21,31 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.26.16**，以 `m
 
 ---
 
-## 🆕 本次更新（v4.26.16）：免费托管页仿冒、文件名信号与下载确认条 30 秒超时、内置名单扩充 / Hosted-page impersonation, filename signals, 30-second download confirmation timeout and expanded built-in lists
+## 🆕 本次更新（v4.27.16）：确定性指纹与分级手动上报、云端灰名单提示与顺序、计分/置灰修复 / Structural fingerprints and tiered manual reports, cloud gray-list notice and ordering, scoring and dimming fixes
+
+**中文**
+
+- **结构指纹 `sf-fp-4` 与手动上报增强**：`src/domain/fingerprint/index.js` 在既有组件上新增 `dom`（节点数 / 深度 / 标签直方图哈希）、`classes`（class token 哈希）、`generator`、`template`（CMS/framework 布尔、generator 哈希、品牌槽位布尔）、`tokens`（脚本/接口/下载入口 token 集合）与 `filenamePattern`（仅 ext/长度桶/随机段）、`net`（重定向数 / 资源域分类计数）、`entry`（入口文案类别与证据码计数），全部并入 `digest`；采集层新增 `domStats` 与导航 / 资源 `perf` 计数（单次遍历 ≤3000 节点 / 深度 64，跳过 script/style/svg 与扩展 UI，不发请求）。只对候选页计算并挂在 `result.fingerprint` / `templateReport.fingerprint`，不计分、不改等级、不落盘、不自动发送。手动上报新增：下载入口目标主机名（仅主机名）、入口证据码与文案类别计数、规则事实码、JSON-LD 结构摘要、行为计数摘要与结构指纹摘要。修复 softonic 等下载门户把跳转按钮误标「直链下载」：新增 `isDownloadActionUrl`（仅末段 download/dl/down、`/download/<数字/hex/uuid>`、`module=download` 等才算下载动作，排除 `/downloads/<slug>` 等路径）。
+- **手动上报分级（仍为预览 → 用户确认 → 发送，绝不自动发送）**：`danger` 页一律提供「上报疑似误报」（含无品牌、黑名单硬拦、域名连坐等路径）；`safe` 页仅在「品牌声称 + 下载入口」弱信号候选页显示「上报疑似漏报」（附 `weakSignals: brand_claim, download_entry`）；`warn` 页沿用「上报此站点」（模板站 / 流量池）。预览文本首行按类型显示并新增「上报类型」行，成功提示按类型区分；不修改分数 / 等级、不新增权限或请求。
+- **云端灰名单提示与显示顺序**：设置页状态行、后台广播与「建议按新名单重判」横幅都纳入云端灰名单条数与版本（只同步灰名单也会触发提示）；状态行与横幅统一按 **黑名单 → 灰名单 → 白名单** 展示；设置页手动同步同时拉取 `/list?type=gray` 并写入 `sfCloudGray`。
+- **反馈正文上限 2000 → 3000 字**：关于页反馈、弹窗「上报此站点」、搜索结果徽章上报共用 3000 字上限（Worker 端同步校验 3000 字，**需重新部署 Worker**）；隐私政策同步更新。
+- **计分修复**：解除合作者官网名单未收录 +45 时的总分 100 封顶，保证「理由逐条相加 == 总分」（如 85 + 45 = 130，不再被截成 100）；不采用小帽共用上限。
+- **置灰残留修复**：分析期间下载入口的临时置灰（`opacity / grayscale / not-allowed`）被页面 `clone()` 继承（如 91danji 的「高速下载」副本）后不再永久残留 —— 账本外带 `data-sf-dimmed` 的节点先清除复制样式与标记，再按当前状态重新评估；分析结束再兜底清扫一次。
+- **说明**：**不新增权限（仍 7 项 API + `<all_urls>`）、不新增第三方、不新增请求目标、不新增本地存储键、不新增自动上报 / 自动联网行为**；手动上报（经既有反馈 Worker `/send`，用户预览并确认后）新增结构指纹摘要、上报类型与弱信号文字行。新增测试 `tools/test-report-types.js` 18 项、`tools/test-dim-clone.js` 8 项（`tools/test-fingerprint.js` 53 项、`tools/test-entry-audit.js` 67 项、`tools/test-partner-gates.js` 98 项）；门禁 Chromium 134/134、FireFox 97/97。
+- 版本号同步到 **v4.27.16**。
+
+**English**
+
+- **Structural fingerprint `sf-fp-4` and richer manual reports**: `src/domain/fingerprint/index.js` adds `dom` (node count / depth / tag-histogram hash), `classes` (hashed class tokens), `generator`, `template` (CMS/framework booleans, generator hash, brand-slot booleans), `tokens` (script/API/entry token sets) and `filenamePattern` (ext / length bucket / random-segment only), `net` (redirect count / resource-host category counts) and `entry` (entry-label categories and evidence-code counts), all folded into `digest`; the collector adds `domStats` and navigation/resource `perf` counters (single pass ≤3000 nodes / depth 64, skipping script/style/svg and extension UI, no requests). Computed only on candidate pages and attached to `result.fingerprint` / `templateReport.fingerprint`; never scored, stored or sent automatically. Manual reports now also include download-entry target hostnames (hosts only), entry evidence-code and label-category counts, internal rule fact codes, a JSON-LD structured-data summary, a behaviour counter summary and the structural fingerprint summary. Fixed download portals such as softonic being marked as direct-download links: new `isDownloadActionUrl` (only a trailing download/dl/down segment, `/download/<number/hex/uuid>`, `module=download` and similar count as a download action; `/downloads/<slug>` etc. are excluded).
+- **Tiered manual reports (still preview → user confirmation → send, never automatic)**: every `danger` page offers "Report suspected false positive" (including pages without a brand, blocklist hits and domain-inheritance hits); `safe` pages show "Report suspected missed detection" only on weak-signal candidates (brand claim + download entry, with `weakSignals: brand_claim, download_entry`); `warn` pages keep "Report this site" (template site / traffic pool). The preview starts with a type-specific title and a "Report type" line; success wording matches the type; scores/levels are untouched and no permission or request is added.
+- **Cloud gray-list notice and ordering**: the options status line, background broadcast and the "re-check with the new lists" banner now include the gray-list count and version (a gray-only sync also triggers the notice); both the status line and banner show **blocklist → gray list → allowlist**; manual sync on the options page also fetches `/list?type=gray` and stores `sfCloudGray`.
+- **Feedback body cap 2000 → 3000 characters**: feedback from the About page, the popup site report and the search-result badge shares the 3000-character limit (the Worker validates 3000 too — **redeploy the Worker**); the privacy policy is updated accordingly.
+- **Scoring fix**: removed the 100-point total cap when the partner official list adds +45 for an unlisted domain, so the listed reason weights always add up to the score (e.g. 85 + 45 = 130 instead of being clamped to 100); no group-cap change.
+- **Dimming residual fix**: the temporary dimming of download entries during analysis (`opacity / grayscale / not-allowed`) is no longer left behind when a page `clone()`s those nodes (e.g. 91danji's "high-speed download" copy) — nodes carrying `data-sf-dimmed` outside the extension's ledger have the copied style and marker cleared and are re-evaluated; a final sweep runs when analysis ends.
+- **Notes**: **no new permissions (still 7 APIs + `<all_urls>`), no new third parties, no new request targets, no new local storage keys and no new automatic reporting/network behaviour**; manual reports (through the existing feedback Worker `/send`, after preview and explicit confirmation) add the structural fingerprint summary and the report-type / weak-signal text lines. New tests: `tools/test-report-types.js` 18 checks, `tools/test-dim-clone.js` 8 checks (`tools/test-fingerprint.js` 53, `tools/test-entry-audit.js` 67, `tools/test-partner-gates.js` 98); gates Chromium 134/134, FireFox 97/97.
+- Version bumped to **v4.27.16**.
+
+## 🕘 上一版（v4.26.16）：免费托管页仿冒、文件名信号与下载确认条 30 秒超时、内置名单扩充 / Hosted-page impersonation, filename signals, 30-second download confirmation timeout and expanded built-in lists
 
 **中文**
 
@@ -375,7 +399,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 - **token 改成「payload.signature」后仍能解出分发域，并补跟随兜底**：实测站点把下载 token 换成了两段式 `<base64url(payload)>.<base64url(signature)>`，此前的解码器拿**整串**做 base64 字符集校验，点号不在集合里 → 直接放弃解码 → 判定退化成「同注册域，非载荷」，`sf_dl_learn_log` 里只剩一条 `skip`。本版：① `_dlB64Urls()` 按点切段逐段试，payload 段解出地址即可（签名段解不出也无影响）；② 参数值是明文/内嵌 `http(s)://` 时直接抠出来；③ 仍然解不出时，对「跳转端点」用后台 `fetch(..., {redirect:'follow', credentials:'omit'})` 跟随一次，只读 `res.url` 拿重定向终点、拿到响应头就 `cancel()` 掉 body 并 `abort()`，不下载任何内容、不带 Cookie；同一 URL 60s 内只跟随一次、6s 超时，且受「运行时取链探测（解析器跟随）」开关控制（关掉则一次请求都不发）。跟随结果若仍落在同注册域则不记账。`sf_dl_learn_log` 的 `kind` 会区分 `decode`（本地解出）/ `fetch`（跟随取到）/ `skip`（附原因）。**不新增权限、不上送任何字段。**
 - **自动学习统一入口：从跳转端点解出真实分发域**：解析器跟随此前只补了同域排除，但「自动学习」其实有四条入库路径，另外三条（`cancelDownload`、页面级 `sf-record-blocked-download`、判危后挂起下载）仍在直接 `parseHost(url)` 入库 —— 而这类下载的 url 往往就是**同源跳转端点**（`/go/event?type=download&t=…`），于是把落地页自己学成载荷域，真正的分发域一条都进不来。现在四条路径统一走 `_dlLearn()`：① 先解析 url 参数里的 `?url=` / `?u=` 与 base64(base64url) token，从中取出内嵌的 http(s) 地址，取到就直接记为真实分发域（`via: goto-decode`，纯本地解码、不发任何请求）；② 解不出且命中域与来源页**同注册域** → 跳过；③ 跨域但只是跳转端点且解不出目标 → 也不记，避免把中转站当 CDN。判定过程同时输出到控制台 `[dl-learn]` 与 `storage.local.sf_dl_learn_log`（最近 40 条），便于自检到底记了什么、为什么没记。**不新增权限、不新增请求目标、不上送任何字段。**
 - **跳转探测补 `onBeforeRedirect`，修掉「学到落地页自己」（v1.16.12）**：危险页的「立即下载」常是同源 goto 端点（`/go/event?type=download&t=…`，token 里才写着真实载荷域），真正的落点只能靠解析器跟随去跳一次看。此前只有 `webRequest.onBeforeRequest` 一条观察线，而**跳转后直接变成下载的那一跳**在部分情况下拿不到，于是落到 `downloads.onCreated` 兜底、把 goto 端点本身学成载荷域。本版三处修正：① 新增 `onBeforeRedirect` 观察器 —— 302 的 `redirectUrl` 是明文、各浏览器都实现，不依赖「下一跳是文档还是下载」；② `_resolverEnd()` 增加同注册域排除，命中域与探测起点同域即视为「不是载荷」，不再自我污染；③ 探测标签的下载分支优先读 `item.finalUrl`（Chromium 的 `url` 是跳转前地址，跳转后只在 `finalUrl` 里），Firefox 没有该属性时退化为「不误记」而非「记错」。另补 `/dsluc` `/dsnw` 这类拼写变体的载荷路径特征（`classifyLink` 只认 `download` 字样，这类地址会被当成统计请求放行）。**不新增权限、不新增请求目标、不上送任何字段**，拦截判定本身不变，只影响「自动学习的下载黑名单」记哪个域名。回归用例：新增 `tools/test-resolver-follow.js`（18 条）。
-- **反馈渠道标识：邮件自动附带产品线（v1.16.11）**：Chromium 线与 Firefox 线共用同一个 Cloudflare Worker 与收件邮箱，邮件正文里只有「内容 / 联系方式 / IP」，收到反馈时无法判断该去哪条线复现。本版在 `ui/options.js` 新增 `SFB_BUILD`（`line` / `clientId`）与 `sfbRuntimeProbe()` —— 只看 `runtime.getURL('')` 的前缀（`moz-extension:` / `chrome-extension:`），取不到再回退 `manifest.background` 形态，**不看 UA、不采集任何设备信息**；`sfbBuildTag()` 拼出「渠道 / 扩展版本 / 判据」，`sfbStampBuildInfo()` 把它追加到正文末尾并守住 Worker 的 2000 字上限（超长只截断用户正文，标识永远完整）。同一份短标识另以 `client` / `clientVersion` 两个结构化字段上送 —— 现有 Worker 只读 `message` / `contact`，会忽略它们，**不用重新部署 Worker 就能在邮件里看到标识**。界面不可见、没有开关、不读 `storage`，源码里也没有任何分支能关掉它；万一包串线（Firefox 包装进 Chromium），标识会多一行「⚠ 构建与运行时不一致」。不新增权限、不新增第三方、不新增请求目标。
+- **反馈渠道标识：邮件自动附带产品线（v1.16.11）**：Chromium 线与 Firefox 线共用同一个 Cloudflare Worker 与收件邮箱，邮件正文里只有「内容 / 联系方式 / IP」，收到反馈时无法判断该去哪条线复现。本版在 `ui/options.js` 新增 `SFB_BUILD`（`line` / `clientId`）与 `sfbRuntimeProbe()` —— 只看 `runtime.getURL('')` 的前缀（`moz-extension:` / `chrome-extension:`），取不到再回退 `manifest.background` 形态，**不看 UA、不采集任何设备信息**；`sfbBuildTag()` 拼出「渠道 / 扩展版本 / 判据」，`sfbStampBuildInfo()` 把它追加到正文末尾并守住 Worker 的 3000 字上限（超长只截断用户正文，标识永远完整）。同一份短标识另以 `client` / `clientVersion` 两个结构化字段上送 —— 现有 Worker 只读 `message` / `contact`，会忽略它们，**不用重新部署 Worker 就能在邮件里看到标识**。界面不可见、没有开关、不读 `storage`，源码里也没有任何分支能关掉它；万一包串线（Firefox 包装进 Chromium），标识会多一行「⚠ 构建与运行时不一致」。不新增权限、不新增第三方、不新增请求目标。
 - **Chromium 线独立维护 ＋ 自定义主题注入加固（v1.16.10）**：本版把仓库硬隔离成两条线 —— Chromium（本仓库）与 Firefox（`SilverFoxBlocker_for_FireFox`）。Firefox 线为过 AMO 审核去掉了双后台声明、停用了第三方反代与 `apihz` 备用源；**本仓库保留 v1.15.10 的全部网络兜底，一项不减**：社区名单仍按 「jsDelivr 四个域名 → raw → `gh-proxy.com` 反代 → 官方源」逐个尝试，云端名单仍是「Worker → GitHub raw → 6 个公共反代 → Gitee raw」，ICP 核验仍是 `uapis` + `apihz` 双源对冲，「检查更新」仍是「直连 GitHub → `api.github.com` → 反代 → Gitee」四级接力。相对 v1.15.10，本线只有一处功能改动：**自定义主题卡片的注入加固** —— 主题名（来自用户导入的 JSON）统一走 `escapeHtml()`，强调色只放行合法 `hex` / `rgb(a)` / 命名色、其余回落内置默认（新增 `sfSafeCssColor()`）。这处注入面是 v1.16.10 在 Firefox 侧跑商店静态检查时发现的，两条线都已修。**不新增权限、不新增第三方、不新增请求目标、不新增上送字段**；回归用例 `tools/test-version-sync.js` 同步改为核对本线产物名。
 - **关于页自动开关 ＋ 版本更新弹窗合并 ＋ 系统通知开关 ＋ 工具栏「新」红点修复（v1.15.10）**：把此前几轮「更新相关」的改动一次性收口。① 关于页新增「自动检查更新」（每 6 小时读一次公开版本号）与「自动更新」（每天同步一次云端名单）两枚**默认开启**的开关，浏览器启动 / 扩展更新时按「上次成功时间」补跑一次（闸门 = 周期的 90%，单轮锁 + 时间戳去重），关掉即不再发起任何周期请求；② 手动「检查更新」与后台自动检查合并成同一个出口 `sfAnnounceNewVersion()`：同一句版本行小字 + 同一个「发现新版本」弹窗（最新/当前版本 ＋「立即更新」/「稍后」），「稍后」只在本次页面加载内记忆，刷新或新开设置页会再提醒；打开设置页先显示 0.5~2.2 秒的「正在检查更新……」伪横幅（只挡鼠标、Esc 可撤），用户正在输入框打字时先挂起、最多 6 秒后不抢焦点地弹出；③ 新增第三枚开关「检查到更新时发送系统通知」（**默认关闭**）：查到更新时用 `chrome.notifications` 弹一条系统通知（同一版本只提醒一次），点通知打开本机「关于」页并高亮「版本更新」行；④ 修掉工具栏「新」红点消失的问题：徽标改为唯一出口 `sfUpdateBadgeApply()`，并新增**不联网**的 `sfUpdateBadgeRestore()`（按 `sfAutoUpdate` 缓存、以当前真实版本重算），worker 唤醒 / 闹钟被闸门跳过 / 扩展重载都会还原，不再依赖「刚好跑成功」。**不新增权限、不新增第三方、不新增上送字段**（仍是 7 项 API ＋ `<all_urls>`）；新增两个本地键：`storage.sync.notifyOnUpdate`（开关）、`storage.local.sfNotifiedVersion`（已提醒过的版本号）。回归用例：`tools/test-auto-update.js`（54）、`tools/test-update-modal.js`（105）、`tools/test-update-badge.js`（29）。
 - **2026-11-29（这轮改动并入 v1.15.10）：版本更新合并成一个弹窗**：此前「检查更新」按钮只在版本行右侧写一行「检测到新版本：vX」，后台自动检查另写一行「后台自动检查（时间）发现新版本 vX，点『检查更新』可再确认一次」——两套说法、位置不同，且都没有下载入口。现在两条路径都走 `ui/options.js` 的 `sfAnnounceNewVersion()`：同一句小字 + 同一个「发现新版本」弹窗（最新版本 / 当前版本 / 「立即更新」/「稍后」）。「立即更新」不新开标签页，就在本页切到「关于」→ 滚到「版本更新」行并高亮两次；「稍后」记忆在 `storage.local.sfUpdatePopupDismissed`，同一版本的后台检查不再弹，手动检查仍弹。弹窗 DOM 复用既有 `.modal-overlay` / `.modal`，四套外观主题与明亮模式自动继承；「稍后」用新增的中性 `upd-secondary`（原来的 `btn-ghost` 是红色危险样式，语义不对）。**不新增权限、不新增网络请求**；回归用例 `tools/test-update-modal.js`（60 条）。
@@ -439,7 +463,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 
 ### 三、名单上报（把你的自定义名单发给作者）
 
-在「规则与名单 → 自定义信任域名白名单 / 自定义恶意域名黑名单」里，各有一个「发送白/黑名单到作者邮箱」按钮。**只有点击时才发送**，内容仅限该文本框里的域名（去重、去协议、小写，加一行类型标记），不含浏览记录、页面 URL、其它设置或联系方式；正文上限 2000 字符，超出会提示分批。经与「反馈与建议」相同的 Worker 以邮件送达作者，作者人工复核后择优并入云端名单。如果不想分享自己维护的域名，不点即可。
+在「规则与名单 → 自定义信任域名白名单 / 自定义恶意域名黑名单」里，各有一个「发送白/黑名单到作者邮箱」按钮。**只有点击时才发送**，内容仅限该文本框里的域名（去重、去协议、小写，加一行类型标记），不含浏览记录、页面 URL、其它设置或联系方式；正文上限 3000 字符，超出会提示分批。经与「反馈与建议」相同的 Worker 以邮件送达作者，作者人工复核后择优并入云端名单。如果不想分享自己维护的域名，不点即可。
 
 ### 四、威胁情报 API（可选，默认关闭）
 
@@ -497,7 +521,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 ### 七、其他
 
 - **防护统计**：拦截次数、告警次数、近期记录，仅存本地。
-- **反馈与建议**：三种通道——「发送反馈到 GitHub Issue」打开预填的 Issues 新建页（内容会出现在地址栏并在 GitHub 公开）；「发送反馈到 Gitee Issue」同理，只是换成 Gitee 上的同名仓库（Gitee 新建页需登录，未登录会先跳登录页）。两个 Issue 通道点击时都会把标题与正文复制到本机剪贴板：新建页填好了就直接提交，若标题/正文为空（预填参数被拦、或平台要求重新登录）粘贴即可；「发送反馈到作者邮箱」把正文与选填联系方式 POST 到自建 Worker 转发邮件。三者共用同一个「问题类型 + 正文字数上限 2000」表单，弹窗里的「一键上报网站」只是快捷打开「关于」页。
+- **反馈与建议**：三种通道——「发送反馈到 GitHub Issue」打开预填的 Issues 新建页（内容会出现在地址栏并在 GitHub 公开）；「发送反馈到 Gitee Issue」同理，只是换成 Gitee 上的同名仓库（Gitee 新建页需登录，未登录会先跳登录页）。两个 Issue 通道点击时都会把标题与正文复制到本机剪贴板：新建页填好了就直接提交，若标题/正文为空（预填参数被拦、或平台要求重新登录）粘贴即可；「发送反馈到作者邮箱」把正文与选填联系方式 POST 到自建 Worker 转发邮件。三者共用同一个「问题类型 + 正文字数上限 3000」表单，弹窗里的「一键上报网站」只是快捷打开「关于」页。
 - **界面**：多套配色、字号缩放、自定义背景、配置导入导出。
 - **明暗模式（2026-11-23）**：设置页侧边栏底部（「防护中」上方）与工具栏弹窗底部各有四个文字按钮——**黑暗**（默认，沿用既有深色）、**明亮**（把底色与文字反色，取与深色最接近的浅色配色）、**跟随系统**、**反转系统**（系统深色→浅色、系统浅色→深色）。选择存在 `storage.sync` 的 `colorMode`，两处界面共用，系统主题变化时实时跟随。反转**只作用于设置页与工具栏弹窗自身**：绿色的「防护中」、红色的「高危」、黄色的「可疑」，以及威胁情报横幅、页面内 toast 等语义色一律不参与反转，避免风险等级被反色误读（页面内的横幅 / 浮层由内容脚本独立渲染，本来就不受这两处界面的主题影响）。
 - **说明页「返回上一页」回到原标签页（2026-11-28）**：说明页由后台 `chrome.tabs.create` 打开、总是排在最右侧，旧实现只做 `window.close()`，Chrome 关掉它以后会把焦点交给**左邻**（也就是打开前的最后一个标签页），于是「返回上一页」实际只是「关掉说明页」。现在后台在开页时记下「新标签页 id → 来源标签页 id」（`storage.session` 的 `sfReturnTabs`，最多 20 条、点一次消费一条），点返回时由后台**先激活来源标签页、再关掉说明页**，焦点就落回触发拦截的那个页面（跨窗口时连来源窗口一起提到前台）；给新标签页补的 `openerTabId` 让手动 Ctrl+W 关闭时也优先回到来源页。来源页已被关掉、或本页是手动粘贴地址打开时，自动退回旧的本地关闭路径，不会出现「点了没反应」的死按钮。来源 tabId 由 `sender.tab.id` 取得，**没有为这件事新增任何权限**。回归用例见 `tools/test-return-tab.js`。
@@ -698,7 +722,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v4.26.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v4.27.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -759,7 +783,7 @@ SilverFoxBlocker/
 | 9 | `api.silverfoxblocker.dpdns.org/list` | 点「从云端更新名单」，或「自动更新」开关每日自动同步一次（默认开启，可关） | GET，仅 `type=white\|black\|gray`、`nocache=1`、时间戳与只读 `X-API-Key`（灰名单超时回退公开加密镜像 `Cloud/graylist.json.enc`）；**不上传本地数据**（服务端对该接口有 5 分钟缓存，手动请求带 `nocache=1` 并要求最多旧 60 秒） |
 | 9b | `raw.githubusercontent.com` 及公共反代 `gh-proxy.com` / `ghfast.top` / `ghproxy.net` / `ghfile.geekertao.top` / `gh.geekertao.top` / `ghproxy.cc` | **仅当第 9 项直连失败（超时 / DNS 不通）时**自动重试，成功一次即停 | 只 GET 公开仓库 `Cloud/whitelist.json.enc` / `blacklist.json.enc`（**密文**）；这些是第三方代理，因此**不带 `X-API-Key`、不带任何本地数据**。反代只能转发、无法解密 |
 | 9c | `gitee.com`（`…/raw/main/Cloud/*.json.enc`） | **仅当第 9 项与第 9b 项全部失败时**的最后一次重试（GitHub 域名、raw 与六个公共反代都不通） | 只 GET Gitee 公开仓库里同一份**加密快照**（密文）；**不带 `X-API-Key`、不带任何本地数据**，也不解密服务端任何东西——解密只在本机完成。Gitee 侧可能记录请求 IP |
-| 10 | `api.silverfoxblocker.dpdns.org` | 点「发送反馈到作者邮箱」「发送白/黑名单到作者邮箱」，或弹窗 / 搜索结果徽章「上报此站点」→ 预览 → 「确认上报」（徽章需在面板内二次点击） | POST：反馈正文（≤2000 字）+ 选填联系方式、仅域名清单，或站点上报——弹窗为模板站上报（主机 / 路径（不含查询串）/ 品牌与厂商标识 / 入口审计计数），徽章为站点上报（注册域 / 落地页路径（不含查询串）/ 信号类别 / 品牌标识 / 域名年龄与备案查询结果）；见 [PRIVACY.md](./PRIVACY.md) |
+| 10 | `api.silverfoxblocker.dpdns.org` | 点「发送反馈到作者邮箱」「发送白/黑名单到作者邮箱」，或弹窗 / 搜索结果徽章「上报此站点」→ 预览 → 「确认上报」（徽章需在面板内二次点击；弹窗按页面判定显示「上报疑似误报 / 上报疑似漏报 / 上报此站点」） | POST：反馈正文（≤3000 字）+ 选填联系方式、仅域名清单，或站点上报——弹窗为分级站点上报（上报类型 + 主机 / 路径（不含查询串）/ 品牌与厂商标识 / 入口审计计数、下载入口目标主机名与证据码 / 文案类别计数 / 规则事实码 / JSON-LD 摘要 / 行为计数 / 结构指纹摘要 sf-fp-4；疑似漏报附弱信号码），徽章为站点上报（注册域 / 落地页路径（不含查询串）/ 信号类别 / 品牌标识 / 域名年龄与备案查询结果）；见 [PRIVACY.md](./PRIVACY.md) |
 | 10b | `api.silverfoxblocker.dpdns.org/challenge`（**同域，不是新目标**） | 仅当第 10 项被服务端回 `403 TURNSTILE_REQUIRED`（即作者开了人机验证）时，才在反馈卡片里嵌这张验证页 | GET，无请求体、不带任何本地数据；页面只吐出「site key + 一段加载 Cloudflare 组件的 HTML」 |
 | 10c | `challenges.cloudflare.com`（Turnstile） | 第 10b 项的验证页加载时，以及 Worker 侧调 `siteverify` 核对凭据时（**服务端发起，扩展不直连**） | 扩展侧只是让 iframe 加载其官方组件；Cloudflare 会看到你的 IP 与常规请求头，**看不到反馈正文**。凭据单次有效、5 分钟过期 |
 | 10d | `dns.alidns.com` / `cloudflare-dns.com`（公共 DNS-over-HTTPS） | **仅当**第 10 项发送失败、且对同一接口的 `HEAD` 探测也不通时，最多发一次 | 只查询**反馈接口自己的域名**能否解析；不带 Cookie、不带标识、不含任何页面数据，结果只显示在本机设置页 |
@@ -1027,7 +1051,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v4.26.16 (`manifest.json` is the source of truth) |
+| Current version | v4.27.16 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 41 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |

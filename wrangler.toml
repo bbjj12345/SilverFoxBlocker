@@ -33,6 +33,21 @@ id = "112de06669d341c5acad07e950411df3"
 #   两个都没绑时：缓存自动关闭，/list 行为与 v1.13.14 完全一致（不会报错）。
 # ============================================================================
 
+# ============================================================================
+# /auto-report 自动上报批次落库用的 KV（2026-12-29）
+#   不新建也能工作：代码按顺序回退 AUTO_REPORT_KV → RATE_LIMIT_KV → HEALTH → LIST_CACHE
+#   （当前已绑定 RATE_LIMIT_KV / HEALTH，批次会先写进 RATE_LIMIT_KV）。
+#   建议给自动上报单独开一个命名空间，便于离线导出与单独清空（不与限流/巡检混用）：
+#       npx wrangler kv namespace create AUTO_REPORT_KV
+#   把输出的 id 填入下面，取消注释后 npx wrangler deploy：
+[[kv_namespaces]]
+binding = "AUTO_REPORT_KV"
+id = "2b383cc9fd064be2816539bf01e25165"
+#   键命名：批次 auto_batch_<UTC时间>_<batchNonce>（TTL 90 天）；
+#           限频 auto_rate_<IP>_<UTC日期>（TTL 1 天，每 IP 每日 10 批）。
+#   鉴权：与 /send 共用 Secret SECRET_DATA（npx wrangler secret put SECRET_DATA --name silverfoxblocker）。
+# ============================================================================
+
 [vars]
 GITEE_OWNER = "bbjj12345"
 GITEE_REPO = "silver-fox-blocker-cloud"

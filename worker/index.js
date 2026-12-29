@@ -1668,6 +1668,104 @@ async function sendHealthMail(env, summary) {
   return { ok: true, to: to };
 }
 
+// ============================================================================
+// 自动上报批次接收（POST /auto-report，2026-12-29）
+//   扩展每天最多发一次 sf-auto-batch-1；与反馈共用同一把 HMAC 密钥（SECRET_DATA），
+//   签名串同样包含路径，因此 /auto-report 的签名不能搬到 /send 上复用。
+//   请求体只允许 sf-rp-1 三态策略的 1/2 态字段：出现 0 态键（host/landing/brands/
+//   vendors/publishers/downloadHosts/generator/hosts/items/targetHosts）即整批拒绝，
+//   防止客户端回归时把隐私字段带上行。批次原样存 KV（AUTO_REPORT_KV 优先，其次
+//   RATE_LIMIT_KV / HEALTH / LIST_CACHE），默认保留 90 天，供离线聚类取用。
+// ============================================================================
+var AUTO_REPORT_MAX_BYTES = 300 * 1024;
+var AUTO_REPORT_MAX_ITEMS = 50;
+var AUTO_REPORT_TTL_S = 90 * 24 * 60 * 60;
+var AUTO_REPORT_DAILY_BATCHES_PER_IP = 10;
+var AUTO_REPORT_FORBIDDEN_KEYS = {
+  host: 1, landing: 1, brands: 1, vendors: 1, publishers: 1,
+  downloadHosts: 1, generator: 1, hosts: 1, items: 1, targetHosts: 1
+};
+
+function autoReportForbiddenKey(obj, depth) {
+  if (!obj || typeof obj !== "object" || depth > 8) return "";
+  if (Array.isArray(obj)) {
+    for (var i = 0; i < obj.length && i < 200; i++) {
+      var r = autoReportForbiddenKey(obj[i], depth + 1);
+      if (r) return r;
+    }
+    return "";
+  }
+  var keys = Object.keys(obj);
+  for (var k = 0; k < keys.length; k++) {
+    var key = keys[k];
+    if (AUTO_REPORT_FORBIDDEN_KEYS[key]) return key;
+    var sub = autoReportForbiddenKey(obj[key], depth + 1);
+    if (sub) return sub;
+  }
+  return "";
+}
+
+function autoReportJson(body, status, cors) {
+  return new Response(JSON.stringify(body), {
+    status: status,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...cors.headers }
+  });
+}
+
+async function handleAutoReport(request, env, cors) {
+  var rawBody = "";
+  try { rawBody = await request.text(); } catch (e) { rawBody = ""; }
+  if (!rawBody) return autoReportJson({ ok: false, error: "EMPTY_BODY" }, 400, cors);
+  if (rawBody.length > AUTO_REPORT_MAX_BYTES) {
+    return autoReportJson({ ok: false, error: "PAYLOAD_TOO_LARGE", detail: "单批上限 300 KB" }, 413, cors);
+  }
+  var auth = await verifyFeedbackSignature(request, rawBody, env);
+  if (!auth.ok) return autoReportJson({ ok: false, error: auth.error, detail: auth.detail }, auth.status, cors);
+  var data;
+  try { data = JSON.parse(rawBody); } catch (e) {
+    return autoReportJson({ ok: false, error: "INVALID_JSON" }, 400, cors);
+  }
+  if (!data || data.schema !== "sf-auto-batch-1") {
+    return autoReportJson({ ok: false, error: "INVALID_SCHEMA" }, 400, cors);
+  }
+  var items = data.items;
+  if (!Array.isArray(items) || items.length < 1 || items.length > AUTO_REPORT_MAX_ITEMS) {
+    return autoReportJson({ ok: false, error: "INVALID_ITEMS" }, 400, cors);
+  }
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (!it || typeof it !== "object" || it.schema !== "sf-auto-1") {
+      return autoReportJson({ ok: false, error: "INVALID_ITEM", index: i }, 400, cors);
+    }
+    var bad = autoReportForbiddenKey(it, 0);
+    if (bad) {
+      return autoReportJson({ ok: false, error: "FORBIDDEN_FIELD", field: bad, index: i }, 400, cors);
+    }
+  }
+  var kv = env.AUTO_REPORT_KV || env.RATE_LIMIT_KV || env.HEALTH || env.LIST_CACHE || null;
+  if (!kv) {
+    return autoReportJson({ ok: false, error: "STORAGE_NOT_BOUND", detail: "未绑定可用的 KV 命名空间" }, 503, cors);
+  }
+  var ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  var today = (new Date()).toISOString().slice(0, 10);
+  var rlKey = "auto_rate_" + ip + "_" + today;
+  var used = parseInt(await kv.get(rlKey), 10) || 0;
+  if (used >= AUTO_REPORT_DAILY_BATCHES_PER_IP) {
+    return autoReportJson({ ok: false, error: "RATE_LIMITED" }, 429, cors);
+  }
+  var nonce = String(data.batchNonce || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32) || String(Date.now());
+  var stamp = (new Date()).toISOString().replace(/[:.]/g, "-");
+  var key = "auto_batch_" + stamp + "_" + nonce;
+  try {
+    await kv.put(key, rawBody, { expirationTtl: AUTO_REPORT_TTL_S });
+    await kv.put(rlKey, String(used + 1), { expirationTtl: 86400 });
+  } catch (e) {
+    console.error("[auto-report] KV 写入失败：" + ((e && e.message) || e));
+    return autoReportJson({ ok: false, error: "STORAGE_WRITE_FAILED" }, 500, cors);
+  }
+  return autoReportJson({ ok: true, accepted: items.length, batchId: key }, 200, cors);
+}
+
 var index_default = {
   async fetch(request, env, ctx) {
     // 来源校验前置：不在白名单的 Origin 一律 403（含 OPTIONS 预检）。
@@ -1695,6 +1793,11 @@ var index_default = {
     //   由扩展在 iframe 里加载（扩展页面 CSP 禁止远程脚本，但不禁止 iframe）。
     //   页面只做一件事：换一张 Turnstile 凭据，postMessage 回父窗口。
     // ==========================================
+    // 2026-12-29：自动上报批次（POST /auto-report，HMAC 签名；见 handleAutoReport）
+    if (request.method === "POST" && url.pathname === "/auto-report") {
+      return await handleAutoReport(request, env, cors);
+    }
+
     if (request.method === "GET" && url.pathname === "/challenge") {
       return new Response(turnstileChallengeHtml(env, { theme: url.searchParams.get("theme") }), {
         status: 200,
@@ -1943,7 +2046,7 @@ var index_default = {
       const feedbackText = data && data.message;
       const userContact = (data && data.contact) || "未提供";
 
-      if (!feedbackText || typeof feedbackText !== "string" || feedbackText.length > 2000) {
+      if (!feedbackText || typeof feedbackText !== "string" || feedbackText.length > 3000) {
         return new Response(JSON.stringify({ error: "无效的反馈内容或长度超过限制。" }), {
           status: 400,
           headers: { "Content-Type": "application/json", ...cors.headers }

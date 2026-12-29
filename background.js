@@ -93,6 +93,8 @@ const ALARM_NAMES = {
   // 2026-12-25：合作者官网名单（每日检查一次，内部按 15 天周期才真正抓取；手动强制）
   psDaily: 'sfPartnerSnapshotDaily', psManual: 'sfPartnerSnapshotManual',
   // 2026-12-14：暂停待确认的 30 秒期限（一次性闹钟；页面没了也要有人收尾）
+  // 2026-12-29：自动上报每日批次检查（内部按 24h+抖动 / 积压闸门决定是否真的发送）
+  arDaily: 'sfAutoReportDaily',
   dlHold: 'sfDlHoldExpire'
 };
 const ALARM_REG = BG.ALARMS.createAlarmRegistry();
@@ -210,7 +212,7 @@ function cloudReady() { return _cloudReady; }
 reloadCloudLists();
 try {
   PF.storage.onChanged.addListener(function (ch, area) {
-    if (area === 'local' && (ch.sfCloudWhite || ch.sfCloudBlack || ch.sfCloudCorrect || ch.sfCloudException)) {
+    if (area === 'local' && (ch.sfCloudWhite || ch.sfCloudBlack || ch.sfCloudCorrect || ch.sfCloudException || ch.sfCloudGray)) {
       reloadCloudLists();
       // ★ 2026-11-22：名单落地后广播给所有标签页 —— 已打开的页面需要「云端名单已更新，建议重判」提示
       //   （内容脚本的名单副本是页面加载时灌进去的，不广播的话用户只能靠手动刷新）。
@@ -227,13 +229,18 @@ try {
 // 5.1：广播去抖统一走 src/app/background/router.js（300ms 窗口语义不变）
 const _cloudNotify = BG.createDebouncedBroadcast(function () {
     try {
-      PF.storage.local.get({ sfCloudBlack: [], sfCloudWhite: [], sfCloudListMeta: null }, function (o) {
+      PF.storage.local.get({ sfCloudBlack: [], sfCloudWhite: [], sfCloudListMeta: null, sfCloudGray: null }, function (o) {
         void PF.runtime.lastError;
         const nb = (o && Array.isArray(o.sfCloudBlack)) ? o.sfCloudBlack.length : 0;
         const nw = (o && Array.isArray(o.sfCloudWhite)) ? o.sfCloudWhite.length : 0;
-        // 名单版本号（= 设置页落盘的 meta.black.updated，Date.now() 数字）。
+        // ★ 2026-12-28：云端灰名单也计入横幅副行与版本号（灰名单单独同步，不写 sfCloudListMeta）
+        const gs = o && o.sfCloudGray;
+        const ng = (gs && Array.isArray(gs.domains)) ? gs.domains.length : 0;
+        const updBlack = (o && o.sfCloudListMeta && o.sfCloudListMeta.black && o.sfCloudListMeta.black.updated) || 0;
+        const updGray = (gs && typeof gs.updated === 'number') ? gs.updated : 0;
+        // 名单版本号（= 黑名单或灰名单最近一次写入时间，Date.now() 数字）。
         // 内容脚本切到前台时会拿它和「自己当初注入的那份名单」比对，比这里旧才提示重判。
-        const upd = (o && o.sfCloudListMeta && o.sfCloudListMeta.black && o.sfCloudListMeta.black.updated) || 0;
+        const upd = Math.max(updBlack, updGray);
         try {
           // ★ 2026-11-22（四）：只通知「用户当前正在看的那个标签页」，不再全量广播。
           //   起因：标签页一多，一次同步会让几十个页面同时挂横幅、同时倒计时重判，
@@ -250,7 +257,7 @@ const _cloudNotify = BG.createDebouncedBroadcast(function () {
             void PF.runtime.lastError;
             (tabs || []).forEach(function (t) {
               if (t && t.id != null) {
-                safeTabMsg(t.id, { type: 'sf-cloud-lists-updated', black: nb, white: nw, updated: upd });
+                safeTabMsg(t.id, { type: 'sf-cloud-lists-updated', black: nb, white: nw, gray: ng, updated: upd });
               }
             });
           });
@@ -1176,6 +1183,8 @@ ALARM_SCHED.ensurePeriodic(ALARM_NAMES.pdDaily, 1440);
 ALARM_SCHED.ensurePeriodic(ALARM_NAMES.hgDaily, 1440);
 ALARM_SCHED.ensurePeriodic(ALARM_NAMES.adlDaily, 1440);
 ALARM_SCHED.ensurePeriodic(ALARM_NAMES.psDaily, 1440);
+// 2026-12-29：自动上报每日检查（每天最多发一次；是否到期由 app/auto-report 判定）
+ALARM_SCHED.ensurePeriodic(ALARM_NAMES.arDaily, 1440);
 try {
   ALARM_REG.define(ALARM_NAMES.opDaily, function () {
     return intelDailyTick('openphish', function (s) { return !!(s && s.openphish && s.openphish.enabled); });
@@ -1263,6 +1272,28 @@ const _settings = BG.SETTINGS.createSettingsStore({
 });
 // 薄壳：函数名与签名不变（本文件 20 余处调用点 / 学习引擎的 getSettings 端口零改动）
 function getSettings() { return _settings.get(); }
+
+// ★ 2026-12-29：自动上报（本地记录 + 每日一次批次；默认关闭，等 UI 开关启用后才记录/发送）
+const _AUTO_REPORT_ENDPOINT = (function () {
+  try { return (BG.REPORT_CONFIG.endpointCodes || []).map(function (c) { return String.fromCharCode(c); }).join(''); } catch (e) { return ''; }
+})();
+const _AUTO_REPORT_SECRET = (function () {
+  try { return (BG.REPORT_CONFIG.secretCodes || []).map(function (c) { return String.fromCharCode(c); }).join(''); } catch (e) { return ''; }
+})();
+const _autoReport = BG.AUTO_REPORT.createAutoReportService({
+  storageLocal: PF.storage && PF.storage.local,
+  fetchFn: function (url, init) { return fetch(url, init); },
+  cryptoObj: (typeof crypto !== 'undefined') ? crypto : null,
+  now: function () { return Date.now(); },
+  random: function () { return Math.random(); },
+  getSettings: function () { return getSettings(); },
+  endpoint: _AUTO_REPORT_ENDPOINT,
+  secret: _AUTO_REPORT_SECRET,
+  version: (function () { try { return String(PF.runtime.getManifest().version || ''); } catch (e) { return ''; } })(),
+  log: function (m) { try { console.log(m); } catch (e) {} }
+});
+ALARM_REG.define(ALARM_NAMES.arDaily, function () { return _autoReport.maybeRun('daily'); });
+
 
 if (PF.storage && PF.storage.onChanged) {
   PF.storage.onChanged.addListener(function (changes, area) {
@@ -2556,7 +2587,7 @@ function sfAutoCatchUp(reason) {
   } catch (e) {}
 }
 if (PF.runtime && PF.runtime.onStartup) {
-  PF.runtime.onStartup.addListener(function () { sfAutoCatchUp('启动'); });
+  PF.runtime.onStartup.addListener(function () { sfAutoCatchUp('启动'); _autoReport.maybeRun('startup').catch(function () {}); });
 }
 if (PF.runtime && PF.runtime.onInstalled) {
   PF.runtime.onInstalled.addListener(function (d) {
@@ -2745,6 +2776,14 @@ MSG_ROUTER.register(MSG.BY_HANDLER['auto-update'], BG.HANDLERS.createAutoUpdateH
   cloudSync: function (force) { return sfAutoCloudSyncOnce(!!force); },
   normTag: BG.AUTO_VERSION.normTag,
   record: AUTO_CHECK.record
+}));
+
+// 2026-12-29：自动上报（候选记录入队 + 设置页卡片：统计 / 立即上报一次 / 清空本地记录）
+MSG_ROUTER.register(MSG.BY_HANDLER['auto-report'], BG.HANDLERS.createAutoReportHandler({
+  record: function (rec) { return _autoReport.record(rec); },
+  stats: function () { return _autoReport.stats(); },
+  run: function () { return _autoReport.run('manual', { force: true }); },
+  clear: function () { return _autoReport.clear(); }
 }));
 
 // 5.2：全局唯一的 onMessage 监听器。返回值决定是否保持 sendResponse 通道；

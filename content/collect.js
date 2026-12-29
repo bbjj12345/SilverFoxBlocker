@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/collect.js（+ src/platform/collect/**）
  *    构建：node build/build.mjs
- *    版本：4.26.16
+ *    版本：4.27.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleCollect = (() => {
@@ -211,6 +211,83 @@ var SFBundleCollect = (() => {
       }
     } catch (e) {
     }
+    const win = env.win || null;
+    const skeletonTokens = [];
+    const domStats = { nodes: 0, maxDepth: 0, tags: {}, classes: {} };
+    try {
+      const skipTags = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, PATH: 1, LINK: 1, META: 1, BASE: 1, TITLE: 1 };
+      const root = doc.body || doc.documentElement;
+      if (root) {
+        const stack = [{ el: root, depth: 0 }];
+        while (stack.length && domStats.nodes < 3e3) {
+          const cur = stack.pop();
+          if (!cur || !cur.el) continue;
+          const el = cur.el;
+          const tag = String(el.tagName || "").toLowerCase();
+          let id = "";
+          try {
+            id = String(el.getAttribute && el.getAttribute("id") || "").toLowerCase();
+          } catch (e) {
+          }
+          if (id.indexOf("sf-") === 0) continue;
+          if (tag && skipTags[tag.toUpperCase()]) continue;
+          domStats.nodes++;
+          if (cur.depth > domStats.maxDepth) domStats.maxDepth = cur.depth;
+          if (tag) domStats.tags[tag] = (domStats.tags[tag] || 0) + 1;
+          try {
+            const clsRaw = String(el.getAttribute && el.getAttribute("class") || "").toLowerCase();
+            if (clsRaw) {
+              const cparts = clsRaw.split(/\s+/);
+              for (let ci = 0; ci < cparts.length && ci < 12; ci++) {
+                const tok = cparts[ci];
+                if (!/^[a-z][a-z0-9_-]{1,24}$/.test(tok)) continue;
+                if (/^[0-9a-f]{6,}$/.test(tok)) continue;
+                if ((tok.match(/[0-9]/g) || []).length >= 4) continue;
+                domStats.classes[tok] = (domStats.classes[tok] || 0) + 1;
+              }
+            }
+          } catch (e) {
+          }
+          if (tag && cur.depth <= 12 && skeletonTokens.length < 240) skeletonTokens.push(tag);
+          if (cur.depth >= 64) continue;
+          let kids = null;
+          try {
+            kids = el.children || el.childNodes || null;
+          } catch (e) {
+          }
+          if (!kids || !kids.length) continue;
+          for (let i = kids.length - 1; i >= 0; i--) {
+            const c = kids[i];
+            if (c && c.nodeType === 1) stack.push({ el: c, depth: cur.depth + 1 });
+          }
+        }
+      }
+    } catch (e) {
+    }
+    const perf = { redirects: 0, resHosts: [] };
+    try {
+      const P = win && win.performance;
+      if (P && typeof P.getEntriesByType === "function") {
+        const navs = P.getEntriesByType("navigation") || [];
+        if (navs && navs[0] && typeof navs[0].redirectCount === "number" && isFinite(navs[0].redirectCount)) {
+          perf.redirects = Math.max(0, Math.min(20, Math.floor(navs[0].redirectCount)));
+        }
+        const res = P.getEntriesByType("resource") || [];
+        const seenRes = /* @__PURE__ */ Object.create(null);
+        for (let i = 0; i < res.length && perf.resHosts.length < 24; i++) {
+          let h = "";
+          try {
+            h = new URL(res[i] && res[i].name, loc.href).hostname.toLowerCase().replace(/^www\./, "");
+          } catch (e) {
+            continue;
+          }
+          if (!h || !/^[a-z0-9.-]{1,80}$/.test(h) || seenRes[h]) continue;
+          seenRes[h] = 1;
+          perf.resHosts.push(h);
+        }
+      }
+    } catch (e) {
+    }
     return {
       hostname,
       title: doc.title || "",
@@ -221,6 +298,9 @@ var SFBundleCollect = (() => {
       metaRefreshUrls,
       scriptSrcs,
       jsonLd,
+      skeletonTokens,
+      domStats,
+      perf,
       _seen: seen,
       // ★ 2026-11-24：供「下载链接运行时改写」维度使用（见 href-watch.js）
       hrefRewrites: env.hrefRewrites || 0
@@ -440,6 +520,7 @@ var SFBundleCollect = (() => {
       collectCore: function() {
         return collectCore({
           doc,
+          win,
           loc,
           classifyLink: env.classifyLink,
           staleEls: frames.staleEls(),

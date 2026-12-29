@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：4.26.16
+ *    版本：4.27.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -934,7 +934,13 @@ var SFBundleBackground = (() => {
     { type: "SF_AUTO_CHECK_NOW", dir: "in", async: true, domain: "auto-update", handler: "auto-update" },
     { type: "SF_AUTO_CHECK_IF_DUE", dir: "in", async: true, domain: "auto-update", handler: "auto-update" },
     { type: "SF_AUTO_CLOUD_NOW", dir: "in", async: true, domain: "auto-update", handler: "auto-update" },
-    { type: "SF_UPDATE_NOTIFY", dir: "in", async: true, domain: "auto-update", handler: "auto-update" }
+    { type: "SF_UPDATE_NOTIFY", dir: "in", async: true, domain: "auto-update", handler: "auto-update" },
+    /* 2026-12-29：自动上报候选页入队（内容脚本 → 后台合并本地记录；不发送网络请求） */
+    { type: "sf-auto-record", dir: "in", async: true, domain: "auto-report", handler: "auto-report" },
+    /* 2026-12-29：设置页「自动上报（本地记录）」卡片：读统计 / 立即上报一次 / 清空本地记录 */
+    { type: "sf-auto-stats", dir: "in", async: true, domain: "auto-report", handler: "auto-report" },
+    { type: "sf-auto-run", dir: "in", async: true, domain: "auto-report", handler: "auto-report" },
+    { type: "sf-auto-clear", dir: "in", async: true, domain: "auto-report", handler: "auto-report" }
   ];
   var OUTBOUND = [
     { type: "sf-cloud-lists-updated", dir: "out", domain: "cloud-lists" },
@@ -971,7 +977,7 @@ var SFBundleBackground = (() => {
     });
     return m;
   })();
-  var HANDLERS = ["tabs", "rescue", "intel", "dl-blacklist", "verdict", "download", "notify", "community", "auto-update"];
+  var HANDLERS = ["tabs", "rescue", "intel", "dl-blacklist", "verdict", "download", "notify", "community", "auto-update", "auto-report"];
   var BY_HANDLER = (function() {
     const m = /* @__PURE__ */ Object.create(null);
     HANDLERS.forEach(function(h) {
@@ -7417,6 +7423,9 @@ var SFBundleBackground = (() => {
     notify: true,
     // ★ 2026-12-26：搜索结果页 L1 已知风险结果折叠（默认开；关闭后只显示徽章、不折叠）
     serpFoldRisky: true,
+    // ★ 2026-12-29：自动上报（候选页本地聚合 + 每天最多一次批量发送）。默认关闭（opt-in）：
+    //   没有 UI 开关之前不会启用；开启后也只发 sf-rp-1 的 1/2 态字段（0 态隐私字段永不上传）。
+    autoReport: { enabled: false },
     // ★ 2026-11-23：增强版「自动下载拦截」——没有用户手势却自己开始的下载，永久拦截（不限分析期）。
     //   默认开启；只在「高危文件类型 + 无近期手势 + 非可信/官方/白名单主机」时才拦，避免误伤。
     autoDownloadGuard: true,
@@ -7519,6 +7528,7 @@ var SFBundleBackground = (() => {
   // src/app/handlers/index.js
   var handlers_exports = {};
   __export(handlers_exports, {
+    createAutoReportHandler: () => createAutoReportHandler,
     createAutoUpdateHandler: () => createAutoUpdateHandler,
     createCommunityHandler: () => createCommunityHandler,
     createDlBlacklistHandler: () => createDlBlacklistHandler,
@@ -8362,6 +8372,764 @@ var SFBundleBackground = (() => {
       return;
     };
   }
+
+  // src/app/handlers/auto-report.js
+  function createAutoReportHandler(p) {
+    return function handleAutoReportMsg(msg, sender, sendResponse) {
+      if (!msg || !msg.type) return;
+      if (msg.type === "sf-auto-record") {
+        Promise.resolve(p.record(msg.record)).then(function(r) {
+          try {
+            sendResponse(r || { ok: false });
+          } catch (e) {
+          }
+        }, function() {
+          try {
+            sendResponse({ ok: false });
+          } catch (e) {
+          }
+        });
+        return true;
+      }
+      if (msg.type === "sf-auto-stats") {
+        Promise.resolve(p.stats()).then(function(r) {
+          try {
+            sendResponse(r || { ok: false });
+          } catch (e) {
+          }
+        }, function() {
+          try {
+            sendResponse({ ok: false });
+          } catch (e) {
+          }
+        });
+        return true;
+      }
+      if (msg.type === "sf-auto-run") {
+        Promise.resolve(p.run()).then(function(r) {
+          try {
+            sendResponse(r || { ok: false });
+          } catch (e) {
+          }
+        }, function() {
+          try {
+            sendResponse({ ok: false });
+          } catch (e) {
+          }
+        });
+        return true;
+      }
+      if (msg.type === "sf-auto-clear") {
+        Promise.resolve(p.clear()).then(function(r) {
+          try {
+            sendResponse(r || { ok: false });
+          } catch (e) {
+          }
+        }, function() {
+          try {
+            sendResponse({ ok: false });
+          } catch (e) {
+          }
+        });
+        return true;
+      }
+      return;
+    };
+  }
+
+  // src/app/auto-report/index.js
+  var auto_report_exports = {};
+  __export(auto_report_exports, {
+    AUTO_REPORT_STORE_KEY: () => AUTO_REPORT_STORE_KEY,
+    createAutoReportService: () => createAutoReportService
+  });
+
+  // src/domain/auto-report/index.js
+  var STORE_SCHEMA = "sf-ar-store-1";
+  var BATCH_SCHEMA = "sf-auto-batch-1";
+  var POLICY_VERSION = "sf-rp-1";
+  var LIMITS = {
+    MAX_HOSTS: 300,
+    MAX_DIGESTS_PER_HOST: 5,
+    RECORD_TTL_MS: 14 * 24 * 3600 * 1e3,
+    RECEIPT_TTL_MS: 7 * 24 * 3600 * 1e3,
+    MAX_LANDINGS: 5,
+    MAX_BRANDS: 8,
+    MAX_VENDORS: 8,
+    MAX_TARGET_HOSTS: 8,
+    MAX_BATCH_ITEMS: 30,
+    MAX_BATCH_BYTES: 256 * 1024,
+    FLUSH_ITEMS: 80,
+    FLUSH_MIN_GAP_MS: 3600 * 1e3,
+    DAILY_MS: 24 * 3600 * 1e3,
+    JITTER_MS: 3 * 3600 * 1e3,
+    RETRY_BACKOFF_MS: [3600 * 1e3, 6 * 3600 * 1e3, 24 * 3600 * 1e3]
+  };
+  var LEVEL_RANK2 = { safe: 0, warn: 1, danger: 2 };
+  var LEVELS = { safe: 1, warn: 1, danger: 1 };
+  function levelRank(level) {
+    const r = LEVEL_RANK2[String(level || "")];
+    return typeof r === "number" ? r : 0;
+  }
+  function _isFiniteNum(n) {
+    return typeof n === "number" && isFinite(n);
+  }
+  function _cleanLevel(v) {
+    const s = String(v || "");
+    return LEVELS[s] ? s : "safe";
+  }
+  function _cleanScore(v) {
+    const n = Number(v);
+    if (!isFinite(n) || n < 0) return 0;
+    return Math.min(9999, Math.floor(n));
+  }
+  function _uniqStrings(arr, max, maxLen) {
+    const out = [];
+    const src = Array.isArray(arr) ? arr : [];
+    for (let i = 0; i < src.length && out.length < max; i++) {
+      const s = String(src[i] == null ? "" : src[i]).trim();
+      if (!s) continue;
+      const v = s.slice(0, maxLen);
+      if (out.indexOf(v) === -1) out.push(v);
+    }
+    return out;
+  }
+  function _cleanHost(raw) {
+    let h = String(raw == null ? "" : raw).trim().toLowerCase().replace(/\.+$/, "");
+    if (h.indexOf("://") !== -1) {
+      try {
+        h = new URL(h).hostname.toLowerCase();
+      } catch (e) {
+        return "";
+      }
+    }
+    h = h.split("/")[0].split("?")[0].split("#")[0].split(":")[0];
+    h = h.replace(/^www\./, "");
+    if (!h || h.length > 120) return "";
+    const labels = h.split(".");
+    if (labels.length < 2) return "";
+    for (let i = 0; i < labels.length; i++) {
+      if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(labels[i])) return "";
+    }
+    return h;
+  }
+  function _cleanLanding(raw) {
+    let s = String(raw == null ? "" : raw).trim();
+    if (!s) return "/";
+    if (/^https?:\/\//i.test(s)) {
+      try {
+        s = new URL(s).pathname || "/";
+      } catch (e) {
+        s = "/";
+      }
+    }
+    s = s.split("#")[0].split("?")[0];
+    if (s.charAt(0) !== "/") s = "/" + s;
+    if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$/.test(s)) {
+      s = s.replace(/[^A-Za-z0-9._~\-/]/g, "-");
+    }
+    return s.slice(0, 120) || "/";
+  }
+  function _clone(v) {
+    if (Array.isArray(v)) {
+      const a = [];
+      for (let i = 0; i < v.length; i++) a.push(_clone(v[i]));
+      return a;
+    }
+    if (v && typeof v === "object") {
+      const o = {};
+      const ks = Object.keys(v);
+      for (let i = 0; i < ks.length; i++) o[ks[i]] = _clone(v[ks[i]]);
+      return o;
+    }
+    return v;
+  }
+  function emptyStore() {
+    return { schema: STORE_SCHEMA, hosts: {}, receipts: {}, lastAttempt: 0, lastOk: 0, nextRunAt: 0, attempts: 0 };
+  }
+  function normalizeStore(raw) {
+    if (!raw || typeof raw !== "object" || raw.schema !== STORE_SCHEMA) return emptyStore();
+    const hosts = raw.hosts && typeof raw.hosts === "object" && !Array.isArray(raw.hosts) ? raw.hosts : {};
+    const receipts = raw.receipts && typeof raw.receipts === "object" && !Array.isArray(raw.receipts) ? raw.receipts : {};
+    return {
+      schema: STORE_SCHEMA,
+      hosts,
+      receipts,
+      lastAttempt: _isFiniteNum(raw.lastAttempt) ? raw.lastAttempt : 0,
+      lastOk: _isFiniteNum(raw.lastOk) ? raw.lastOk : 0,
+      nextRunAt: _isFiniteNum(raw.nextRunAt) ? raw.nextRunAt : 0,
+      attempts: _isFiniteNum(raw.attempts) ? Math.max(0, Math.min(3, Math.floor(raw.attempts))) : 0
+    };
+  }
+  function sanitizeObservation(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const host = _cleanHost(raw.host);
+    if (!host) return null;
+    const report = raw.report;
+    if (!report || typeof report !== "object" || Array.isArray(report)) return null;
+    if (String(report.schema || "") !== "sf-auto-1") return null;
+    const fp = report.fingerprint && typeof report.fingerprint === "object" ? report.fingerprint : null;
+    const digest = fp ? String(fp.digest || "") : "";
+    if (!/^[0-9a-f]{16}$/.test(digest)) return null;
+    let rep;
+    try {
+      rep = JSON.parse(JSON.stringify(report));
+    } catch (e) {
+      return null;
+    }
+    return {
+      host,
+      landing: _cleanLanding(raw.landing),
+      brands: _uniqStrings(raw.brands, LIMITS.MAX_BRANDS, 64),
+      vendors: _uniqStrings(raw.vendors, LIMITS.MAX_VENDORS, 64),
+      targetHosts: _uniqStrings(raw.targetHosts, LIMITS.MAX_TARGET_HOSTS, 120).map(function(h) {
+        return h.toLowerCase();
+      }),
+      report: rep,
+      digest,
+      level: _cleanLevel(report.level),
+      score: _cleanScore(report.score),
+      reportType: String(report.reportType || "template").slice(0, 32)
+    };
+  }
+  function _trimHostDigests(rec) {
+    const dg = rec.digests || {};
+    const keys = Object.keys(dg);
+    if (keys.length <= LIMITS.MAX_DIGESTS_PER_HOST) return;
+    keys.sort(function(a, b) {
+      const da = dg[a] || {}, db = dg[b] || {};
+      return levelRank(db.level) - levelRank(da.level) || (db.score || 0) - (da.score || 0) || (db.lastSeen || 0) - (da.lastSeen || 0) || (a < b ? -1 : a > b ? 1 : 0);
+    });
+    for (let i = LIMITS.MAX_DIGESTS_PER_HOST; i < keys.length; i++) delete dg[keys[i]];
+  }
+  function _trimHosts(store) {
+    const hosts = store.hosts || {};
+    const keys = Object.keys(hosts);
+    if (keys.length <= LIMITS.MAX_HOSTS) return;
+    keys.sort(function(a, b) {
+      const ra = hosts[a] || {}, rb = hosts[b] || {};
+      return levelRank(rb.bestLevel) - levelRank(ra.bestLevel) || (rb.bestScore || 0) - (ra.bestScore || 0) || (rb.lastSeen || 0) - (ra.lastSeen || 0) || (a < b ? -1 : a > b ? 1 : 0);
+    });
+    for (let i = LIMITS.MAX_HOSTS; i < keys.length; i++) delete hosts[keys[i]];
+  }
+  function pruneStore(store, now) {
+    const s = store || emptyStore();
+    const t = _isFiniteNum(now) ? now : 0;
+    const hosts = s.hosts || {};
+    Object.keys(hosts).forEach(function(h) {
+      const rec = hosts[h];
+      if (!rec || typeof rec !== "object" || !_isFiniteNum(rec.lastSeen) || t - rec.lastSeen > LIMITS.RECORD_TTL_MS) {
+        delete hosts[h];
+        return;
+      }
+      const dg = rec.digests || {};
+      Object.keys(dg).forEach(function(d) {
+        const x = dg[d];
+        if (!x || typeof x !== "object" || !_isFiniteNum(x.lastSeen) || t - x.lastSeen > LIMITS.RECORD_TTL_MS) delete dg[d];
+      });
+      rec.digests = dg;
+    });
+    const recs = s.receipts || {};
+    Object.keys(recs).forEach(function(k) {
+      const r = recs[k];
+      if (!r || typeof r !== "object" || !_isFiniteNum(r.at) || t - r.at > LIMITS.RECEIPT_TTL_MS) delete recs[k];
+    });
+    Object.keys(hosts).forEach(function(h) {
+      _trimHostDigests(hosts[h]);
+    });
+    _trimHosts(s);
+    return s;
+  }
+  function mergeObservation(store, raw, now) {
+    const s = store || emptyStore();
+    if (!_isFiniteNum(now)) return { ok: false, error: "bad-time" };
+    const obs = sanitizeObservation(raw);
+    if (!obs) return { ok: false, error: "invalid-observation" };
+    if (!s.hosts || typeof s.hosts !== "object") s.hosts = {};
+    if (!s.receipts || typeof s.receipts !== "object") s.receipts = {};
+    let hrec = s.hosts[obs.host];
+    if (!hrec || typeof hrec !== "object") {
+      hrec = {
+        host: obs.host,
+        firstSeen: now,
+        lastSeen: now,
+        hits: 0,
+        bestLevel: "safe",
+        bestScore: 0,
+        landings: [],
+        brands: [],
+        vendors: [],
+        targetHosts: [],
+        digests: {}
+      };
+      s.hosts[obs.host] = hrec;
+    }
+    hrec.firstSeen = _isFiniteNum(hrec.firstSeen) ? Math.min(hrec.firstSeen, now) : now;
+    hrec.lastSeen = now;
+    hrec.hits = (_isFiniteNum(hrec.hits) ? hrec.hits : 0) + 1;
+    if (levelRank(obs.level) > levelRank(hrec.bestLevel)) hrec.bestLevel = obs.level;
+    if (obs.score > hrec.bestScore) hrec.bestScore = obs.score;
+    hrec.landings = _uniqStrings((Array.isArray(hrec.landings) ? hrec.landings : []).concat([obs.landing]), LIMITS.MAX_LANDINGS, 120);
+    hrec.brands = _uniqStrings((Array.isArray(hrec.brands) ? hrec.brands : []).concat(obs.brands), LIMITS.MAX_BRANDS, 64);
+    hrec.vendors = _uniqStrings((Array.isArray(hrec.vendors) ? hrec.vendors : []).concat(obs.vendors), LIMITS.MAX_VENDORS, 64);
+    hrec.targetHosts = _uniqStrings((Array.isArray(hrec.targetHosts) ? hrec.targetHosts : []).concat(obs.targetHosts), LIMITS.MAX_TARGET_HOSTS, 120);
+    if (!hrec.digests || typeof hrec.digests !== "object") hrec.digests = {};
+    const prev = hrec.digests[obs.digest];
+    const added = !prev;
+    if (prev && typeof prev === "object") {
+      prev.lastSeen = now;
+      prev.hits = (_isFiniteNum(prev.hits) ? prev.hits : 0) + 1;
+      if (levelRank(obs.level) > levelRank(prev.level)) prev.level = obs.level;
+      if (obs.score > (prev.score || 0)) prev.score = obs.score;
+      prev.report = _clone(obs.report);
+      prev.reportType = obs.reportType;
+    } else {
+      hrec.digests[obs.digest] = {
+        digest: obs.digest,
+        report: _clone(obs.report),
+        firstSeen: now,
+        lastSeen: now,
+        hits: 1,
+        level: obs.level,
+        score: obs.score,
+        reportType: obs.reportType,
+        sentAt: 0
+      };
+    }
+    pruneStore(s, now);
+    return { ok: true, host: obs.host, digest: obs.digest, added };
+  }
+  function _receiptPending(rec, receipt, now) {
+    if (!receipt || typeof receipt !== "object") return true;
+    if (!_isFiniteNum(receipt.at) || now - receipt.at >= LIMITS.RECEIPT_TTL_MS) return true;
+    if (levelRank(rec.level) > levelRank(receipt.level)) return true;
+    if (String(rec.reportType || "") !== String(receipt.reportType || "")) return true;
+    return false;
+  }
+  function pendingEntries(store, now) {
+    const s = store || emptyStore();
+    const t = _isFiniteNum(now) ? now : 0;
+    const out = [];
+    const hosts = s.hosts || {};
+    Object.keys(hosts).forEach(function(h) {
+      const rec = hosts[h];
+      if (!rec || !rec.digests) return;
+      Object.keys(rec.digests).forEach(function(d) {
+        const dg = rec.digests[d];
+        if (!dg || !dg.report) return;
+        if (!_receiptPending(dg, (s.receipts || {})[d], t)) return;
+        out.push({ host: h, digest: d, rec: dg });
+      });
+    });
+    out.sort(function(a, b) {
+      return levelRank(b.rec.level) - levelRank(a.rec.level) || (b.rec.score || 0) - (a.rec.score || 0) || (b.rec.lastSeen || 0) - (a.rec.lastSeen || 0) || (a.digest < b.digest ? -1 : a.digest > b.digest ? 1 : 0) || (a.host < b.host ? -1 : a.host > b.host ? 1 : 0);
+    });
+    return out;
+  }
+  function selectBatch(store, now, opts) {
+    const o = opts || {};
+    const maxItems = NumericCap(o.maxItems, LIMITS.MAX_BATCH_ITEMS);
+    const maxBytes = NumericCap(o.maxBytes, LIMITS.MAX_BATCH_BYTES);
+    const entries = pendingEntries(store, now);
+    const groups = /* @__PURE__ */ Object.create(null);
+    const order = [];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (!groups[e.digest]) {
+        groups[e.digest] = [];
+        order.push(e.digest);
+      }
+      groups[e.digest].push(e);
+    }
+    const items = [];
+    let bytes = 0;
+    let skipped = 0;
+    for (let i = 0; i < order.length; i++) {
+      if (items.length >= maxItems) {
+        skipped++;
+        continue;
+      }
+      const g = groups[order[i]];
+      const top = g[0];
+      const item = _clone(top.rec.report);
+      item.dupCount = g.length;
+      let sz = 0;
+      try {
+        sz = JSON.stringify(item).length;
+      } catch (e) {
+        sz = maxBytes + 1;
+      }
+      if (items.length > 0 && bytes + sz > maxBytes) {
+        skipped++;
+        continue;
+      }
+      if (sz > maxBytes) {
+        skipped++;
+        continue;
+      }
+      items.push(item);
+      bytes += sz;
+    }
+    return { items, grouped: order.length, skipped };
+  }
+  function NumericCap(v, dflt) {
+    const n = Number(v);
+    if (!isFinite(n) || n <= 0) return dflt;
+    return Math.floor(n);
+  }
+  function buildBatchEnvelope(items, meta) {
+    const m = meta || {};
+    return {
+      schema: BATCH_SCHEMA,
+      policyVersion: POLICY_VERSION,
+      extVersion: String(m.extVersion || "").slice(0, 40),
+      day: String(m.day || ""),
+      batchNonce: String(m.batchNonce || "").slice(0, 64),
+      itemCount: Array.isArray(items) ? items.length : 0,
+      items: Array.isArray(items) ? items : []
+    };
+  }
+  function shouldRun(store, now, enabled, opts) {
+    if (!enabled) return false;
+    const t = _isFiniteNum(now) ? now : 0;
+    const s = store || emptyStore();
+    const pending = pendingEntries(s, t).length;
+    if (!pending) return false;
+    const lastAttempt = _isFiniteNum(s.lastAttempt) ? s.lastAttempt : 0;
+    const gapOk = lastAttempt > 0 && t - lastAttempt >= LIMITS.FLUSH_MIN_GAP_MS;
+    if (pending >= LIMITS.FLUSH_ITEMS && (lastAttempt === 0 || gapOk)) return true;
+    const next = _isFiniteNum(s.nextRunAt) ? s.nextRunAt : 0;
+    return t >= next;
+  }
+  function nextDailyRunAt(now, rand) {
+    const r = _isFiniteNum(rand) ? Math.max(0, Math.min(0.999999, rand)) : 0;
+    return now + LIMITS.DAILY_MS + Math.floor(r * LIMITS.JITTER_MS);
+  }
+  function markAttempt(store, now, result) {
+    const s = store || emptyStore();
+    const r = result || {};
+    const t = _isFiniteNum(now) ? now : 0;
+    if (!s.receipts || typeof s.receipts !== "object") s.receipts = {};
+    s.lastAttempt = t;
+    if (r.ok) {
+      const items = Array.isArray(r.items) ? r.items : [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i] || {};
+        const fp = item.fingerprint && typeof item.fingerprint === "object" ? item.fingerprint : {};
+        const digest = String(fp.digest || "");
+        if (!/^[0-9a-f]{16}$/.test(digest)) continue;
+        const level = _cleanLevel(item.level);
+        s.receipts[digest] = { at: t, level, reportType: String(item.reportType || "template").slice(0, 32) };
+        const hosts = s.hosts || {};
+        Object.keys(hosts).forEach(function(h) {
+          const rec = hosts[h];
+          const dg = rec && rec.digests ? rec.digests[digest] : null;
+          if (dg) dg.sentAt = t;
+        });
+      }
+      s.lastOk = t;
+      s.attempts = 0;
+      s.nextRunAt = nextDailyRunAt(t, r.rand);
+      return { ok: true, nextRunAt: s.nextRunAt, sent: items.length };
+    }
+    s.attempts = Math.min(LIMITS.RETRY_BACKOFF_MS.length, (_isFiniteNum(s.attempts) ? s.attempts : 0) + 1);
+    const backoff = LIMITS.RETRY_BACKOFF_MS[Math.min(s.attempts, LIMITS.RETRY_BACKOFF_MS.length) - 1];
+    s.nextRunAt = t + backoff;
+    return { ok: false, attempts: s.attempts, nextRunAt: s.nextRunAt };
+  }
+  function hostSummaries(store, now, limit) {
+    const s = store || emptyStore();
+    const t = _isFiniteNum(now) ? now : 0;
+    const hosts = s.hosts || {};
+    const pendingByHost = /* @__PURE__ */ Object.create(null);
+    const entries = pendingEntries(s, t);
+    for (let i = 0; i < entries.length; i++) {
+      const h = entries[i].host;
+      pendingByHost[h] = (pendingByHost[h] || 0) + 1;
+    }
+    const max = _isFiniteNum(limit) && limit > 0 ? Math.min(Math.floor(limit), LIMITS.MAX_HOSTS) : LIMITS.MAX_HOSTS;
+    const out = Object.keys(hosts).map(function(h) {
+      const rec = hosts[h] || {};
+      const dg = rec.digests || {};
+      let sentAt = 0;
+      Object.keys(dg).forEach(function(d) {
+        const x = dg[d] || {};
+        if (_isFiniteNum(x.sentAt) && x.sentAt > sentAt) sentAt = x.sentAt;
+      });
+      return {
+        host: h,
+        level: _cleanLevel(rec.bestLevel),
+        score: _isFiniteNum(rec.bestScore) ? rec.bestScore : 0,
+        hits: _isFiniteNum(rec.hits) ? rec.hits : 0,
+        digests: Object.keys(dg).length,
+        pending: pendingByHost[h] || 0,
+        lastSeen: _isFiniteNum(rec.lastSeen) ? rec.lastSeen : 0,
+        lastSent: sentAt
+      };
+    });
+    out.sort(function(a, b) {
+      return (b.pending > 0 ? 1 : 0) - (a.pending > 0 ? 1 : 0) || b.pending - a.pending || levelRank(b.level) - levelRank(a.level) || b.score - a.score || b.lastSeen - a.lastSeen || (a.host < b.host ? -1 : a.host > b.host ? 1 : 0);
+    });
+    return out.slice(0, max);
+  }
+  function storeStats(store, now) {
+    const s = store || emptyStore();
+    const t = _isFiniteNum(now) ? now : 0;
+    const entries = pendingEntries(s, t);
+    const hosts = s.hosts || {};
+    const hostKeys = Object.keys(hosts);
+    let digests = 0, pendingHosts = 0;
+    const seenHost = /* @__PURE__ */ Object.create(null);
+    for (let i = 0; i < entries.length; i++) seenHost[entries[i].host] = 1;
+    for (let i = 0; i < hostKeys.length; i++) {
+      const h = hosts[hostKeys[i]];
+      if (h && h.digests) digests += Object.keys(h.digests).length;
+    }
+    pendingHosts = Object.keys(seenHost).length;
+    return {
+      schema: STORE_SCHEMA,
+      hosts: hostKeys.length,
+      digests,
+      pendingHosts,
+      pendingItems: entries.length,
+      lastAttempt: _isFiniteNum(s.lastAttempt) ? s.lastAttempt : 0,
+      lastOk: _isFiniteNum(s.lastOk) ? s.lastOk : 0,
+      nextRunAt: _isFiniteNum(s.nextRunAt) ? s.nextRunAt : 0,
+      attempts: _isFiniteNum(s.attempts) ? s.attempts : 0
+    };
+  }
+
+  // src/app/auto-report/index.js
+  var AUTO_REPORT_STORE_KEY = "sfAutoReportStore";
+  function _hex(buf) {
+    const a = new Uint8Array(buf);
+    let out = "";
+    for (let i = 0; i < a.length; i++) out += (a[i] < 16 ? "0" : "") + a[i].toString(16);
+    return out;
+  }
+  function _dayOf(now) {
+    try {
+      return new Date(now).toISOString().slice(0, 10);
+    } catch (e) {
+      return "";
+    }
+  }
+  function _nonce(random) {
+    let out = "";
+    for (let i = 0; i < 4; i++) {
+      let n = Math.floor((random ? random() : Math.random()) * 4294967295) >>> 0;
+      out += ("00000000" + n.toString(16)).slice(-8);
+    }
+    return out.slice(0, 24);
+  }
+  function createAutoReportService(ports) {
+    const p = ports || {};
+    const storage = p.storageLocal || null;
+    const key = String(p.storeKey || AUTO_REPORT_STORE_KEY);
+    let chain = Promise.resolve();
+    function nowMs() {
+      try {
+        return typeof p.now === "function" ? Number(p.now()) : Date.now();
+      } catch (e) {
+        return Date.now();
+      }
+    }
+    function logMsg(m) {
+      try {
+        if (typeof p.log === "function") p.log(m);
+      } catch (e) {
+      }
+    }
+    function loadStore() {
+      return new Promise(function(resolve) {
+        if (!storage || typeof storage.get !== "function") {
+          resolve(emptyStore());
+          return;
+        }
+        try {
+          storage.get(key, function(res) {
+            const raw = res && typeof res === "object" ? res[key] : null;
+            resolve(normalizeStore(raw));
+          });
+        } catch (e) {
+          resolve(emptyStore());
+        }
+      });
+    }
+    function saveStore(store) {
+      return new Promise(function(resolve) {
+        if (!storage || typeof storage.set !== "function") {
+          resolve(false);
+          return;
+        }
+        try {
+          const obj = {};
+          obj[key] = store;
+          storage.set(obj, function() {
+            resolve(true);
+          });
+        } catch (e) {
+          resolve(false);
+        }
+      });
+    }
+    function enqueue(fn) {
+      const run2 = chain.then(fn, fn);
+      chain = run2.then(function() {
+      }, function() {
+      });
+      return run2;
+    }
+    async function enabledNow() {
+      try {
+        const s = await p.getSettings();
+        return !!(s && s.autoReport && s.autoReport.enabled === true);
+      } catch (e) {
+        return false;
+      }
+    }
+    function record(rawRecord) {
+      return enqueue(async function() {
+        if (!await enabledNow()) return { ok: false, disabled: true };
+        const store = await loadStore();
+        const t = nowMs();
+        const r = mergeObservation(store, rawRecord, t);
+        if (!r.ok) return { ok: false, error: r.error || "merge-failed" };
+        await saveStore(store);
+        return { ok: true, added: !!r.added };
+      });
+    }
+    async function signHex(bodyText, ts) {
+      const c = p.cryptoObj || null;
+      if (!c || !c.subtle || typeof c.subtle.importKey !== "function") throw new Error("crypto-unavailable");
+      const secret = String(p.secret || "");
+      if (!secret) throw new Error("secret-missing");
+      const enc = new TextEncoder();
+      const k = await c.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const msg = "/auto-report\n" + ts + "\n" + bodyText;
+      const mac = await c.subtle.sign("HMAC", k, enc.encode(msg));
+      return _hex(mac);
+    }
+    async function runLocked(trigger, force) {
+      if (!await enabledNow()) return { ok: false, skipped: "disabled" };
+      const t = nowMs();
+      const store = await loadStore();
+      pruneStore(store, t);
+      if (!force && !shouldRun(store, t, true)) {
+        await saveStore(store);
+        return { ok: false, skipped: "not-due" };
+      }
+      const batch = selectBatch(store, t);
+      if (!batch.items.length) {
+        await saveStore(store);
+        return { ok: false, skipped: "empty" };
+      }
+      const envelope = buildBatchEnvelope(batch.items, {
+        extVersion: String(p.version || ""),
+        day: _dayOf(t),
+        batchNonce: _nonce(p.random)
+      });
+      const bodyText = JSON.stringify(envelope);
+      const endpoint = String(p.endpoint || "");
+      if (!endpoint || !p.fetchFn) {
+        markAttempt(store, t, { ok: false });
+        await saveStore(store);
+        return { ok: false, error: "not-configured", attempted: true };
+      }
+      let status = 0;
+      try {
+        const ts = String(t);
+        const sig = await signHex(bodyText, ts);
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(function() {
+          try {
+            ctrl.abort();
+          } catch (e) {
+          }
+        }, 2e4) : null;
+        let resp;
+        try {
+          resp = await p.fetchFn(endpoint + "/auto-report", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-SF-Ts": ts, "X-SF-Sig": sig },
+            body: bodyText,
+            signal: ctrl ? ctrl.signal : void 0
+          });
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        status = resp && typeof resp.status === "number" ? resp.status : 0;
+        let text = "";
+        try {
+          text = await resp.text();
+        } catch (e) {
+          text = "";
+        }
+        let data = null;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch (e) {
+          data = null;
+        }
+        const ok = !!(resp && resp.ok && data && data.ok !== false);
+        if (ok) {
+          const m = markAttempt(store, t, { ok: true, items: batch.items, rand: typeof p.random === "function" ? p.random() : 0 });
+          await saveStore(store);
+          logMsg("[auto-report] sent " + batch.items.length + " items (status " + status + ")");
+          return { ok: true, sent: batch.items.length, nextRunAt: m.nextRunAt, status };
+        }
+        const m2 = markAttempt(store, t, { ok: false });
+        await saveStore(store);
+        logMsg("[auto-report] send failed status=" + status + " attempts=" + m2.attempts);
+        return { ok: false, status, attempts: m2.attempts, nextRunAt: m2.nextRunAt, error: data && data.error || "http-error" };
+      } catch (e) {
+        const m3 = markAttempt(store, t, { ok: false });
+        await saveStore(store);
+        logMsg("[auto-report] send threw: " + (e && e.message || e));
+        return { ok: false, error: "exception", attempts: m3.attempts, nextRunAt: m3.nextRunAt, status };
+      }
+    }
+    function run(trigger, opts) {
+      const force = !!(opts && opts.force === true);
+      return enqueue(function() {
+        return runLocked(trigger, force);
+      });
+    }
+    function maybeRun(trigger) {
+      return run(trigger);
+    }
+    function stats() {
+      return enqueue(async function() {
+        const store = await loadStore();
+        const t = nowMs();
+        const out = storeStats(store, t);
+        out.enabled = await enabledNow();
+        out.hostsList = hostSummaries(store, t, 100);
+        return out;
+      });
+    }
+    function clear() {
+      return enqueue(async function() {
+        await saveStore(emptyStore());
+        return { ok: true };
+      });
+    }
+    return {
+      record,
+      run,
+      maybeRun,
+      stats,
+      clear,
+      limits: LIMITS,
+      storeSchema: STORE_SCHEMA,
+      batchSchema: BATCH_SCHEMA,
+      policyVersion: POLICY_VERSION
+    };
+  }
+
+  // src/data/serp-labels-config.js
+  var SERP_REPORT_ENDPOINT_CODES = [104, 116, 116, 112, 115, 58, 47, 47, 97, 112, 105, 46, 115, 105, 108, 118, 101, 114, 102, 111, 120, 98, 108, 111, 99, 107, 101, 114, 46, 100, 112, 100, 110, 115, 46, 111, 114, 103];
+  var SERP_REPORT_SECRET_CODES = [100, 101, 102, 51, 50, 98, 54, 101, 50, 101, 50, 52, 54, 51, 54, 98, 99, 101, 50, 49, 101, 101, 102, 97, 101, 52, 101, 97, 53, 48, 53, 99, 53, 54, 49, 54, 48, 50, 53, 51, 48, 102, 52, 102, 50, 101, 101, 48, 97, 98, 57, 56, 51, 51, 49, 98, 49, 55, 50, 98, 49, 55, 49, 97];
 
   // src/i18n/lang.js
   var LANG_ZH = "zh_CN";
@@ -9793,6 +10561,12 @@ var SFBundleBackground = (() => {
     createMessageRouter,
     /* 5.12：消息处理组工厂（一组一个文件，彼此零 import） */
     HANDLERS: handlers_exports,
+    /* 2026-12-29：自动上报（纯域逻辑 + 后台编排 + 复用反馈端点/密钥） */
+    AUTO_REPORT: auto_report_exports,
+    REPORT_CONFIG: {
+      endpointCodes: SERP_REPORT_ENDPOINT_CODES,
+      secretCodes: SERP_REPORT_SECRET_CODES
+    },
     /* 5.17：后台语言层工厂（storage.sync.uiLang → 通知 / 横幅文案） */
     createBgI18n,
     /* 5.18：威胁情报 provider 域（四源装配 + 纯判定） */
