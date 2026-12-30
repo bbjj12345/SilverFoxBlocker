@@ -1856,7 +1856,8 @@ var index_default = {
 
       const type = url.searchParams.get("type") || "black";
       // 2026-12-25：type=gray → graylist.json（模板站 / 流量池灰名单，仅 warn）
-      const fileName = type === "white" ? "whitelist.json" : (type === "gray" ? "graylist.json" : "blacklist.json");
+      // 2026-12-31：type=cluster → cluster-snapshot.json（自动上报聚类快照，仅 warn）
+      const fileName = type === "white" ? "whitelist.json" : (type === "gray" ? "graylist.json" : (type === "cluster" ? "cluster-snapshot.json" : "blacklist.json"));
       const diag = url.searchParams.get("diag");
       // ?force=gitee / ?force=github：只走指定的那一个源，用来「强行验证备源」。
       // 正常同步（扩展）永远不带这个参数，所以线上行为仍然是 GitHub 优先、Gitee 兜底。

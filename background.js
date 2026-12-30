@@ -214,7 +214,7 @@ function cloudReady() { return _cloudReady; }
 reloadCloudLists();
 try {
   PF.storage.onChanged.addListener(function (ch, area) {
-    if (area === 'local' && (ch.sfCloudWhite || ch.sfCloudBlack || ch.sfCloudCorrect || ch.sfCloudException || ch.sfCloudGray)) {
+    if (area === 'local' && (ch.sfCloudWhite || ch.sfCloudBlack || ch.sfCloudCorrect || ch.sfCloudException || ch.sfCloudGray || ch.sfCloudCluster)) {
       reloadCloudLists();
       // ★ 2026-11-22：名单落地后广播给所有标签页 —— 已打开的页面需要「云端名单已更新，建议重判」提示
       //   （内容脚本的名单副本是页面加载时灌进去的，不广播的话用户只能靠手动刷新）。
@@ -231,7 +231,7 @@ try {
 // 5.1：广播去抖统一走 src/app/background/router.js（300ms 窗口语义不变）
 const _cloudNotify = BG.createDebouncedBroadcast(function () {
     try {
-      PF.storage.local.get({ sfCloudBlack: [], sfCloudWhite: [], sfCloudListMeta: null, sfCloudGray: null }, function (o) {
+      PF.storage.local.get({ sfCloudBlack: [], sfCloudWhite: [], sfCloudListMeta: null, sfCloudGray: null, sfCloudCluster: null }, function (o) {
         void PF.runtime.lastError;
         const nb = (o && Array.isArray(o.sfCloudBlack)) ? o.sfCloudBlack.length : 0;
         const nw = (o && Array.isArray(o.sfCloudWhite)) ? o.sfCloudWhite.length : 0;
@@ -240,9 +240,13 @@ const _cloudNotify = BG.createDebouncedBroadcast(function () {
         const ng = (gs && Array.isArray(gs.domains)) ? gs.domains.length : 0;
         const updBlack = (o && o.sfCloudListMeta && o.sfCloudListMeta.black && o.sfCloudListMeta.black.updated) || 0;
         const updGray = (gs && typeof gs.updated === 'number') ? gs.updated : 0;
-        // 名单版本号（= 黑名单或灰名单最近一次写入时间，Date.now() 数字）。
+        // ★ 2026-12-31：云端聚类快照也计入横幅副行与版本号（独立存储键）
+        const cs = o && o.sfCloudCluster;
+        const nc = (cs && Array.isArray(cs.clusters)) ? cs.clusters.length : 0;
+        const updCluster = (cs && typeof cs.updated === 'number') ? cs.updated : 0;
+        // 名单版本号（= 黑名单 / 灰名单 / 聚类快照最近一次写入时间，Date.now() 数字）。
         // 内容脚本切到前台时会拿它和「自己当初注入的那份名单」比对，比这里旧才提示重判。
-        const upd = Math.max(updBlack, updGray);
+        const upd = Math.max(Math.max(updBlack, updGray), updCluster);
         try {
           // ★ 2026-11-22（四）：只通知「用户当前正在看的那个标签页」，不再全量广播。
           //   起因：标签页一多，一次同步会让几十个页面同时挂横幅、同时倒计时重判，
@@ -259,7 +263,7 @@ const _cloudNotify = BG.createDebouncedBroadcast(function () {
             void PF.runtime.lastError;
             (tabs || []).forEach(function (t) {
               if (t && t.id != null) {
-                safeTabMsg(t.id, { type: 'sf-cloud-lists-updated', black: nb, white: nw, gray: ng, updated: upd });
+                safeTabMsg(t.id, { type: 'sf-cloud-lists-updated', black: nb, white: nw, gray: ng, cluster: nc, updated: upd });
               }
             });
           });
@@ -2599,6 +2603,25 @@ async function sfAutoGraySyncOnce(force) {
   try { return await AUTO_GRAY.run(force); }
   finally { sfAutoGrayInFlight = AUTO_GRAY.isBusy() ? true : null; }
 }
+// ★ 2026-12-31：云端聚类快照（自动上报聚类产出的模板 / 套件签名；仅用于 warn 级提示）。
+//   与灰名单同通道：Worker /list?type=cluster → 加密镜像 Cloud/cluster-snapshot.json.enc；
+//   写 storage.local.sfCloudCluster。默认随云端名单同步一起跑（同一枚每日闹钟 / 开关）。
+const AUTO_CLUSTER = AUTO.createClusterSync({
+  flags: AUTO_FLAGS, fetchJson: AUTO_FETCH, storage: PF.storage, runtime: PF.runtime,
+  CLOUD_API: AUTO.CLOUD_API, CLOUD_API_KEY: AUTO.CLOUD_API_KEY,
+  CLOUD_KEY: AUTO.CLOUD_CLUSTER_KEY, LAST_KEY: AUTO.LAST_CLUSTER_KEY, clusterPeriod: AUTO.CLUSTER_PERIOD,
+  apiTimeout: AUTO.CLOUD_CLUSTER_API_TIMEOUT, mirrorTimeout: AUTO.CLOUD_CLUSTER_MIRROR_TIMEOUT,
+  mirror: AUTO.CLOUD_CLUSTER_MIRROR,
+  decryptSnapshot: function (env) {
+    return BG.decryptCloudEnvelope(env, AUTO.CLOUD_CLUSTER_MIRROR.encryptPass, AUTO.CLOUD_CLUSTER_MIRROR.encryptTag);
+  },
+  log: console.log.bind(console), warn: console.warn.bind(console), now: function () { return Date.now(); }
+});
+let sfAutoClusterInFlight = null;
+async function sfAutoClusterSyncOnce(force) {
+  try { return await AUTO_CLUSTER.run(force); }
+  finally { sfAutoClusterInFlight = AUTO_CLUSTER.isBusy() ? true : null; }
+}
 // 旧实现（已下沉，正文保留在此注释中备查，不参与执行）：
 //   sfAutoPull(): fetchJson(CLOUD_API+'?type='+... ) → sfAutoExtractDomains → sfAutoSanitize(listKind)
 //   sfAutoCloudSyncOnce(): if (sfAutoCloudInFlight) busy → sfAutoDue(90%) → sfAutoCloudSyncOnceInner
@@ -2628,12 +2651,12 @@ sfUpdateBadgeRestore();
 // 2026-12-14：暂停待确认的兜底闹钟（页面关了 / 消息没送到时，到点仍然要取消）
 ALARM_REG.define(ALARM_NAMES.dlHold, function () { return _dlActions.expireDue(); });
 ALARM_REG.define(SF_AUTO_VER_ALARM, function () { sfAutoCheckUpdate(); });
-ALARM_REG.define(SF_AUTO_CLOUD_ALARM, function () { sfAutoCloudSyncOnce(); sfAutoGraySyncOnce(); });
+ALARM_REG.define(SF_AUTO_CLOUD_ALARM, function () { sfAutoCloudSyncOnce(); sfAutoGraySyncOnce(); sfAutoClusterSyncOnce(); });
 
 // 开机补偿：启动 / 安装 / 更新时各过一次 90% 闸门，补跑完立刻写时间戳去重。
 function sfAutoCatchUp(reason) {
   try {
-    Promise.all([sfAutoCheckUpdate(false), sfAutoCloudSyncOnce(false), sfAutoGraySyncOnce(false)]).then(function (r) {
+    Promise.all([sfAutoCheckUpdate(false), sfAutoCloudSyncOnce(false), sfAutoGraySyncOnce(false), sfAutoClusterSyncOnce(false)]).then(function (r) {
       const v = r[0] || {}, c = r[1] || {};
       if (v.skipped || c.skipped) {
         console.log('[SilverFoxBlocker][' + reason + '补偿] 跳过：检查=' + (v.skipped || 'run') +
@@ -2655,6 +2678,7 @@ if (PF.runtime && PF.runtime.onInstalled) {
 // ★ 2026-12-26：worker 每次启动（含扩展页「重新加载」不触发 onInstalled 的情况）也检查一次；
 //   云端名单同步缺 excNorm 标记时会绕过 24h due 闸门补跑一次（已有标记只读一次 meta，不联网）。
 try { sfAutoCloudSyncOnce(false); } catch (e) {}
+try { sfAutoClusterSyncOnce(false); } catch (e) {}
 
 // 点通知主体 / 按钮 → 打开设置页「关于」（高亮版本行）
 // 5.4：路由规则在文件顶部的 NOTIFY_ROUTER 里注册（onClicked / onButton 各一条，

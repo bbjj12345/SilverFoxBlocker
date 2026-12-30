@@ -1221,15 +1221,21 @@ var SFBundleBackground = (() => {
     CLOUD_ALARM: () => CLOUD_ALARM,
     CLOUD_API: () => CLOUD_API,
     CLOUD_API_KEY: () => CLOUD_API_KEY,
+    CLOUD_CLUSTER_API_TIMEOUT: () => CLOUD_CLUSTER_API_TIMEOUT,
+    CLOUD_CLUSTER_KEY: () => CLOUD_CLUSTER_KEY,
+    CLOUD_CLUSTER_MIRROR: () => CLOUD_CLUSTER_MIRROR,
+    CLOUD_CLUSTER_MIRROR_TIMEOUT: () => CLOUD_CLUSTER_MIRROR_TIMEOUT,
     CLOUD_GRAY_API_TIMEOUT: () => CLOUD_GRAY_API_TIMEOUT,
     CLOUD_GRAY_KEY: () => CLOUD_GRAY_KEY,
     CLOUD_GRAY_MIRROR_TIMEOUT: () => CLOUD_GRAY_MIRROR_TIMEOUT,
     CLOUD_KEYS: () => CLOUD_KEYS,
     CLOUD_MIRROR: () => CLOUD_MIRROR,
     CLOUD_PERIOD: () => CLOUD_PERIOD,
+    CLUSTER_PERIOD: () => CLUSTER_PERIOD,
     DUE_RATIO: () => DUE_RATIO,
     GRAY_PERIOD: () => GRAY_PERIOD,
     LAST_CLOUD_KEY: () => LAST_CLOUD_KEY,
+    LAST_CLUSTER_KEY: () => LAST_CLUSTER_KEY,
     LAST_GRAY_KEY: () => LAST_GRAY_KEY,
     LAST_VER_KEY: () => LAST_VER_KEY,
     NOTIFIED_VER_KEY: () => NOTIFIED_VER_KEY,
@@ -1243,6 +1249,7 @@ var SFBundleBackground = (() => {
     createBadge: () => createBadge,
     createCheck: () => createCheck,
     createCloudSync: () => createCloudSync,
+    createClusterSync: () => createClusterSync,
     createFetchJson: () => createFetchJson,
     createFlags: () => createFlags,
     createGraySync: () => createGraySync,
@@ -1273,6 +1280,28 @@ var SFBundleBackground = (() => {
   var GRAY_PERIOD = 1440;
   var CLOUD_GRAY_API_TIMEOUT = 8e3;
   var CLOUD_GRAY_MIRROR_TIMEOUT = 6e3;
+  var CLOUD_CLUSTER_KEY = "sfCloudCluster";
+  var LAST_CLUSTER_KEY = "sfAutoLastRunCluster";
+  var CLUSTER_PERIOD = 1440;
+  var CLOUD_CLUSTER_API_TIMEOUT = 8e3;
+  var CLOUD_CLUSTER_MIRROR_TIMEOUT = 6e3;
+  var CLOUD_CLUSTER_MIRROR = {
+    repo: "bbjj12345/SilverFoxBlocker",
+    branch: "main",
+    dir: "Cloud",
+    file: "cluster-snapshot.json.enc",
+    giteeBase: "https://gitee.com/bbjj12345/SilverFoxBlocker/raw/main/Cloud/",
+    proxies: [
+      { name: "gh-proxy.com", prefix: "https://gh-proxy.com/" },
+      { name: "ghfast.top", prefix: "https://ghfast.top/" },
+      { name: "ghproxy.net", prefix: "https://ghproxy.net/" },
+      { name: "ghfile.geekertao.top", prefix: "https://ghfile.geekertao.top/" },
+      { name: "gh.geekertao.top", prefix: "https://gh.geekertao.top/" },
+      { name: "ghproxy.cc", prefix: "https://ghproxy.cc/" }
+    ],
+    encryptPass: "aYGJ_rskoMvjXBjKCqQDqTjKMjMRNyH-",
+    encryptTag: "sfenc1"
+  };
   var CLOUD_MIRROR = {
     repo: "bbjj12345/SilverFoxBlocker",
     branch: "main",
@@ -2191,6 +2220,263 @@ var SFBundleBackground = (() => {
         return { ok: true, gray: cand.domains.length, version: payload.version, source: payload.source };
       } catch (e) {
         warn("[SilverFoxBlocker][灰名单] 写入失败：", e && e.message ? e.message : e);
+        return { ok: false, error: String(e && e.message ? e.message : e) };
+      }
+    }
+    function readFlag() {
+      return new Promise(function(r) {
+        try {
+          flags.read(function(f) {
+            r(!!(f && f.autoCloud));
+          });
+        } catch (e) {
+          r(true);
+        }
+      });
+    }
+    async function run(force) {
+      if (inFlight) return { skipped: "busy" };
+      if (!force && !await flags.due(LAST_KEY, period)) return { skipped: "not-due" };
+      inFlight = syncInner(force);
+      try {
+        return await inFlight;
+      } finally {
+        inFlight = null;
+      }
+    }
+    return { pull, run, isBusy: function() {
+      return !!inFlight;
+    } };
+  }
+
+  // src/domain/cluster-snapshot/index.js
+  var CLUSTER_SCHEMA = "sf-cluster-1";
+  var MAX_CLUSTERS = 200;
+  var MAX_TOKENS = 96;
+  var MAX_HASH_LIST = 16;
+  var MAX_BOILERPLATE = 64;
+  var MIN_OVERLAP = 2;
+  var HEX_RE = /^[0-9a-f]{8,32}$/;
+  function hexList(v, max) {
+    const out = [];
+    const seen = /* @__PURE__ */ Object.create(null);
+    const list = Array.isArray(v) ? v : [];
+    for (let i = 0; i < list.length && out.length < max; i++) {
+      const h = String(list[i] == null ? "" : list[i]).trim().toLowerCase();
+      if (!HEX_RE.test(h) || seen[h]) continue;
+      seen[h] = 1;
+      out.push(h);
+    }
+    return out;
+  }
+  function parseSnapshot(raw) {
+    let j = raw;
+    if (typeof j === "string") {
+      try {
+        j = JSON.parse(j);
+      } catch (e) {
+        return null;
+      }
+    }
+    if (!j || typeof j !== "object" || !Array.isArray(j.clusters)) return null;
+    const boilerplate = hexList(j.boilerplate, MAX_BOILERPLATE);
+    const clusters = [];
+    for (let i = 0; i < j.clusters.length && clusters.length < MAX_CLUSTERS; i++) {
+      const c = j.clusters[i];
+      if (!c || typeof c !== "object") continue;
+      const skeletons = hexList(c.skeletons || (c.skeleton ? [c.skeleton] : []), MAX_HASH_LIST);
+      const doms = hexList(c.doms || (c.dom ? [c.dom] : []), MAX_HASH_LIST);
+      const classes = hexList(c.classes || (c.cls ? [c.cls] : []), MAX_HASH_LIST);
+      const tokens = hexList(c.tokens || c.tokenHashes, MAX_TOKENS);
+      if (!skeletons.length) continue;
+      if (!doms.length && !classes.length && tokens.length < MIN_OVERLAP) continue;
+      clusters.push({
+        id: String(c.id || "c" + (clusters.length + 1)).slice(0, 32),
+        size: Math.max(1, Math.min(9999, Math.floor(Number(c.size) || 1))),
+        confidence: String(c.confidence || "").slice(0, 16),
+        skeletons,
+        doms,
+        classes,
+        tokens
+      });
+    }
+    if (!clusters.length) return null;
+    return {
+      schema: String(j.schema || CLUSTER_SCHEMA).slice(0, 24),
+      version: String(j.version || j.updated || "").slice(0, 64),
+      boilerplate,
+      clusters
+    };
+  }
+
+  // src/app/autoupdate/cluster.js
+  function snapshotSig(snap) {
+    const s = snap || {};
+    return JSON.stringify({
+      boilerplate: Array.isArray(s.boilerplate) ? s.boilerplate : [],
+      clusters: Array.isArray(s.clusters) ? s.clusters : []
+    });
+  }
+  function createClusterSync(port) {
+    const p = port || {};
+    const flags = p.flags;
+    const fetchJson = p.fetchJson;
+    const storage = p.storage;
+    const runtime = p.runtime;
+    const decryptSnapshot = p.decryptSnapshot;
+    const CLOUD_API2 = p.CLOUD_API;
+    const CLOUD_API_KEY2 = p.CLOUD_API_KEY;
+    const CLOUD_KEY = p.CLOUD_KEY;
+    const LAST_KEY = p.LAST_KEY;
+    const period = p.clusterPeriod;
+    const mirror = p.mirror || {};
+    const apiTimeout = p.apiTimeout || 8e3;
+    const mirrorTimeout = p.mirrorTimeout || 6e3;
+    const cloudVersionOfFn = p.cloudVersionOf || cloudVersionOf;
+    const cloudStoredVersionFn = p.cloudStoredVersion || cloudStoredVersion;
+    const cloudVersionOlderFn = p.cloudVersionOlder || cloudVersionOlder;
+    const log = p.log || function() {
+    };
+    const warn = p.warn || function() {
+    };
+    const now = p.now || function() {
+      return Date.now();
+    };
+    let inFlight = null;
+    function respHeader(json, name) {
+      try {
+        const meta = json && json.__sfMeta;
+        const h = meta && meta.headers;
+        return h && typeof h.get === "function" ? h.get(name) : null;
+      } catch (e) {
+        return null;
+      }
+    }
+    function newer(a, b) {
+      if (!a) return b || "";
+      if (!b) return a;
+      return cloudVersionOlderFn(a, b) ? b : a;
+    }
+    function mirrorCandidates() {
+      const repo = mirror.repo || "";
+      const branch = mirror.branch || "main";
+      const dir = mirror.dir || "Cloud";
+      const file = mirror.file || "cluster-snapshot.json.enc";
+      const raw = "https://raw.githubusercontent.com/" + repo + "/" + branch + "/" + dir + "/" + file;
+      const out = [{ name: "GitHub 镜像", url: raw + "?_=" + now() }];
+      const proxies = Array.isArray(mirror.proxies) ? mirror.proxies : [];
+      for (let i = 0; i < proxies.length; i++) {
+        out.push({ name: proxies[i].name + " 代理", url: proxies[i].prefix + raw });
+      }
+      if (mirror.giteeBase) {
+        out.push({ name: "Gitee 镜像", url: mirror.giteeBase + file + "?_=" + now() });
+      }
+      return out;
+    }
+    async function pullApi() {
+      const url = CLOUD_API2 + "?type=cluster&_=" + now();
+      const json = await fetchJson(url, { headers: { "X-API-Key": CLOUD_API_KEY2 } }, apiTimeout);
+      if (String(respHeader(json, "X-Data-Stale") || "") === "1") {
+        throw new Error("服务端返回旧缓存副本（X-Data-Stale），已拒绝写入");
+      }
+      const snap = parseSnapshot(json);
+      if (!snap) throw new Error("返回的结构无法识别（找不到聚类簇数组）");
+      const ver = newer(
+        newer(cloudVersionOfFn(json), cloudVersionOfFn(respHeader(json, "X-List-Version"))),
+        cloudVersionOfFn(respHeader(json, "Last-Modified"))
+      );
+      return { snap, version: ver || snap.version || "", source: "云端接口" };
+    }
+    async function pullMirror(apiErr) {
+      const cands = mirrorCandidates();
+      const errs = [];
+      for (let i = 0; i < cands.length; i++) {
+        const c = cands[i];
+        try {
+          const body = await fetchJson(c.url, {}, mirrorTimeout);
+          const envVersion = body && typeof body === "object" ? cloudVersionOfFn(body.version) : "";
+          const envAt = body && typeof body === "object" ? cloudVersionOfFn(body.at) : "";
+          let json = body;
+          if (json && typeof json === "object" && json._enc) {
+            if (typeof decryptSnapshot !== "function") throw new Error("缺少解密端口");
+            json = await decryptSnapshot(json);
+          }
+          const snap = parseSnapshot(json);
+          if (!snap) throw new Error("返回的结构无法识别（找不到聚类簇数组）");
+          const ver = newer(newer(cloudVersionOfFn(json), envVersion), envAt) || snap.version || "";
+          return { snap, version: ver, source: c.name };
+        } catch (e) {
+          const msg = e && e.message ? e.message : "网络错误";
+          errs.push(c.name + "：" + (/abort/i.test(msg) ? "超时" : msg));
+        }
+      }
+      const head = errs.slice(0, 3).join("；");
+      throw new Error("云端接口失败（" + (apiErr && apiErr.message ? apiErr.message : apiErr) + "），加密镜像亦不可用（" + head + (errs.length > 3 ? " 等" : "") + "）");
+    }
+    async function pull() {
+      try {
+        return await pullApi();
+      } catch (e) {
+        warn("[SilverFoxBlocker][聚类快照] 云端接口失败，回退加密镜像：", e && e.message ? e.message : e);
+        return await pullMirror(e);
+      }
+    }
+    async function syncInner(force) {
+      const enabled = await readFlag();
+      if (!enabled && !force) return { skipped: "off" };
+      let cand;
+      try {
+        cand = await pull();
+      } catch (e) {
+        warn("[SilverFoxBlocker][聚类快照] 本轮跳过：", e && e.message ? e.message : e);
+        return { ok: false, error: String(e && e.message ? e.message : e) };
+      }
+      try {
+        const cur = await new Promise(function(resolve) {
+          storage.local.get({ [CLOUD_KEY]: null }, resolve);
+        });
+        const prev = cur && cur[CLOUD_KEY] && typeof cur[CLOUD_KEY] === "object" ? cur[CLOUD_KEY] : null;
+        const prevVer = prev ? cloudStoredVersionFn(prev) || cloudVersionOfFn(prev.version) : "";
+        if (prevVer) {
+          if (!cand.version) {
+            const msg = "聚类快照缺少分发日期，无法确认不早于上次更新的 " + prevVer + "，已拒绝写入";
+            warn("[SilverFoxBlocker][聚类快照] " + msg);
+            return { ok: false, error: msg, rejected: "older" };
+          }
+          if (cloudVersionOlderFn(cand.version, prevVer)) {
+            const msg = "聚类快照分发日期 " + cand.version + " 早于上次更新的 " + prevVer + "，已拒绝写入";
+            warn("[SilverFoxBlocker][聚类快照] " + msg);
+            return { ok: false, error: msg, rejected: "older" };
+          }
+          const eq = !cloudVersionOlderFn(cand.version, prevVer) && !cloudVersionOlderFn(prevVer, cand.version);
+          if (eq && snapshotSig(prev) !== snapshotSig(cand.snap)) {
+            const msg = "聚类快照同一时间戳 " + cand.version + " 但内容与上次同步不同，疑似旧快照或冲突，已拒绝写入";
+            warn("[SilverFoxBlocker][聚类快照] " + msg);
+            return { ok: false, error: msg, rejected: "conflict" };
+          }
+        }
+        if (prev && snapshotSig(prev) === snapshotSig(cand.snap) && (!cand.version || cand.version === prevVer)) {
+          flags.markRun(LAST_KEY);
+          log("[SilverFoxBlocker][聚类快照] 无变化（" + cand.snap.clusters.length + " 簇）");
+          return { ok: true, clusters: cand.snap.clusters.length, version: cand.version || "", unchanged: true, source: cand.source };
+        }
+        const payload = {
+          version: cand.version || cand.snap.version || "",
+          schema: cand.snap.schema || "",
+          boilerplate: cand.snap.boilerplate || [],
+          clusters: cand.snap.clusters || [],
+          source: cand.source || "云端接口",
+          updated: now()
+        };
+        await new Promise(function(resolve) {
+          storage.local.set({ [CLOUD_KEY]: payload }, resolve);
+        });
+        if (runtime && runtime.lastError) throw new Error(runtime.lastError.message || "写入失败");
+        flags.markRun(LAST_KEY);
+        log("[SilverFoxBlocker][聚类快照] 已同步 " + payload.clusters.length + " 簇（来源：" + payload.source + (payload.version ? "，版本 " + payload.version : "") + "）");
+        return { ok: true, clusters: payload.clusters.length, version: payload.version, source: payload.source };
+      } catch (e) {
+        warn("[SilverFoxBlocker][聚类快照] 写入失败：", e && e.message ? e.message : e);
         return { ok: false, error: String(e && e.message ? e.message : e) };
       }
     }
@@ -6219,7 +6505,7 @@ var SFBundleBackground = (() => {
       });
       return loading;
     }
-    function parseSnapshot(text) {
+    function parseSnapshot2(text) {
       let j = null;
       try {
         j = typeof text === "string" ? JSON.parse(text) : text;
@@ -6250,7 +6536,7 @@ var SFBundleBackground = (() => {
       snapshotLoading = Promise.resolve().then(function() {
         return p.loadSnapshotText(url);
       }).then(function(text) {
-        return parseSnapshot(text);
+        return parseSnapshot2(text);
       }, function() {
         return null;
       }).then(function(snap) {
@@ -6265,7 +6551,7 @@ var SFBundleBackground = (() => {
         try {
           storage.local.get({ [CLOUD_GRAY_KEY2]: null }, function(r) {
             const raw = r && r[CLOUD_GRAY_KEY2];
-            resolve(raw ? parseSnapshot(raw) : null);
+            resolve(raw ? parseSnapshot2(raw) : null);
           });
         } catch (e) {
           resolve(null);
