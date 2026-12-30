@@ -674,7 +674,12 @@ function newestCloudVersion(a, b) {
 function parseList(text) {
   let j;
   try { j = JSON.parse(text); } catch (e) { return { ok: false, why: "不是合法 JSON（可能拿到登录页/错误页）" }; }
-  if (!j || !Array.isArray(j.domains)) return { ok: false, why: "JSON 里没有 domains 数组" };
+  // 2026-12-31：聚类快照（sf-cluster-1）没有 domains 数组，改用 clusters 数组校验；
+  //   否则 /list?type=cluster 会被当成「不是名单」报 502。
+  if (j && !Array.isArray(j.domains) && Array.isArray(j.clusters)) {
+    return { ok: true, json: j, count: j.clusters.length, version: cloudVersionOf(j) };
+  }
+  if (!j || !Array.isArray(j.domains)) return { ok: false, why: "JSON 里没有 domains 数组（也不是带 clusters 数组的聚类快照）" };
   // 旧：return { ok: true, json: j, count: j.domains.length };
   return { ok: true, json: j, count: j.domains.length, version: cloudVersionOf(j) };
 }

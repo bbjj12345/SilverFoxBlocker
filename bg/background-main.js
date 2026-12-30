@@ -2312,9 +2312,24 @@ var SFBundleBackground = (() => {
   // src/app/autoupdate/cluster.js
   function snapshotSig(snap) {
     const s = snap || {};
+    const clusters = (Array.isArray(s.clusters) ? s.clusters : []).map(function(c) {
+      const o = c && typeof c === "object" ? c : {};
+      function arr(v) {
+        return Array.isArray(v) ? v : [];
+      }
+      return {
+        id: String(o.id || ""),
+        size: Number(o.size) || 0,
+        confidence: String(o.confidence || ""),
+        skeletons: arr(o.skeletons),
+        doms: arr(o.doms),
+        classes: arr(o.classes),
+        tokens: arr(o.tokens)
+      };
+    });
     return JSON.stringify({
       boilerplate: Array.isArray(s.boilerplate) ? s.boilerplate : [],
-      clusters: Array.isArray(s.clusters) ? s.clusters : []
+      clusters
     });
   }
   function createClusterSync(port) {
