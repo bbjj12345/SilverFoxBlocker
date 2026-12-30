@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：4.28.16
+ *    版本：4.29.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -24,6 +24,7 @@
   var notifications = H.notifications;
   var webNavigation = H.webNavigation;
   var scripting = H.scripting;
+  var declarativeNetRequest = H.declarativeNetRequest;
 
   // src/app/gesture/beacon.js
   function createGestureBeacon(env) {
@@ -4493,7 +4494,16 @@
         }
       } catch (err) {
       }
-      if (bar) return bar;
+      if (bar) {
+        var barSt = "";
+        try {
+          barSt = bar.getAttribute("data-sf-serp-fold-state") || "";
+        } catch (err) {
+          barSt = "";
+        }
+        if (barSt === "expanded" || barSt === "folded") setBarState(bar, barSt === "folded");
+        return bar;
+      }
       return makeFoldBar(container, info, !wasExpanded);
     }
     function hasHandledResultAncestor(el) {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "4.28.16",
+  "version": "4.29.16",
   "default_locale": "zh_CN",
   "description": "__MSG_extensionDescription__",
   "homepage_url": "https://github.com/bbjj12345/SilverFoxBlocker",
@@ -12,7 +12,8 @@
     "webNavigation",
     "notifications",
     "alarms",
-    "webRequest"
+    "webRequest",
+    "declarativeNetRequest"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/entries/background.js（+ src/domain/download/**、src/app/background/**）
  *    构建：node build/build.mjs
- *    版本：4.28.16
+ *    版本：4.29.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 var SFBundleBackground = (() => {
@@ -4167,11 +4167,7 @@ var SFBundleBackground = (() => {
     const downloads = p.downloads;
     const runtime = p.runtime;
     const setTimeout2 = p.setTimeout;
-    function cancelAndErase(id) {
-      try {
-        downloads.cancel(id);
-      } catch (e) {
-      }
+    function eraseOnly(id) {
       let tries = 0;
       const wipe = function() {
         tries++;
@@ -4185,7 +4181,14 @@ var SFBundleBackground = (() => {
       };
       setTimeout2(wipe, 300);
     }
-    return { cancelAndErase };
+    function cancelAndErase(id) {
+      try {
+        downloads.cancel(id);
+      } catch (e) {
+      }
+      eraseOnly(id);
+    }
+    return { cancelAndErase, eraseOnly };
   }
 
   // src/app/download/pause.js
@@ -4285,15 +4288,79 @@ var SFBundleBackground = (() => {
     const log = p.log || function() {
     };
     function block(item, tabId, reason) {
-      cancelAndErase(item.id);
-      try {
-        if (tabId != null && tabId >= 0) {
-          notify.blockHint(tabId, hostOf2(item.url), item.filename, reason || "auto");
+      const host = hostOf2(item.url);
+      const why = reason || "auto";
+      const announceBlocked = function() {
+        try {
+          if (tabId != null && tabId >= 0) {
+            notify.blockHint(tabId, host, item.filename, why);
+          }
+        } catch (e) {
         }
-      } catch (e) {
+        stat.bumpOnce();
+        log("[auto-dl] 已拦截自动下载（" + why + "）：" + item.url);
+      };
+      const announceTakenOver = function(stage) {
+        try {
+          const fn = notify.takenOver;
+          if (typeof fn === "function") {
+            fn([tabId], host, item.url, item.filename || "", stage);
+          }
+        } catch (e) {
+        }
+        log("[auto-dl] 取消未生效（条目已被下载器接管或已完成），未计拦截：" + (stage || "") + " " + item.url);
+      };
+      const downloads = p.downloads;
+      const runtime = p.runtime;
+      const eraseOnly = p.eraseOnly;
+      if (!downloads || !runtime || typeof downloads.cancel !== "function" || typeof eraseOnly !== "function") {
+        cancelAndErase(item.id);
+        announceBlocked();
+        return;
       }
-      stat.bumpOnce();
-      log("[auto-dl] 已拦截自动下载（" + reason + "）：" + item.url);
+      try {
+        downloads.cancel(item.id, function() {
+          const err = runtime.lastError;
+          if (!err) {
+            try {
+              eraseOnly(item.id);
+            } catch (e) {
+            }
+            announceBlocked();
+            return;
+          }
+          try {
+            downloads.search({ id: item.id }, function(items) {
+              try {
+                const it = items && items[0];
+                if (!it) {
+                  announceTakenOver("gone");
+                  return;
+                }
+                if (it.state === "complete") {
+                  announceTakenOver("complete");
+                  return;
+                }
+                if (it.state === "interrupted") {
+                  try {
+                    eraseOnly(item.id);
+                  } catch (e) {
+                  }
+                  announceBlocked();
+                  return;
+                }
+                announceTakenOver("cancel-failed");
+              } catch (e) {
+                announceTakenOver("cancel-failed");
+              }
+            });
+          } catch (e) {
+            announceTakenOver("cancel-failed");
+          }
+        });
+      } catch (e) {
+        announceTakenOver("throw");
+      }
     }
     return { block };
   }
@@ -7426,6 +7493,9 @@ var SFBundleBackground = (() => {
     // ★ 2026-12-29：自动上报（候选页本地聚合 + 每天最多一次批量发送）。默认关闭（opt-in）：
     //   没有 UI 开关之前不会启用；开启后也只发 sf-rp-1 的 1/2 态字段（0 态隐私字段永不上传）。
     autoReport: { enabled: false },
+    // ★ 2026-12-30：危险页「网络级硬拦截」（declarativeNetRequest 动态规则）开关。默认关闭（opt-in）；
+    //   开启后只对已判危（danger）主机阻断其发起的下载型请求（导航/框架/XHR/other 等），请求不发出。
+    netBlockDownloads: false,
     // ★ 2026-11-23：增强版「自动下载拦截」——没有用户手势却自己开始的下载，永久拦截（不限分析期）。
     //   默认开启；只在「高危文件类型 + 无近期手势 + 非可信/官方/白名单主机」时才拦，避免误伤。
     autoDownloadGuard: true,
@@ -7746,6 +7816,12 @@ var SFBundleBackground = (() => {
       const tabId = sender && sender.tab ? sender.tab.id : null;
       if (msg.type === "sf-detected") {
         p.recordDetected(msg.data, msg.hostname, sender);
+        if (msg.data && msg.data.level === "danger" && msg.hostname && typeof p.noteDangerHost === "function") {
+          try {
+            p.noteDangerHost(String(msg.hostname).toLowerCase());
+          } catch (e) {
+          }
+        }
         if (msg.data && msg.data.level === "danger" && tabId != null) {
           p.loadState().then(function(state) {
             const r = p.setDanger(state, {
@@ -7761,6 +7837,12 @@ var SFBundleBackground = (() => {
         if (tabId != null) {
           p.setLastVerdict(tabId, String(msg && msg.level || "safe"));
           p.resolveAnalysis(tabId, msg.level);
+        }
+        if (msg && msg.level === "danger" && msg.hostname && typeof p.noteDangerHost === "function") {
+          try {
+            p.noteDangerHost(String(msg.hostname).toLowerCase());
+          } catch (e) {
+          }
         }
         return;
       }
@@ -7797,9 +7879,21 @@ var SFBundleBackground = (() => {
           const r = p.release(state, { tabId, host });
           p.saveState(r.state);
           if (host) p.noteReleased(host);
+          if (host && typeof p.releaseHost === "function") {
+            try {
+              p.releaseHost(host);
+            } catch (e) {
+            }
+          }
           if (tabId != null && r.state.dangerTabs[tabId]) {
             const hh = (r.state.dangerTabs[tabId].hostname || "").toLowerCase();
             if (hh) p.noteReleased(hh);
+            if (hh && typeof p.releaseHost === "function") {
+              try {
+                p.releaseHost(hh);
+              } catch (e) {
+              }
+            }
           }
         });
         return;
@@ -9011,18 +9105,19 @@ var SFBundleBackground = (() => {
       return _hex(mac);
     }
     async function runLocked(trigger, force) {
-      if (!await enabledNow()) return { ok: false, skipped: "disabled" };
+      if (!await enabledNow()) return { ok: false, skipped: "disabled", nextRunAt: 0 };
       const t = nowMs();
       const store = await loadStore();
       pruneStore(store, t);
+      const dueAt = Number(store.nextRunAt) || 0;
       if (!force && !shouldRun(store, t, true)) {
         await saveStore(store);
-        return { ok: false, skipped: "not-due" };
+        return { ok: false, skipped: "not-due", nextRunAt: dueAt };
       }
       const batch = selectBatch(store, t);
       if (!batch.items.length) {
         await saveStore(store);
-        return { ok: false, skipped: "empty" };
+        return { ok: false, skipped: "empty", nextRunAt: dueAt };
       }
       const envelope = buildBatchEnvelope(batch.items, {
         extVersion: String(p.version || ""),
@@ -9124,6 +9219,348 @@ var SFBundleBackground = (() => {
       storeSchema: STORE_SCHEMA,
       batchSchema: BATCH_SCHEMA,
       policyVersion: POLICY_VERSION
+    };
+  }
+
+  // src/app/net-block/index.js
+  var net_block_exports = {};
+  __export(net_block_exports, {
+    NET_BLOCK_STORE_KEY: () => NET_BLOCK_STORE_KEY,
+    createNetBlockService: () => createNetBlockService
+  });
+
+  // src/domain/net-block/index.js
+  var RULE_ID_BASE = 93e4;
+  var MAX_RULE_HOSTS = 64;
+  var HOST_TTL_MS = 24 * 60 * 60 * 1e3;
+  var BLOCK_RESOURCE_TYPES = [
+    "sub_frame",
+    "object",
+    "xmlhttprequest",
+    "ping",
+    "media",
+    "websocket",
+    "other"
+  ];
+  function normalizeHost(host) {
+    let h = String(host == null ? "" : host).trim().toLowerCase();
+    if (h.charAt(h.length - 1) === ".") h = h.slice(0, -1);
+    if (!h || h.length > 253) return "";
+    if (h.indexOf("..") !== -1) return "";
+    if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(h)) return "";
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return "";
+    if (h.indexOf(".") === -1) return "";
+    return h;
+  }
+  function pruneHosts(map, now) {
+    const t = Number(now) || 0;
+    const rows = [];
+    const keys = map && typeof map === "object" ? Object.keys(map) : [];
+    for (let i = 0; i < keys.length; i++) {
+      const h = normalizeHost(keys[i]);
+      const exp = Number(map[keys[i]]);
+      if (!h || !isFinite(exp) || exp <= t) continue;
+      rows.push({ host: h, exp });
+    }
+    rows.sort(function(a, b) {
+      return b.exp - a.exp || (a.host < b.host ? -1 : a.host > b.host ? 1 : 0);
+    });
+    const kept = rows.slice(0, MAX_RULE_HOSTS);
+    kept.sort(function(a, b) {
+      return a.host < b.host ? -1 : a.host > b.host ? 1 : 0;
+    });
+    const out = {};
+    for (let i = 0; i < kept.length; i++) out[kept[i].host] = kept[i].exp;
+    return out;
+  }
+  function addHost(map, host, now, ttl) {
+    const h = normalizeHost(host);
+    const before = map && typeof map === "object" ? map : {};
+    if (!h) return { map: before, changed: false };
+    const t = Number(now) || 0;
+    const life = Number(ttl) > 0 ? Number(ttl) : HOST_TTL_MS;
+    const next = Object.assign({}, before);
+    next[h] = t + life;
+    const pruned = pruneHosts(next, t);
+    const changed = JSON.stringify(pruned) !== JSON.stringify(pruneHosts(before, t));
+    return { map: pruned, changed };
+  }
+  function removeHost(map, host) {
+    const h = normalizeHost(host);
+    const before = map && typeof map === "object" ? map : {};
+    if (!h || !Object.prototype.hasOwnProperty.call(before, h)) return { map: before, changed: false };
+    const next = Object.assign({}, before);
+    delete next[h];
+    return { map: next, changed: true };
+  }
+  function isOwnRuleId(id) {
+    const n = Number(id);
+    return isFinite(n) && n >= RULE_ID_BASE && n < RULE_ID_BASE + MAX_RULE_HOSTS * 2;
+  }
+  function buildRules(map) {
+    const hosts = Object.keys(map && typeof map === "object" ? map : {}).map(normalizeHost).filter(function(h) {
+      return !!h;
+    }).sort();
+    const uniq = [];
+    for (let i = 0; i < hosts.length && uniq.length < MAX_RULE_HOSTS; i++) {
+      if (uniq[uniq.length - 1] !== hosts[i]) uniq.push(hosts[i]);
+    }
+    const out = [];
+    for (let i = 0; i < uniq.length; i++) {
+      const h = uniq[i];
+      out.push({
+        id: RULE_ID_BASE + i,
+        priority: 1,
+        action: { type: "block" },
+        condition: {
+          initiatorDomains: [h],
+          resourceTypes: BLOCK_RESOURCE_TYPES.slice()
+        }
+      });
+    }
+    return out;
+  }
+  function diffRules(existing, desired) {
+    const ours = (existing || []).filter(function(r) {
+      return r && isOwnRuleId(r.id);
+    });
+    const want = desired || [];
+    const wantById = {};
+    for (let i = 0; i < want.length; i++) wantById[want[i].id] = want[i];
+    const haveById = {};
+    const removeRuleIds = [];
+    for (let i = 0; i < ours.length; i++) {
+      const r = ours[i];
+      haveById[r.id] = r;
+      const w = wantById[r.id];
+      if (!w || JSON.stringify(r) !== JSON.stringify(w)) removeRuleIds.push(r.id);
+    }
+    const addRules = want.filter(function(w) {
+      return !haveById[w.id] || removeRuleIds.indexOf(w.id) !== -1;
+    });
+    return { removeRuleIds, addRules };
+  }
+
+  // src/app/net-block/index.js
+  var NET_BLOCK_STORE_KEY = "sfNetBlockHosts";
+  function createNetBlockService(p) {
+    const dnr = p.dnr || null;
+    const session = p.session || null;
+    const runtime = p.runtime || null;
+    const log = typeof p.log === "function" ? p.log : function() {
+    };
+    const now = typeof p.now === "function" ? p.now : function() {
+      return Date.now();
+    };
+    const getSettings = p.getSettings;
+    const isReleased = typeof p.isReleased === "function" ? p.isReleased : function() {
+      return false;
+    };
+    let hosts = {};
+    let hydrated = false;
+    let warnedNoApi = false;
+    let queue = Promise.resolve();
+    function enqueue(fn) {
+      const run = queue.then(function() {
+        return fn();
+      }, function() {
+        return fn();
+      });
+      queue = run.then(function() {
+      }, function() {
+      });
+      return run;
+    }
+    function callDnrCb(name, args) {
+      return new Promise(function(resolve, reject) {
+        let settled = false;
+        const ok = function(v) {
+          if (!settled) {
+            settled = true;
+            resolve(v);
+          }
+        };
+        const bad = function(e) {
+          if (!settled) {
+            settled = true;
+            reject(e || new Error("dnr_error"));
+          }
+        };
+        const cb = function(res) {
+          const err = runtime && runtime.lastError;
+          if (err) bad(new Error(err.message || String(err)));
+          else ok(res);
+        };
+        let ret;
+        try {
+          ret = dnr[name].apply(dnr, (args || []).concat([cb]));
+        } catch (e) {
+          bad(e);
+          return;
+        }
+        if (ret && typeof ret.then === "function") {
+          ret.then(ok, bad);
+        }
+      });
+    }
+    function callDnr(name, args) {
+      if (!dnr || typeof dnr[name] !== "function") return Promise.reject(new Error("no_dnr_" + name));
+      return callDnrCb(name, args).catch(function() {
+        try {
+          const ret = dnr[name].apply(dnr, args || []);
+          if (ret && typeof ret.then === "function") return ret;
+          return Promise.reject(new Error("dnr_no_promise"));
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      });
+    }
+    function readStore() {
+      return new Promise(function(resolve) {
+        if (!session || typeof session.get !== "function") {
+          resolve({});
+          return;
+        }
+        try {
+          session.get({ sfNetBlockHosts: {} }, function(r) {
+            try {
+              void (runtime && runtime.lastError);
+            } catch (e) {
+            }
+            resolve(r && r.sfNetBlockHosts && typeof r.sfNetBlockHosts === "object" ? r.sfNetBlockHosts : {});
+          });
+        } catch (e) {
+          resolve({});
+        }
+      });
+    }
+    function writeStore(map) {
+      return new Promise(function(resolve) {
+        if (!session || typeof session.set !== "function") {
+          resolve();
+          return;
+        }
+        try {
+          session.set({ sfNetBlockHosts: map }, function() {
+            try {
+              void (runtime && runtime.lastError);
+            } catch (e) {
+            }
+            resolve();
+          });
+        } catch (e) {
+          resolve();
+        }
+      });
+    }
+    async function readSettings() {
+      try {
+        const s = getSettings ? await getSettings() : null;
+        return s && s.netBlockDownloads === true;
+      } catch (e) {
+        return false;
+      }
+    }
+    async function updateRules(desired) {
+      if (!dnr || typeof dnr.getDynamicRules !== "function" || typeof dnr.updateDynamicRules !== "function") {
+        if (!warnedNoApi) {
+          warnedNoApi = true;
+          log("[net-block] 宿主无 declarativeNetRequest，硬拦截未启用");
+        }
+        return false;
+      }
+      const existing = await callDnr("getDynamicRules", []);
+      const diff = diffRules(existing || [], desired);
+      if (!diff.removeRuleIds.length && !diff.addRules.length) return true;
+      const arg = {};
+      if (diff.removeRuleIds.length) arg.removeRuleIds = diff.removeRuleIds;
+      if (diff.addRules.length) arg.addRules = diff.addRules;
+      await callDnr("updateDynamicRules", [arg]);
+      return true;
+    }
+    async function applyLocked() {
+      const enabled = await readSettings();
+      if (!enabled) {
+        if (Object.keys(hosts).length) {
+          hosts = {};
+        }
+        await writeStore({});
+        try {
+          await updateRules([]);
+        } catch (e) {
+          log("[net-block] 清理规则失败：" + (e && e.message || e));
+        }
+        return;
+      }
+      if (!hydrated) {
+        const raw = await readStore();
+        const pruned = pruneHosts(raw, now());
+        if (JSON.stringify(raw) !== JSON.stringify(pruned)) await writeStore(pruned);
+        hosts = pruned;
+        hydrated = true;
+      } else {
+        const before = hosts;
+        hosts = pruneHosts(hosts, now());
+        if (JSON.stringify(before) !== JSON.stringify(hosts)) await writeStore(hosts);
+      }
+      const desired = buildRules(hosts);
+      try {
+        await updateRules(desired);
+      } catch (e) {
+        log("[net-block] 更新规则失败：" + (e && e.message || e));
+      }
+    }
+    function sync() {
+      return enqueue(async function() {
+        hydrated = false;
+        await applyLocked();
+      });
+    }
+    function noteDangerHost(host) {
+      const h = normalizeHost(host);
+      if (!h || !dnr) return Promise.resolve(false);
+      return enqueue(async function() {
+        const enabled = await readSettings();
+        if (!enabled) return false;
+        if (isReleased(h)) return false;
+        if (!hydrated) {
+          hosts = pruneHosts(await readStore(), now());
+          hydrated = true;
+        }
+        const r = addHost(hosts, h, now(), HOST_TTL_MS);
+        if (r.changed) {
+          hosts = r.map;
+          await writeStore(hosts);
+        }
+        await applyLocked();
+        return r.changed;
+      });
+    }
+    function releaseHost(host) {
+      const h = normalizeHost(host);
+      if (!h) return Promise.resolve(false);
+      return enqueue(async function() {
+        if (!hydrated) {
+          hosts = pruneHosts(await readStore(), now());
+          hydrated = true;
+        }
+        const r = removeHost(hosts, h);
+        if (r.changed) {
+          hosts = r.map;
+          await writeStore(hosts);
+        }
+        await applyLocked();
+        return r.changed;
+      });
+    }
+    return {
+      sync,
+      noteDangerHost,
+      releaseHost,
+      /* 诊断 / 测试用：当前内存里的主机表快照 */
+      peekHosts: function() {
+        return Object.assign({}, hosts);
+      }
     };
   }
 
@@ -10563,6 +11000,8 @@ var SFBundleBackground = (() => {
     HANDLERS: handlers_exports,
     /* 2026-12-29：自动上报（纯域逻辑 + 后台编排 + 复用反馈端点/密钥） */
     AUTO_REPORT: auto_report_exports,
+    /* 2026-12-30：网络级硬拦截编排工厂（规则计算在 domain/net-block，DNR 端口由 background 注入） */
+    NET_BLOCK: net_block_exports,
     REPORT_CONFIG: {
       endpointCodes: SERP_REPORT_ENDPOINT_CODES,
       secretCodes: SERP_REPORT_SECRET_CODES

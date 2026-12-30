@@ -95,6 +95,8 @@ const ALARM_NAMES = {
   // 2026-12-14：暂停待确认的 30 秒期限（一次性闹钟；页面没了也要有人收尾）
   // 2026-12-29：自动上报每日批次检查（内部按 24h+抖动 / 积压闸门决定是否真的发送）
   arDaily: 'sfAutoReportDaily',
+  // 2026-12-31：按 nextRunAt 精确补发的一次性闹钟（每日周期闹钟早于 nextRunAt 会一直 not-due 跳过）
+  arDue: 'sfAutoReportDue',
   dlHold: 'sfDlHoldExpire'
 };
 const ALARM_REG = BG.ALARMS.createAlarmRegistry();
@@ -811,6 +813,7 @@ const _dlEntry = (function () {
   });
   return {
     cancelAndErase: eraser.cancelAndErase,
+    eraseOnly: eraser.eraseOnly,
     pause: pauser.pause,
     resume: pauser.resume
   };
@@ -820,7 +823,9 @@ const _dlEntry = (function () {
 // 「拦下来」的两条路：静默拦截（不弹确认条）/ 暂停+确认条（高危文件过一次人工确认）。
 const _dlGuard = (function () {
   const blocker = DLACT.createAutoBlocker({
-    cancelAndErase: _dlEntry.cancelAndErase, notify: _dlBase.notify, stat: _dlBase.stat,
+    cancelAndErase: _dlEntry.cancelAndErase, eraseOnly: _dlEntry.eraseOnly,
+    downloads: PF.downloads, runtime: PF.runtime,
+    notify: _dlBase.notify, stat: _dlBase.stat,
     hostOf: parseHost, log: _dlBase.log
   });
   const confirmer = DLACT.createConfirmFlow({
@@ -1292,7 +1297,47 @@ const _autoReport = BG.AUTO_REPORT.createAutoReportService({
   version: (function () { try { return String(PF.runtime.getManifest().version || ''); } catch (e) { return ''; } })(),
   log: function (m) { try { console.log(m); } catch (e) {} }
 });
-ALARM_REG.define(ALARM_NAMES.arDaily, function () { return _autoReport.maybeRun('daily'); });
+/* ★ 2026-12-31：每日周期闹钟按「创建时刻」每 24h 响一次，而 nextRunAt 带 0~3h 随机抖动
+   （失败退避还是 1h / 6h / 24h）——只在每日闹钟里 maybeRun 时，闹钟响在 nextRunAt 之前会被
+   判 not-due 跳过，下一次又要等 24h，表现为「计划发送时间到了却没上传 / 隔天才发」。
+   改为：每次 maybeRun 之后按结果里的 nextRunAt 对一枚一次性闹钟（sfAutoReportDue），
+   到点再跑一次；每日闹钟仍保留作兜底（SW 被回收、闹钟丢失时重新对表）。 */
+function _scheduleAutoReportDue(nextAt) {
+  try {
+    const t = Number(nextAt) || 0;
+    // 只对「未来的到期时刻」排闹钟：到期时刻已过却没有可发条目（如 pending=0 时
+    // maybeRun 返回 not-due）不再重排，否则会每 1.5 秒空转一次
+    if (!t || t <= Date.now()) return;
+    ALARM_SCHED.fireOnce(ALARM_NAMES.arDue, Math.max(1500, t - Date.now()));
+  } catch (e) {}
+}
+function _afterAutoReportRun(r) {
+  try { if (r && r.nextRunAt) _scheduleAutoReportDue(r.nextRunAt); } catch (e) {}
+  return r;
+}
+ALARM_REG.define(ALARM_NAMES.arDaily, function () {
+  return _autoReport.maybeRun('daily').then(_afterAutoReportRun);
+});
+ALARM_REG.define(ALARM_NAMES.arDue, function () {
+  return _autoReport.maybeRun('due').then(_afterAutoReportRun);
+});
+// worker 每次被唤醒（含扩展重载）也补查一次并对表；未到期时只是重排同一枚到期闹钟
+try { _autoReport.maybeRun('boot').then(_afterAutoReportRun).catch(function () {}); } catch (e) {}
+
+// ★ 2026-12-30：危险页「网络级硬拦截」（declarativeNetRequest 动态规则；默认关闭，设置页开关开启才生效）
+//   只对已被判危（danger）的主机按 initiatorDomains 阻断下载型请求（导航/框架/XHR/other 等），
+//   使请求在发出前就被浏览器拦下 → 不产生下载项 → IDM 等外部下载器也拿不到 URL。
+//   关闭开关 / 用户「完全放行」/ 规则过期（24h）时立即或自动清除；本模块只动自己的规则 id 区间。
+const _netBlock = BG.NET_BLOCK.createNetBlockService({
+  dnr: PF.declarativeNetRequest || null,
+  session: (PF.storage && PF.storage.session) || null,
+  runtime: PF.runtime,
+  getSettings: function () { return getSettings(); },
+  now: function () { return Date.now(); },
+  isReleased: function (h) { try { return !!(h && _tabState.releasedHost(h)); } catch (e) { return false; } },
+  log: function (m) { try { console.log(m); } catch (e) {} }
+});
+try { _netBlock.sync().catch(function () {}); } catch (e) {}
 
 
 if (PF.storage && PF.storage.onChanged) {
@@ -1303,6 +1348,19 @@ if (PF.storage && PF.storage.onChanged) {
     if (BG.SETTINGS_PURE.shouldInvalidate(area, changes)) _settings.invalidate();
     // 社区名单总开关被关掉 → 立即释放常驻内存（OpenPhish/PhishDestroy 的 Set 与 HaGeZi 位图）。
     // 这是**跨域联动**（设置域 → 情报域），留在编排层。
+    // 2026-12-30：网络级硬拦截开关切换 → 重新对齐 DNR 动态规则（开=按已知危险主机建规则，关=清空）。
+    if (area === 'sync' && changes.netBlockDownloads) {
+      try { _netBlock.sync().catch(function () {}); } catch (e) {}
+    }
+    // 2026-12-31：自动上报开关变化 → 开启时立即对表（到期就发、未到期就排一次性闹钟），关闭时撤掉到期闹钟
+    if (area === 'sync' && changes.autoReport) {
+      const ar = changes.autoReport.newValue || {};
+      if (ar.enabled === true) {
+        try { _autoReport.maybeRun('settings').then(_afterAutoReportRun).catch(function () {}); } catch (e) {}
+      } else {
+        try { ALARM_SCHED.cancel(ALARM_NAMES.arDue); } catch (e) {}
+      }
+    }
     if (area === 'sync' && changes.communityLists) {
       const cl = changes.communityLists.newValue || {};
       if (!cl.enabled) releaseCommunityLists();
@@ -2587,7 +2645,7 @@ function sfAutoCatchUp(reason) {
   } catch (e) {}
 }
 if (PF.runtime && PF.runtime.onStartup) {
-  PF.runtime.onStartup.addListener(function () { sfAutoCatchUp('启动'); _autoReport.maybeRun('startup').catch(function () {}); });
+  PF.runtime.onStartup.addListener(function () { sfAutoCatchUp('启动'); _autoReport.maybeRun('startup').then(_afterAutoReportRun).catch(function () {}); });
 }
 if (PF.runtime && PF.runtime.onInstalled) {
   PF.runtime.onInstalled.addListener(function (d) {
@@ -2712,6 +2770,9 @@ MSG_ROUTER.register(MSG.BY_HANDLER['verdict'], BG.HANDLERS.createVerdictHandler(
     try { lastVerdictLevel[tabId] = level; } catch (e) {}
   },
   resolveAnalysis: resolveAnalysis,
+  // 2026-12-30：危险页/放行 → 网络级硬拦截的主机集合（开关关闭时内部直接忽略）
+  noteDangerHost: function (host) { try { _netBlock.noteDangerHost(host).catch(function () {}); } catch (e) {} },
+  releaseHost: function (host) { try { _netBlock.releaseHost(host).catch(function () {}); } catch (e) {} },
   brandPool: BRAND_POOL,
   /* 2026-12-27：按 tab 的导航短链（影子 B7 读；只在 sf-check-chain 回执附带） */
   navChain: function (tabId) { try { return BEHAVIOR_CHAIN.get(tabId); } catch (e) { return []; } }
