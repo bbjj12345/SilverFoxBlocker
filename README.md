@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.29.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.30.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 41 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,7 +21,23 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.29.16**，以 `m
 
 ---
 
-## 🆕 本次更新（v4.29.16）：危险页网络级硬拦截（可选开关）、下载拦截诚实化与自动上报调度修复 / Optional network-level hard blocking, honest download blocking and auto-report scheduling fix
+## 🆕 本次更新（v4.30.16）：自动上报的完整页面地址与完整主机名子开关改为默认开启 / Full page URL and full hostname sub-switches for auto-report ON by default
+
+**中文**
+
+- **两个子开关默认开启**：「自动上报可疑站点（域名与结构指纹）」父开关（`storage.sync.autoReport.enabled`，仍默认 `false`）下的「自动上报附带完整页面地址（含查询串）」（`storage.sync.autoReportFullUrl`）与「自动上报附带完整主机名」（`storage.sync.autoReportHost`）改为默认 `true`：父开关打开后，候选页的完整 URL（含路径与查询串，≤1024 字符，仅 http/https）与完整主机名（≤120 字符）默认随每日批次发送；两个子开关可在「检测拦截」页单独关闭，关闭后不记录、不附带，本地已有记录也不再附带。父开关保持默认关闭：不开启则不记录、不发请求。
+- **数据面**：批次默认含明文注册域 `siteDomain`、每批轮换盐的主机哈希 `siteHostHash`，以及完整 URL `reviewUrl` 与完整主机名 `siteHost`（后两者可由子开关关闭）；`host` / `landing` / `brands` / `vendors` / `publishers` / `generator` 等 0 态字段仍永不离机；`storage.local.sfAutoReportStore` 在子开关默认开启时会记录完整 URL 与主机。**不新增权限（仍 8 项 API + `<all_urls>`）、不新增第三方、不新增请求目标、不新增存储键**。
+- **文案与文档同步**：设置页两个子开关说明改为「默认开启（父开关开启时生效）」；`PRIVACY.md`（中英，§4.6 / §4.5、存储表、数据清单）、`README.md` 与 4 份商店上架文案的数据披露表同步为「父开关默认关闭；完整 URL 与完整主机名子开关默认开启、可单独关闭」。
+- 版本号同步到 **v4.30.16**。
+
+**English**
+
+- **Two sub-switches now ON by default**: under the parent "Auto-report suspicious sites (domain and structural fingerprint)" switch (`storage.sync.autoReport.enabled`, still `false` by default), "Include the full page URL (with query string) in auto-reports" (`storage.sync.autoReportFullUrl`) and "Include the full hostname in auto-reports" (`storage.sync.autoReportHost`) now default to `true`: once the parent is enabled, the candidate page's full URL (path and query string, ≤1024 chars, http/https only) and full hostname (≤120 chars) are attached to the daily batch by default. Each sub-switch can be turned off separately in Detection and blocking; when off, the field is neither recorded nor attached, and existing local records are not attached either. The parent switch stays off by default: nothing is recorded or sent until you enable it.
+- **Data plane**: batches carry the plaintext registrable domain `siteDomain`, the per-batch salted host hash `siteHostHash`, and — by default — the full URL `reviewUrl` and full hostname `siteHost` (the latter two can be turned off with their sub-switches); state-0 fields (`host` / `landing` / `brands` / `vendors` / `publishers` / `generator`) still never leave the device; `storage.local.sfAutoReportStore` records the full URL and hostname while the sub-switches are on. **No new permissions (still 8 APIs + `<all_urls>`), no new third parties, no new request-target hosts, no new storage keys**.
+- **Copy and docs**: the two sub-switch descriptions now say "on by default (effective when the parent switch is on)"; `PRIVACY.md` (Chinese and English, §4.6 / §4.5, storage tables, data inventory), `README.md` and the data-disclosure tables of the four store listings now read "parent switch off by default; full URL and full hostname sub-switches on by default and individually switchable".
+- Version bumped to **v4.30.16**.
+
+## 🕘 上一版（v4.29.16）：危险页网络级硬拦截（可选开关）、下载拦截诚实化与自动上报调度修复 / Optional network-level hard blocking, honest download blocking and auto-report scheduling fix
 
 **中文**
 
@@ -29,7 +45,7 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.29.16**，以 `m
 - **下载拦截诚实化**：`src/app/download/block.js` 先核验 `downloads.cancel` 回调结果（`runtime.lastError` / `item.state`）再决定是否提示「已拦截」并计次；条目已被接管（gone / complete / 取消失败）时改提示「可能已被其他下载器接管」且不计次；新增 `eraseOnly`（只排擦除、不重复 cancel）。
 - **修复自动上报每日批次不触发**：每日周期闹钟按「创建时刻」每 24h 响一次，而 `nextRunAt` 带 0~3h 抖动 / 失败退避；闹钟响在 `nextRunAt` 之前会被判 `not-due` 跳过，下一次再等 24h。`not-due` / `empty` 结果补带 `nextRunAt`，新增一次性到期闹钟 `sfAutoReportDue` 按 `nextRunAt` 精确对表（每日闹钟保留兜底，启动 / worker 唤醒 / 开关变化均对表）。
 - **修复搜索页最后一个折叠结果展开后仍不显示**：页面重渲染把结果容器换成仍带折叠态的副本时，`ensureFoldFor()` 以存活占位条的状态回写容器，重扫后保持用户已选的「展开」。
-- **云端聚类快照（仅 warn）**：新增 `src/domain/cluster-snapshot/index.js`（解析 / 匹配）、`src/app/autoupdate/cluster.js`（同步）与 `src/app/content/cluster-match/index.js`（内容脚本加载）；「从云端更新名单」与每日自动同步会同时拉取 `GET /list?type=cluster`（Worker 超时 / 失败自动回退加密镜像 `Cloud/cluster-snapshot.json.enc`），写入 `storage.local.sfCloudCluster`（仅结构哈希 / 簇规模 / 样板哈希，不含域名或用户标识）。页面结构指纹命中快照簇时只把 safe 页抬到 warn 线并给出理由（不硬拦截、不连坐、不进下载黑名单）；状态行、关于页提示与「云端名单已更新」横幅同步纳入聚类快照簇数。
+- **云端聚类快照（仅 warn）**：新增 `src/domain/cluster-snapshot/index.js`（解析 / 匹配）、`src/app/autoupdate/cluster.js`（同步）与 `src/app/content/cluster-match/index.js`（内容脚本加载）；「从云端更新名单」与每日自动同步会同时拉取 `GET /list?type=cluster`（Worker 超时 / 失败自动回退加密镜像 `Cloud/cluster-snapshot.json.enc`），写入 `storage.local.sfCloudCluster`（仅人工复核后的 sf-cluster-2：结构哈希、簇规模、样板哈希与 `reviewedAt/expiresAt/revoked/mode` 复核元数据，不含域名或用户标识；无复核标记或已过期即拒绝）。页面结构指纹命中快照簇时只把 safe 页抬到 warn 线并给出理由（命中不回灌自动上报；`mode=shadow` 只记录不告警）（不硬拦截、不连坐、不进下载黑名单）；状态行、关于页提示与「云端名单已更新」横幅同步纳入聚类快照簇数。
 - **设置页调整**：「分析期间……」卡片（拦截行为区）整体移到检测维度上方并首屏同时展开；卡片顶部先列三个默认关闭开关（嗅探硬拦截 / 自动上报 / 网络级硬拦截）；网络级硬拦截说明改为按 24h 主机级规则 + 与 AdGuard / uBlock 共存口径；网络级硬拦截说明删除「需要新增『拦截任意页面内容』权限」改为「是否开启本项、或是否放行危险页面请自行判断」；搜索折叠说明去掉「（L1）」。
 - **文档与商店文案**：README / PRIVACY 权限表（8 项 API 权限，新增 `declarativeNetRequest` 理由与「未申请的敏感权限」调整）、`docs/privacy/index.html` 与 4 份商店上架文案同步更新。
 - 版本号同步到 **v4.29.16**。
@@ -40,7 +56,7 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.29.16**，以 `m
 - **Honest download blocking**: `src/app/download/block.js` now verifies the `downloads.cancel` result (`runtime.lastError` / `item.state`) before showing "blocked" and counting it; if the item was already taken over (gone / complete / cancel failed) it reports takeover without counting; adds `eraseOnly`.
 - **Fix: daily auto-report batch not firing**: the periodic alarm fires every 24 h from its creation time while `nextRunAt` carries 0–3 h jitter / retry backoff, so an early tick was skipped as `not-due` and the next chance was a day later. Skipped results now include `nextRunAt` and a one-shot due alarm `sfAutoReportDue` is scheduled exactly at `nextRunAt` (the daily alarm stays as fallback; startup / worker wake / settings changes reschedule).
 - **Fix: last folded search result stayed hidden after expanding**: when a re-render replaces the result container with a folded copy, `ensureFoldFor()` now writes the surviving bar state back to the container.
-- **Cloud cluster snapshot (warn only)**: new `src/domain/cluster-snapshot/index.js` (parse / match), `src/app/autoupdate/cluster.js` (sync) and `src/app/content/cluster-match/index.js` (content-script loader). "Sync list from cloud" and the daily auto-sync now also fetch `GET /list?type=cluster` (falling back to the encrypted mirror `Cloud/cluster-snapshot.json.enc` on Worker timeout / failure) and store it in `storage.local.sfCloudCluster` (structural hashes / cluster sizes / boilerplate hash only — no domains or user identifiers). When a page's structural fingerprint matches a snapshot cluster, a safe page is raised to the warn line with a reason (never hard-blocked, never linked to sibling domains, never added to the download blocklist); the status line, About-page note and the "cloud lists updated" banner now include the cluster count too.
+- **Cloud cluster snapshot (warn only)**: new `src/domain/cluster-snapshot/index.js` (parse / match), `src/app/autoupdate/cluster.js` (sync) and `src/app/content/cluster-match/index.js` (content-script loader). "Sync list from cloud" and the daily auto-sync now also fetch `GET /list?type=cluster` (falling back to the encrypted mirror `Cloud/cluster-snapshot.json.enc` on Worker timeout / failure) and store it in `storage.local.sfCloudCluster` (reviewed sf-cluster-2 only: structural hashes, cluster sizes, boilerplate and reviewedAt/expiresAt/revoked/mode metadata — no domains or user identifiers; un-reviewed or expired snapshots are rejected). When a page's structural fingerprint matches a snapshot cluster, a safe page is raised to the warn line with a reason (cluster hits never feed auto-reports; mode=shadow is diagnostic only) (never hard-blocked, never linked to sibling domains, never added to the download blocklist); the status line, About-page note and the "cloud lists updated" banner now include the cluster count too.
 - **Options layout**: the "While analyzing…" card (behavior section) moved above the detection dimensions and is expanded together on first paint; the three off-by-default switches are listed first; the download-block switch text now defers to the user's own judgement; the SERP fold note drops "(L1)".
 - **Docs & store listings**: README / PRIVACY permission tables (8 API permissions, `declarativeNetRequest` justification), `docs/privacy/index.html` and the four store listings are updated.
 - Version bumped to **v4.29.16**.
@@ -773,7 +789,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v4.29.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v4.30.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -845,7 +861,7 @@ SilverFoxBlocker/
 | 13c | `gh-proxy.com` 反代 `api.github.com` | 直连与镜像**都**不通时，退一步只查「有没有新版」 | 无。GET `releases/latest` 公开信息（版本号 / 日期），4s 超时；不下载安装包、不携带任何本地数据 |
 | 13d | `github.com/…/releases/latest`（先 HEAD 后 GET） | 点版本行右侧「检查更新」 | 无。只读 301 后的 `/releases/tag/vX.Y.Z` 版本号；失败依次改道 `api.github.com` → `gh-proxy.com`（同 13c）→ `gitee.com`（同 13e），全程不下载安装包、不上传数据 |
 | 13e | `gitee.com`（OpenAPI `/api/v5/repos/…/releases/latest`，失败再读 `…/releases/latest` 的 302 落点） | 「检查更新」在 GitHub 直连、公共反代**都**不通时的最后一级；或用户点「前往 Gitee 查看更新」 | 无。只 GET 公开的发行版元数据（版本号 / 发布日期），5s 超时；不下载安装包、不携带任何本地数据、不带任何键值。Gitee 侧可能记录请求 IP |
-| 14 | `api.silverfoxblocker.dpdns.org/auto-report`（同域，不是新目标） | 在「检测拦截」页底部开启「自动上报可疑站点（域名与结构指纹）」后（**默认关闭**）：每天最多一次自动批次（24 小时 + 0~3 小时抖动；积压 ≥80 条且距上次 ≥1 小时可提前；失败退避 1h / 6h / 24h，最多 3 次），或在「规则与名单 → 自动上报（本地记录）」点「立即上报一次」 | POST `sf-auto-batch-1`（≤30 条 / ≤256 KB）：仅含三态策略 `sf-rp-1` 的 1/2 态字段（判定 / 分数 / 理由码、结构指纹哈希、模板与 CMS / 框架 / 品牌槽位布尔、token 集合、文件名模式、入口与行为计数；主机 / 路径列表改传逐项 64-bit 哈希，≤24 项 / 组）；条目另带明文注册域 `siteDomain`（eTLD+1；2026-12-31 起）与可选 `reviewUrl`（仅用户另行开启默认关闭的 `autoReportFullUrl` 开关时，含完整 URL 与查询串 ≤1024 字符）；**`host` / `landing` / `brands` / `vendors` / `publishers` / `generator` 等 0 态字段永不离机**；`X-SF-Ts` + `X-SF-Sig` HMAC-SHA256 签名（复用 `SECRET_DATA`，签名含 `/auto-report`），无 `X-API-Key`；Worker 原样存 Cloudflare KV 90 天（`auto_batch_*`，IP 每日 ≤10 批 `auto_rate_*` 24h），不发邮件、不调用 Brevo；Cloudflare 日志记录来源 IP |
+| 14 | `api.silverfoxblocker.dpdns.org/auto-report`（同域，不是新目标） | 在「检测拦截」页底部开启「自动上报可疑站点（域名与结构指纹）」后（**默认关闭**）：每天最多一次自动批次（24 小时 + 0~3 小时抖动；积压 ≥80 条且距上次 ≥1 小时可提前；失败退避 1h / 6h / 24h，最多 3 次），或在「规则与名单 → 自动上报（本地记录）」点「立即上报一次」 | POST `sf-auto-batch-1`（≤30 条 / ≤256 KB）：仅含三态策略 `sf-rp-1` 的 1/2 态字段（判定 / 分数 / 理由码、结构指纹哈希、模板与 CMS / 框架 / 品牌槽位布尔、token 集合、文件名模式、入口与行为计数；主机 / 路径列表改传逐项 64-bit 哈希，≤24 项 / 组）；条目另带明文注册域 `siteDomain`（eTLD+1；2026-12-31 起）与每批轮换盐的主机哈希 `siteHostHash`，并默认附带 `reviewUrl`（完整 URL 与查询串 ≤1024 字符）与 `siteHost`（完整主机名 ≤120 字符）（对应子开关 `autoReportFullUrl` / `autoReportHost` 默认开启，可在设置页单独关闭）；**`host` / `landing` / `brands` / `vendors` / `publishers` / `generator` 等 0 态字段永不离机**；`X-SF-Ts` + `X-SF-Sig` HMAC-SHA256 签名（复用 `SECRET_DATA`，签名含 `/auto-report`），无 `X-API-Key`；Worker 原样存 Cloudflare KV 90 天（`auto_batch_*`，IP 每日 ≤10 批 `auto_rate_*` 24h），不发邮件、不调用 Brevo；Cloudflare 日志记录来源 IP |
 
 ### 部署反馈 Worker（v1.14.9 起必须配 `SECRET_DATA`，并建议同时开 Turnstile）
 
@@ -1042,7 +1058,7 @@ curl -s -H "X-API-Key: $LIST_API_KEY" https://api.silverfoxblocker.dpdns.org/hea
 ## 🔒 隐私
 
 - 检测、评分、名单比对与拦截全部在本地完成；不建立账号、不接入统计或崩溃上报，**不保存、不上传任何浏览历史**（评分时只读当前这一页的 URL 与 DOM，读完即弃，见 [PRIVACY.md §8.4](./PRIVACY.md)）。唯一的「自动跟随」是对**已判危**页面的同源跳转端点做一次后台重访（见《网络请求清单》第 3b 项）：不新增第三方、不附带任何本地数据，可在「拦截行为 → 运行时取链探测」关闭。
-- **可选自动上报（默认关闭）**：在「检测拦截」页底部开启后，才会把候选页的本地明细记在本机（`sfAutoReportStore`：主机、注册域、可选完整 URL、落地路径（不含查询串）、品牌 / 厂商标识、目标主机与 `sf-auto-1` 载荷；≤300 主机 × 5 指纹、14 天过期），并每日最多发一个批次到既有 Worker 的 `/auto-report`；批次含 1/2 态字段与明文注册域名 `siteDomain`（用于云端复核聚类是否误伤正常站）；另开默认关闭的「自动上报附带完整页面地址（含查询串）」开关后，批次才附带 `reviewUrl`（完整 URL 含查询串）；`landing` / 品牌 / 厂商 / 发布者 / generator 原文等 0 态字段永不离机，主机 / 路径列表改传逐项哈希；Worker 原样存 KV 90 天、不发邮件。可在卡片上随时清空本地记录或关掉开关。
+- **可选自动上报（父开关默认关闭）**：在「检测拦截」页底部开启父开关后，才会把候选页的本地明细记在本机（`sfAutoReportStore`：主机、注册域、完整 URL（默认记录）、落地路径（不含查询串）、品牌 / 厂商标识、目标主机与 `sf-auto-1` 载荷；≤300 主机 × 5 指纹、14 天过期），并每日最多发一个批次到既有 Worker 的 `/auto-report`；批次含 1/2 态字段、明文注册域名 `siteDomain`（用于云端复核聚类是否误伤正常站）、每批轮换盐的主机哈希 `siteHostHash`，并默认附带 `reviewUrl`（完整 URL 含查询串）与 `siteHost`（完整主机名）——对应「自动上报附带完整页面地址（含查询串）」/「自动上报附带完整主机名」两个子开关 v4.30.16 起默认开启，可在「检测拦截」页单独关闭，关闭后不记录、不附带；`landing` / 品牌 / 厂商 / 发布者 / generator 原文等 0 态字段永不离机，主机 / 路径列表改传逐项哈希；Worker 原样存 KV 90 天、不发邮件。可在卡片上随时清空本地记录或关掉开关。
 - **会联网，但只发域名 / URL 或取公开名单**：默认开启的 RDAP / ICP 只发送**注册域名**；合作者官网名单（本地官网快照）默认每 15 天从 `site-directory-cache.pages.dev` 拉取一次公开 JSON（只发普通 GET，不带任何本地数据，可在设置页关闭）；威胁情报源（VirusTotal / GSB / URLhaus / NetAPI / FoxAPI）**默认关闭**，开启后发送当前页面的域名或 URL，绝不发送页面正文、Cookie、表单内容或任何标识符。完整清单见《网络请求清单》。
 - 设置与统计只写本机 `storage` / IndexedDB；`storage.sync` 的跨设备同步由浏览器账号决定，**不经过作者服务器**。
 - **两个例外需要你主动点击**：反馈邮件与名单上报会把你填写的内容发给作者，Worker 还会在邮件中附上来源 IP 用于限流与溯源；不想分享就不要点。搜索结果徽章只在结果页本地读取链接与标题判级（不打开结果页、不落盘、不上传）；点徽章上的「上报此站点」只对该结果主机查一次域名年龄与备案，且在面板内二次点击后才会发送站点上报。
@@ -1104,7 +1120,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v4.29.16 (`manifest.json` is the source of truth) |
+| Current version | v4.30.16 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 41 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |

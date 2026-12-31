@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/content/main.js（+ src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：4.29.16
+ *    版本：4.30.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -2500,6 +2500,7 @@
   ];
   var ENTRY_WRAPPER_ROLE_RE_SRC = "软件市场|软件管家|软件中心|软件库|下载器|安装器|安装助手|下载助手|装机助手|装机工具|一键装机|工具箱|软件盒子|应用盒子|安装盒子";
   var ENTRY_WRAPPER_CTA_RE_SRC = "高速下载|安全下载|极速下载|一键下载|急速下载";
+  var ENTRY_WRAPPER_SOFTWARE_CTX_RE_SRC = "安全软件|安全助手|安全管家|安全专家|安全套装|安全卫士|杀毒软件|电脑管家";
   var ENTRY_CLEAN_LABEL_RE_SRC = "本地下载|普通下载|普通网络下载|通用网络下载|直接下载|本地直链";
   var ENTRY_WRAPPER_PATH_RE_SRC = "(?:[?&](?:t|type|channel|from|pos|mode)=[^&#\\s]*(?:downloader|dlmgr|softmgr|manager|p2p))|(?:[?&][^#\\s&]*(?:downloader|dlmgr|softmgr))|(?:/(?:downloader|dlmgr|softmgr)(?:[/?.]|$))|(?:[?&]module=soft(?:&|$))";
   var ENTRY_FILE_EXT_RE_SRC = "\\.(?:exe|msi|msix|msixbundle|msp|dmg|pkg|apk|apks|xapk|deb|rpm|appimage|zip|rar|7z|tgz|iso|jar)(?:[?#\\s]|$)";
@@ -2576,6 +2577,7 @@
   // src/domain/entry-audit/index.js
   var WRAPPER_ROLE_RE = new RegExp(ENTRY_WRAPPER_ROLE_RE_SRC, "i");
   var WRAPPER_CTA_RE = new RegExp(ENTRY_WRAPPER_CTA_RE_SRC, "i");
+  var WRAPPER_SOFTWARE_CTX_RE = new RegExp(ENTRY_WRAPPER_SOFTWARE_CTX_RE_SRC, "i");
   var CLEAN_LABEL_RE = new RegExp(ENTRY_CLEAN_LABEL_RE_SRC, "i");
   var WRAPPER_PATH_RE = new RegExp(ENTRY_WRAPPER_PATH_RE_SRC, "i");
   var FILE_EXT_RE = new RegExp(ENTRY_FILE_EXT_RE_SRC, "i");
@@ -2795,6 +2797,8 @@
     const s = input || {};
     const flags = s.flags || {};
     const label = String(s.label || "").toLowerCase();
+    const ctx = String(s.ctx || "").toLowerCase();
+    const labelAndCtx = label + " " + ctx;
     const rawHref = String(s.href || "").trim();
     const pageHost = cleanHost(s.pageHost);
     const pageTitle = String(s.pageTitle || "").toLowerCase();
@@ -2826,13 +2830,14 @@
     let labelWrapperVendor = false;
     if (!host) {
       for (let i = 0; i < _VENDORS.length; i++) {
-        if (vendorMentions(label, _VENDORS[i])) {
+        if (vendorMentions(labelAndCtx, _VENDORS[i])) {
           labelWrapperVendor = true;
           break;
         }
       }
     }
-    const wrapperCtx = /通过|使用|管家|卫士|毒霸|软件管理|软件市场|下载器/.test(label);
+    const wrapperCtx = /通过|使用|管家|卫士|毒霸|软件管理|软件市场|下载器/.test(labelAndCtx);
+    const ctaSoftDisclose = WRAPPER_CTA_RE.test(label) && (labelWrapperVendor || WRAPPER_SOFTWARE_CTX_RE.test(labelAndCtx)) && wrapperCtx;
     if (flags.hidden) evidence.push("hidden_element");
     if (flags.zeroOpacity) evidence.push("zero_opacity");
     if (flags.overlayCovered) evidence.push("overlay_covered");
@@ -2871,7 +2876,7 @@
       return { category: "direct", evidence, host, destVendor: destVendor ? destVendor.key : "", labelKind };
     }
     if (!host) {
-      if (ctaLabel && labelWrapperVendor && wrapperCtx) {
+      if (ctaLabel && (labelWrapperVendor || ctaSoftDisclose) && wrapperCtx) {
         evidence.push("wrapper_cta_js");
         return { category: "fake", evidence, host: "", destVendor: "", labelKind };
       }
@@ -3000,6 +3005,7 @@
     let hasScanned = false;
     let decoratePref = true;
     let mutateCount = 0;
+    let attrMutateCount = 0;
     let marked = [];
     let lastSummary = null;
     let confirmEl = null;
@@ -3024,6 +3030,36 @@
       if (!s || /^(?:javascript:|#|mailto:|tel:|data:|blob:)/i.test(s)) return "";
       try {
         return new URL(s, baseHref || void 0).href;
+      } catch (err) {
+        return "";
+      }
+    }
+    function contextOf(el) {
+      try {
+        const p = el && el.parentElement;
+        if (!p || !p.children) return "";
+        const kids = p.children;
+        if (kids.length > 8) return "";
+        let out = "";
+        for (let i = 0; i < kids.length && out.length < 100; i++) {
+          const k = kids[i];
+          if (!k || k === el) continue;
+          const tag = String(k.tagName || "").toUpperCase();
+          if (tag === "A" || tag === "BUTTON" || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") continue;
+          try {
+            if (k.getAttribute && (k.getAttribute("onclick") || k.getAttribute("role") === "button")) continue;
+          } catch (err) {
+          }
+          let txt = "";
+          try {
+            txt = String(k.textContent || "");
+          } catch (err) {
+          }
+          txt = txt.replace(/\s+/g, " ").trim().toLowerCase();
+          if (!txt || txt.length > 60) continue;
+          out += " " + txt;
+        }
+        return out.trim().slice(0, 120);
       } catch (err) {
         return "";
       }
@@ -3313,6 +3349,7 @@
           pageHost,
           pageTitle,
           label: c.label,
+          ctx: contextOf(c.el),
           href: c.hrefInfo.abs || "",
           linkClass,
           flags: {
@@ -3337,7 +3374,7 @@
       mutateCount = 0;
       hasScanned = true;
       try {
-        if (observer) observer.observe(doc.documentElement || doc, { childList: true, subtree: true });
+        if (observer) observer.observe(doc.documentElement || doc, OBSERVE_OPTS);
       } catch (err) {
       }
       return summary;
@@ -3553,14 +3590,19 @@
       showConfirm(entry, cat);
       return false;
     }
-    function scheduleRescan() {
+    const OBSERVE_OPTS = { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] };
+    const ATTR_RESCAN_MAX = 20;
+    function scheduleRescan(isAttr) {
       if (onSerpPage()) return;
       if (scanning || !hasScanned || mutateTimer) return;
-      if (mutateCount >= 12) return;
+      if (isAttr) {
+        if (attrMutateCount >= ATTR_RESCAN_MAX) return;
+      } else if (mutateCount >= 12) return;
       mutateTimer = setTO(function() {
         mutateTimer = null;
         if (scanning || !hasScanned) return;
-        mutateCount++;
+        if (isAttr) attrMutateCount++;
+        else mutateCount++;
         try {
           scan({ decorate: decoratePref });
         } catch (err) {
@@ -3577,11 +3619,21 @@
       }
       try {
         if (MO) {
-          observer = new MO(function() {
+          observer = new MO(function(muts) {
             if (scanning) return;
-            scheduleRescan();
+            let hasAttr = false, hasOther = false;
+            if (muts && muts.length) {
+              for (let i = 0; i < muts.length; i++) {
+                if (muts[i] && muts[i].type === "attributes") hasAttr = true;
+                else hasOther = true;
+                if (hasAttr && hasOther) break;
+              }
+            } else {
+              hasOther = true;
+            }
+            scheduleRescan(hasAttr && !hasOther);
           });
-          observer.observe(doc.documentElement || doc, { childList: true, subtree: true });
+          observer.observe(doc.documentElement || doc, OBSERVE_OPTS);
         }
       } catch (err) {
       }
@@ -7858,14 +7910,16 @@
   }
 
   // src/domain/cluster-snapshot/index.js
-  var CLUSTER_SCHEMA = "sf-cluster-1";
+  var CLUSTER_SCHEMA = "sf-cluster-2";
   var MAX_CLUSTERS = 200;
   var MAX_TOKENS = 96;
   var MAX_HASH_LIST = 16;
   var MAX_BOILERPLATE = 64;
+  var MAX_REVOKED = 200;
   var MIN_COVERAGE = 0.6;
   var MIN_OVERLAP = 2;
   var HEX_RE = /^[0-9a-f]{8,32}$/;
+  var ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
   function hexList(v, max) {
     const out = [];
     const seen = /* @__PURE__ */ Object.create(null);
@@ -7878,7 +7932,25 @@
     }
     return out;
   }
-  function parseSnapshot(raw) {
+  function strList(v, max) {
+    const list = Array.isArray(v) ? v : [];
+    const out = [];
+    for (let i = 0; i < list.length && out.length < max; i++) {
+      const s = String(list[i] == null ? "" : list[i]).trim();
+      if (!s) continue;
+      const x = s.slice(0, 80);
+      if (out.indexOf(x) === -1) out.push(x);
+    }
+    return out;
+  }
+  function parseIsoMs(v) {
+    if (typeof v !== "string") return 0;
+    const s = v.trim();
+    if (!ISO_RE.test(s)) return 0;
+    const ms = Date.parse(s);
+    return isFinite(ms) ? ms : 0;
+  }
+  function parseSnapshot(raw, now) {
     let j = raw;
     if (typeof j === "string") {
       try {
@@ -7887,7 +7959,18 @@
         return null;
       }
     }
-    if (!j || typeof j !== "object" || !Array.isArray(j.clusters)) return null;
+    if (!j || typeof j !== "object" || Array.isArray(j) || !Array.isArray(j.clusters)) return null;
+    if (String(j.schema || "").trim() !== CLUSTER_SCHEMA) return null;
+    const reviewedAt = String(j.reviewedAt == null ? "" : j.reviewedAt).trim().slice(0, 40);
+    const expiresAt = String(j.expiresAt == null ? "" : j.expiresAt).trim().slice(0, 40);
+    const revMs = parseIsoMs(reviewedAt);
+    const expMs = parseIsoMs(expiresAt);
+    if (!revMs || !expMs || expMs <= revMs) return null;
+    const t = typeof now === "number" && isFinite(now) ? now : Date.now();
+    if (expMs <= t) return null;
+    const revoked = strList(j.revoked, MAX_REVOKED);
+    const revokedSet = /* @__PURE__ */ Object.create(null);
+    for (let i = 0; i < revoked.length; i++) revokedSet[revoked[i].toLowerCase()] = 1;
     const boilerplate = hexList(j.boilerplate, MAX_BOILERPLATE);
     const clusters = [];
     for (let i = 0; i < j.clusters.length && clusters.length < MAX_CLUSTERS; i++) {
@@ -7899,20 +7982,40 @@
       const tokens = hexList(c.tokens || c.tokenHashes, MAX_TOKENS);
       if (!skeletons.length) continue;
       if (!doms.length && !classes.length && tokens.length < MIN_OVERLAP) continue;
+      const id = String(c.id || "c" + (clusters.length + 1)).slice(0, 32);
+      if (revokedSet[id.toLowerCase()]) continue;
+      let isRevoked = false;
+      for (let k = 0; k < skeletons.length; k++) {
+        if (revokedSet[skeletons[k].toLowerCase()]) {
+          isRevoked = true;
+          break;
+        }
+      }
+      if (isRevoked) continue;
+      const cRev = c.reviewedAt !== void 0 ? parseIsoMs(c.reviewedAt) : revMs;
+      const cExp = c.expiresAt !== void 0 ? parseIsoMs(c.expiresAt) : expMs;
+      if (!cRev || !cExp || cExp <= cRev) continue;
+      if (cExp <= t) continue;
       clusters.push({
-        id: String(c.id || "c" + (clusters.length + 1)).slice(0, 32),
+        id,
         size: Math.max(1, Math.min(9999, Math.floor(Number(c.size) || 1))),
         confidence: String(c.confidence || "").slice(0, 16),
+        mode: String(c.mode || "") === "shadow" ? "shadow" : "warn",
         skeletons,
         doms,
         classes,
-        tokens
+        tokens,
+        reviewedAt: c.reviewedAt !== void 0 ? String(c.reviewedAt).trim().slice(0, 40) : reviewedAt,
+        expiresAt: c.expiresAt !== void 0 ? String(c.expiresAt).trim().slice(0, 40) : expiresAt
       });
     }
     if (!clusters.length) return null;
     return {
-      schema: String(j.schema || CLUSTER_SCHEMA).slice(0, 24),
+      schema: CLUSTER_SCHEMA,
       version: String(j.version || j.updated || "").slice(0, 64),
+      reviewedAt,
+      expiresAt,
+      revoked,
       boilerplate,
       clusters
     };
@@ -7939,7 +8042,7 @@
     for (let i = 0; i < snap.clusters.length; i++) {
       const c = snap.clusters[i];
       if (hasHit(c.skeletons, sig.skeleton) && (hasHit(c.doms, sig.dom) || hasHit(c.classes, sig.classes))) {
-        const cand = { hit: true, id: c.id, size: c.size, matchedBy: "structure", coverage: 1, tokens: 0 };
+        const cand = { hit: true, id: c.id, size: c.size, mode: c.mode || "warn", matchedBy: "structure", coverage: 1, tokens: 0 };
         if (!best || best.matchedBy !== "structure" || c.size > best.size) best = cand;
         continue;
       }
@@ -7949,7 +8052,7 @@
       for (let j = 0; j < ct.length; j++) if (seen[ct[j]]) overlap++;
       const coverage = overlap / ct.length;
       if (overlap >= MIN_OVERLAP && coverage >= MIN_COVERAGE) {
-        const cand = { hit: true, id: c.id, size: c.size, matchedBy: "tokens", coverage: Math.round(coverage * 100) / 100, tokens: overlap };
+        const cand = { hit: true, id: c.id, size: c.size, mode: c.mode || "warn", matchedBy: "tokens", coverage: Math.round(coverage * 100) / 100, tokens: overlap };
         if (!best || best.matchedBy !== "structure" && (cand.coverage > best.coverage || cand.coverage === best.coverage && c.size > best.size)) best = cand;
       }
     }
@@ -7996,6 +8099,18 @@
     const runtime2 = env && env.runtime || null;
     let snap = null;
     let loading = null;
+    function nowMs() {
+      try {
+        return typeof env.now === "function" ? Number(env.now()) : Date.now();
+      } catch (e) {
+        return Date.now();
+      }
+    }
+    function alive() {
+      if (!snap || !Array.isArray(snap.clusters) || !snap.clusters.length) return false;
+      const exp = parseIsoMs(snap.expiresAt);
+      return exp > 0 && exp > nowMs();
+    }
     function load() {
       if (loading) return loading;
       loading = new Promise(function(resolve) {
@@ -8010,7 +8125,7 @@
             } catch (e) {
             }
             try {
-              snap = parseSnapshot(o && o[SNAPSHOT_KEY]);
+              snap = parseSnapshot(o && o[SNAPSHOT_KEY], nowMs());
             } catch (e) {
               snap = null;
             }
@@ -8030,13 +8145,13 @@
       loading = null;
     }
     function hasSnapshot() {
-      return !!(snap && Array.isArray(snap.clusters) && snap.clusters.length);
+      return alive();
     }
     function version() {
       return snap && snap.version || "";
     }
     function match(fp, entryHosts) {
-      if (!hasSnapshot()) return null;
+      if (!alive()) return null;
       try {
         return matchSignature(snap, signatureOf(fp, entryHosts));
       } catch (e) {
@@ -9791,8 +9906,10 @@
       // ★ 2026-12-29：自动上报（嵌套 enabled，默认关）。必须列在本表：sync.get(DEFAULTS) 只返回
       //   这里列出的键，漏掉它会让 settings.autoReport 恒为 undefined，内容脚本永远不入队本地记录。
       autoReport: { enabled: false },
-      // ★ 2026-12-31：自动上报时是否附带完整页面地址（含查询串），默认关；必须列在 DEFAULTS 里才能读回
-      autoReportFullUrl: false
+      // ★ 2026-12-31：自动上报时是否附带完整页面地址（含查询串）/ 完整主机名；v4.30.16 起默认开
+      //   （父开关 autoReport.enabled 仍默认关）；必须列在 DEFAULTS 里才能读回
+      autoReportFullUrl: true,
+      autoReportHost: true
     };
     let lastResult = { analyzed: false };
     let unblocked = false;
@@ -11841,38 +11958,44 @@
             });
           }
         }
+        const _preClusterLevel2 = result.level;
+        const _preClusterScore2 = typeof result.score === "number" && isFinite(result.score) ? result.score : 0;
         if (CLUSTER_MATCH.hasSnapshot()) {
           try {
             const _csFp = buildFingerprint(data);
             const _csHosts = data && data.entryAudit && Array.isArray(data.entryAudit.hosts) ? data.entryAudit.hosts : [];
             const _csHit = CLUSTER_MATCH.match(_csFp, _csHosts);
             if (_csHit && _csHit.hit) {
+              const _csShadow = _csHit.mode === "shadow";
               const _csVer = CLUSTER_MATCH.version();
-              const _csWarn = SF.thresholds ? SF.thresholds(settings.sensitivity).warn : 40;
-              let _csW = 0;
-              if (result.level === "safe") {
-                const _csOld = typeof result.score === "number" && isFinite(result.score) ? result.score : 0;
-                _csW = Math.max(0, _csWarn - _csOld);
-                result.score = _csWarn;
-                result.level = "warn";
-                result.detected = true;
-              }
               result.clusterSnapshot = {
                 hit: true,
                 id: _csHit.id,
                 size: _csHit.size,
                 matchedBy: _csHit.matchedBy,
                 coverage: _csHit.coverage,
+                mode: _csShadow ? "shadow" : "warn",
                 version: _csVer
               };
-              pushReason(result, {
-                label: SF.pick("云端聚类快照：疑似同模板站点", "Cloud cluster snapshot: likely same-template site"),
-                detail: SF.pick(
-                  "该页面的结构指纹与云端聚类快照中的簇 " + _csHit.id + "（" + _csHit.size + " 个同类样本" + (_csHit.matchedBy === "structure" ? "，骨架 / DOM 一致" : "，哈希集合相似") + "）相符（快照版本 " + (_csVer || "未知") + "）：该模板此前被多次自动上报为可疑或危险，本页仅作可疑提示，不硬拦截。",
-                  "This page's structural fingerprint matches cluster " + _csHit.id + " in the cloud cluster snapshot (" + _csHit.size + " similar samples" + (_csHit.matchedBy === "structure" ? ", same skeleton / DOM" : ", similar hash set") + ", snapshot version " + (_csVer || "unknown") + "): this template was auto-reported as suspicious or dangerous multiple times; shown as a warning only, not hard-blocked."
-                ),
-                weight: _csW
-              });
+              if (!_csShadow) {
+                const _csWarn = SF.thresholds ? SF.thresholds(settings.sensitivity).warn : 40;
+                let _csW = 0;
+                if (result.level === "safe") {
+                  const _csOld = typeof result.score === "number" && isFinite(result.score) ? result.score : 0;
+                  _csW = Math.max(0, _csWarn - _csOld);
+                  result.score = _csWarn;
+                  result.level = "warn";
+                  result.detected = true;
+                }
+                pushReason(result, {
+                  label: SF.pick("云端聚类快照：疑似同模板站点", "Cloud cluster snapshot: likely same-template site"),
+                  detail: SF.pick(
+                    "该页面的结构指纹与云端聚类快照中的簇 " + _csHit.id + "（" + _csHit.size + " 个同类样本" + (_csHit.matchedBy === "structure" ? "，骨架 / DOM 一致" : "，哈希集合相似") + "）相符（快照版本 " + (_csVer || "未知") + "）：该模板此前被多次自动上报为可疑或危险，本页仅作可疑提示，不硬拦截。",
+                    "This page's structural fingerprint matches cluster " + _csHit.id + " in the cloud cluster snapshot (" + _csHit.size + " similar samples" + (_csHit.matchedBy === "structure" ? ", same skeleton / DOM" : ", similar hash set") + ", snapshot version " + (_csVer || "unknown") + "): this template was auto-reported as suspicious or dangerous multiple times; shown as a warning only, not hard-blocked."
+                  ),
+                  weight: _csW
+                });
+              }
             }
           } catch (e) {
           }
@@ -12070,6 +12193,13 @@
             trigger: result.level,
             now: Date.now()
           });
+          const _arOut = result.templateReport.autoReport;
+          if (_arOut && result.clusterSnapshot && result.clusterSnapshot.hit && result.clusterSnapshot.mode !== "shadow") {
+            _arOut.level = _preClusterLevel;
+            _arOut.score = _preClusterScore;
+            _arOut.trigger = _preClusterLevel;
+            _arOut.reportType = _preClusterLevel === "danger" ? "false_positive" : _preClusterLevel === "safe" ? "false_negative" : "template";
+          }
         } catch (e) {
         }
       }
@@ -12085,7 +12215,7 @@
             record: {
               host: location.hostname,
               // ★ 2026-12-31：明文注册域（eTLD+1）用于云端聚类复核；完整 URL 仅在用户另开
-              //   「自动上报附带完整页面地址」开关（autoReportFullUrl，默认关）时才带，含查询串。
+              //   「自动上报附带完整页面地址」开关（autoReportFullUrl，v4.30.16 起默认开）时带，含查询串。
               domain: registrableDomain(location.hostname),
               reviewUrl: settings && settings.autoReportFullUrl === true ? String(location.href).slice(0, 1024) : void 0,
               landing: String(location.pathname || "/").slice(0, 120),

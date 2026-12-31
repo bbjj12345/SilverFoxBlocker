@@ -1679,9 +1679,11 @@ async function sendHealthMail(env, summary) {
 //   签名串同样包含路径，因此 /auto-report 的签名不能搬到 /send 上复用。
 //   请求体只允许 sf-rp-1 三态策略的 1/2 态字段：出现 0 态键（host/landing/brands/
 //   vendors/publishers/downloadHosts/generator/hosts/items/targetHosts）即整批拒绝，
-//   防止客户端回归时把隐私字段带上行；2026-12-31 起允许两个受控明文站点字段：
-//   siteDomain（注册域，用于人工复核聚类）与 reviewUrl（仅用户另开「附带完整页面地址」
-//   开关时出现的完整 URL，含查询串）。批次原样存 KV（AUTO_REPORT_KV 优先，其次
+//   防止客户端回归时把隐私字段带上行；2026-12-31 起允许受控站点字段：
+//   siteDomain（注册域，用于人工复核聚类）、reviewUrl（仅用户另开「附带完整页面地址」
+//   开关时出现的完整 URL，含查询串）、siteHost（仅用户另开「附带完整主机名」开关时
+//   出现的完整主机名）与 siteHostHash（每批轮换盐的 16 位十六进制主机哈希，同批可比较、
+//   跨批不可关联，用于数簇内主机数 / 去重）。批次原样追加存 KV（AUTO_REPORT_KV 优先，其次
 //   RATE_LIMIT_KV / HEALTH / LIST_CACHE），默认保留 90 天，供离线聚类与人工复核取用。
 // ============================================================================
 var AUTO_REPORT_MAX_BYTES = 300 * 1024;
@@ -1764,6 +1766,17 @@ async function handleAutoReport(request, env, cors) {
     if (it.reviewUrl !== undefined) {
       if (typeof it.reviewUrl !== "string" || it.reviewUrl.length > 1024 || !/^https?:\/\//i.test(it.reviewUrl)) {
         return autoReportJson({ ok: false, error: "INVALID_REVIEW_URL", index: i }, 400, cors);
+      }
+    }
+    if (it.siteHost !== undefined) {
+      if (typeof it.siteHost !== "string" || it.siteHost.length > 120 ||
+          !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(it.siteHost) || it.siteHost.indexOf("..") !== -1) {
+        return autoReportJson({ ok: false, error: "INVALID_SITE_HOST", index: i }, 400, cors);
+      }
+    }
+    if (it.siteHostHash !== undefined) {
+      if (typeof it.siteHostHash !== "string" || !/^[0-9a-f]{16}$/.test(it.siteHostHash)) {
+        return autoReportJson({ ok: false, error: "INVALID_SITE_HOST_HASH", index: i }, 400, cors);
       }
     }
   }
