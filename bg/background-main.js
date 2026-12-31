@@ -7793,7 +7793,10 @@ var SFBundleBackground = (() => {
     serpFoldRisky: true,
     // ★ 2026-12-29：自动上报（候选页本地聚合 + 每天最多一次批量发送）。默认关闭（opt-in）：
     //   没有 UI 开关之前不会启用；开启后也只发 sf-rp-1 的 1/2 态字段（0 态隐私字段永不上传）。
+    // ★ 2026-12-31：自动上报时是否附带完整页面地址（含查询串），默认关闭。
+    //   关闭时批次只带明文注册域（siteDomain）；开启后才额外带 reviewUrl。
     autoReport: { enabled: false },
+    autoReportFullUrl: false,
     // ★ 2026-12-30：危险页「网络级硬拦截」（declarativeNetRequest 动态规则）开关。默认关闭（opt-in）；
     //   开启后只对已判危（danger）主机阻断其发起的下载型请求（导航/框架/XHR/other 等），请求不发出。
     netBlockDownloads: false,
@@ -8908,6 +8911,32 @@ var SFBundleBackground = (() => {
     }
     return h;
   }
+  function _cleanDomain(raw) {
+    let h = String(raw == null ? "" : raw).trim().toLowerCase().replace(/\.+$/, "");
+    if (h.indexOf("://") !== -1) {
+      try {
+        h = new URL(h).hostname.toLowerCase();
+      } catch (e) {
+        return "";
+      }
+    }
+    h = h.split("/")[0].split("?")[0].split("#")[0].split(":")[0].replace(/^www\./, "");
+    if (!h || h.length > 120) return "";
+    if (h.split(".").length < 2 || !/^[a-z0-9.-]+$/.test(h) || h.indexOf("..") !== -1) return "";
+    return h;
+  }
+  function _cleanReviewUrl(raw) {
+    const s = String(raw == null ? "" : raw).trim();
+    if (!s || s.length > 1024) return "";
+    if (!/^https?:\/\//i.test(s)) return "";
+    try {
+      const u = new URL(s);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    } catch (e) {
+      return "";
+    }
+    return s;
+  }
   function _cleanLanding(raw) {
     let s = String(raw == null ? "" : raw).trim();
     if (!s) return "/";
@@ -8974,6 +9003,8 @@ var SFBundleBackground = (() => {
     }
     return {
       host,
+      domain: _cleanDomain(raw.domain),
+      reviewUrl: _cleanReviewUrl(raw.reviewUrl),
       landing: _cleanLanding(raw.landing),
       brands: _uniqStrings(raw.brands, LIMITS.MAX_BRANDS, 64),
       vendors: _uniqStrings(raw.vendors, LIMITS.MAX_VENDORS, 64),
@@ -9046,6 +9077,7 @@ var SFBundleBackground = (() => {
     if (!hrec || typeof hrec !== "object") {
       hrec = {
         host: obs.host,
+        domain: obs.domain || "",
         firstSeen: now,
         lastSeen: now,
         hits: 0,
@@ -9059,6 +9091,7 @@ var SFBundleBackground = (() => {
       };
       s.hosts[obs.host] = hrec;
     }
+    if (obs.domain) hrec.domain = obs.domain;
     hrec.firstSeen = _isFiniteNum(hrec.firstSeen) ? Math.min(hrec.firstSeen, now) : now;
     hrec.lastSeen = now;
     hrec.hits = (_isFiniteNum(hrec.hits) ? hrec.hits : 0) + 1;
@@ -9078,10 +9111,12 @@ var SFBundleBackground = (() => {
       if (obs.score > (prev.score || 0)) prev.score = obs.score;
       prev.report = _clone(obs.report);
       prev.reportType = obs.reportType;
+      if (obs.reviewUrl) prev.reviewUrl = obs.reviewUrl;
     } else {
       hrec.digests[obs.digest] = {
         digest: obs.digest,
         report: _clone(obs.report),
+        reviewUrl: obs.reviewUrl || "",
         firstSeen: now,
         lastSeen: now,
         hits: 1,
@@ -9148,6 +9183,10 @@ var SFBundleBackground = (() => {
       const top = g[0];
       const item = _clone(top.rec.report);
       item.dupCount = g.length;
+      const hrec = store && store.hosts && store.hosts[top.host] || {};
+      const siteDomain = hrec.domain || top.host;
+      if (siteDomain) item.siteDomain = String(siteDomain).slice(0, 120);
+      if (o.includeUrl === true && top.rec.reviewUrl) item.reviewUrl = String(top.rec.reviewUrl).slice(0, 1024);
       let sz = 0;
       try {
         sz = JSON.stringify(item).length;
@@ -9375,20 +9414,30 @@ var SFBundleBackground = (() => {
       });
       return run2;
     }
-    async function enabledNow() {
+    async function settingsNow() {
       try {
         const s = await p.getSettings();
-        return !!(s && s.autoReport && s.autoReport.enabled === true);
+        return s && typeof s === "object" ? s : {};
       } catch (e) {
-        return false;
+        return {};
       }
+    }
+    async function enabledNow() {
+      const s = await settingsNow();
+      return !!(s.autoReport && s.autoReport.enabled === true);
     }
     function record(rawRecord) {
       return enqueue(async function() {
-        if (!await enabledNow()) return { ok: false, disabled: true };
+        const st = await settingsNow();
+        if (!(st.autoReport && st.autoReport.enabled === true)) return { ok: false, disabled: true };
+        let rec = rawRecord;
+        if (rec && typeof rec === "object" && rec.reviewUrl && st.autoReportFullUrl !== true) {
+          rec = Object.assign({}, rec);
+          delete rec.reviewUrl;
+        }
         const store = await loadStore();
         const t = nowMs();
-        const r = mergeObservation(store, rawRecord, t);
+        const r = mergeObservation(store, rec, t);
         if (!r.ok) return { ok: false, error: r.error || "merge-failed" };
         await saveStore(store);
         return { ok: true, added: !!r.added };
@@ -9406,7 +9455,8 @@ var SFBundleBackground = (() => {
       return _hex(mac);
     }
     async function runLocked(trigger, force) {
-      if (!await enabledNow()) return { ok: false, skipped: "disabled", nextRunAt: 0 };
+      const st = await settingsNow();
+      if (!(st.autoReport && st.autoReport.enabled === true)) return { ok: false, skipped: "disabled", nextRunAt: 0 };
       const t = nowMs();
       const store = await loadStore();
       pruneStore(store, t);
@@ -9415,7 +9465,7 @@ var SFBundleBackground = (() => {
         await saveStore(store);
         return { ok: false, skipped: "not-due", nextRunAt: dueAt };
       }
-      const batch = selectBatch(store, t);
+      const batch = selectBatch(store, t, { includeUrl: st.autoReportFullUrl === true });
       if (!batch.items.length) {
         await saveStore(store);
         return { ok: false, skipped: "empty", nextRunAt: dueAt };

@@ -9790,7 +9790,9 @@
       dsam: { enabled: false, lastUpdated: 0 },
       // ★ 2026-12-29：自动上报（嵌套 enabled，默认关）。必须列在本表：sync.get(DEFAULTS) 只返回
       //   这里列出的键，漏掉它会让 settings.autoReport 恒为 undefined，内容脚本永远不入队本地记录。
-      autoReport: { enabled: false }
+      autoReport: { enabled: false },
+      // ★ 2026-12-31：自动上报时是否附带完整页面地址（含查询串），默认关；必须列在 DEFAULTS 里才能读回
+      autoReportFullUrl: false
     };
     let lastResult = { analyzed: false };
     let unblocked = false;
@@ -12082,6 +12084,10 @@
             type: "sf-auto-record",
             record: {
               host: location.hostname,
+              // ★ 2026-12-31：明文注册域（eTLD+1）用于云端聚类复核；完整 URL 仅在用户另开
+              //   「自动上报附带完整页面地址」开关（autoReportFullUrl，默认关）时才带，含查询串。
+              domain: registrableDomain(location.hostname),
+              reviewUrl: settings && settings.autoReportFullUrl === true ? String(location.href).slice(0, 1024) : void 0,
               landing: String(location.pathname || "/").slice(0, 120),
               brands: Array.isArray(_tr.brands) ? _tr.brands : [],
               vendors: Array.isArray(_tr.vendors) ? _tr.vendors : [],
