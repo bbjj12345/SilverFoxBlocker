@@ -81,6 +81,60 @@ function sfErrText(zh, en) {
   try { return SFBG.t(zh, en); } catch (e) { return zh; }
 }
 
+// ===== 2027-01-01 P2：二维码本地识别（右键图片 → 本地解码 → 网盘/直链纳入本页检测） =====
+// 全程本机：只读取右键的那张图片（后台 host 权限、credentials:omit），失败时回退
+// 「当前标签页截图 + 内容脚本回报的图片视口矩形」裁剪解码；不上传图片或解码内容。
+const QR_SCAN = BG.createQrScanner({
+  fetchBlob: function (url) {
+    return fetch(url, { credentials: 'omit', cache: 'force-cache' }).then(function (r) {
+      if (!r || !r.ok) throw new Error('image fetch failed');
+      return r.blob();
+    });
+  },
+  decodeBlob: function (blob, cropFn) { return BG.decodeQrBlob(blob, cropFn); },
+  requestRect: function (tabId, srcUrl) {
+    return PF.sendTabMessage(tabId, { type: 'sf-qr-rect', srcUrl: srcUrl });
+  },
+  capture: function (windowId) { return PF.captureVisibleTabBlob(windowId); }
+});
+function qrMenuTitle() { return SFBG.t('扫描二维码（本地解码）', 'Scan QR code (local only)'); }
+function qrEnsureMenu() {
+  try {
+    if (!PF.contextMenus || !PF.contextMenus.create) return;
+    PF.contextMenus.removeAll(function () {
+      try {
+        PF.contextMenus.create({ id: 'sf-scan-qr', title: qrMenuTitle(), contexts: ['image'] }, function () {
+          try { void PF.runtime.lastError; } catch (e) {}
+        });
+      } catch (e) {}
+    });
+  } catch (e) {}
+}
+function qrOnMenuClick(info, tab) {
+  if (!info || info.menuItemId !== 'sf-scan-qr' || !info.srcUrl) return;
+  try {
+    QR_SCAN.scan(info.srcUrl, tab || {}).then(function (res) {
+      if (tab && tab.id != null) {
+        PF.sendTabMessage(tab.id, { type: 'sf-qr-result', result: res });
+      }
+    }).catch(function () {});
+  } catch (e) {}
+}
+if (PF.contextMenus && PF.contextMenus.onClicked) {
+  PF.contextMenus.onClicked.addListener(qrOnMenuClick);
+}
+if (PF.runtime && PF.runtime.onInstalled) {
+  PF.runtime.onInstalled.addListener(function () { qrEnsureMenu(); });
+}
+if (PF.runtime && PF.runtime.onStartup) {
+  PF.runtime.onStartup.addListener(function () { qrEnsureMenu(); });
+}
+if (PF.storage && PF.storage.onChanged) {
+  PF.storage.onChanged.addListener(function (ch, area) {
+    if (area === 'sync' && ch && ch.uiLang) qrEnsureMenu();
+  });
+}
+
 // ===== 5.4 闹钟域：名字 → 处理器登记表 + 幂等调度 =====
 // 下沉前 background.js 挂了 5 个 alarms.onAlarm 监听器，各自 if/else 认名字；
 // 现在只有这一个，按名字查表分派。名字的统一真源是下面的 ALARM_NAMES：
@@ -1651,6 +1705,8 @@ PF.runtime.onInstalled.addListener(function (details) {
   try {
     if (details && details.reason === 'install') {
       PF.storage.local.set({ sfEnvPromptPending: true });
+      /* 2027-01-01 P2：首次安装打开本地欢迎页（只认 install；升级 / 重载不弹） */
+      try { if (PF.tabs && PF.tabs.create) PF.tabs.create({ url: PF.runtime.getURL('ui/welcome.html'), active: true }); } catch (e) {}
     }
   } catch (e) {
     console.warn('[SilverFoxBlocker] 首次安装标记写入失败（只影响那条新手提示）：', e && e.message ? e.message : e);
@@ -2563,6 +2619,9 @@ async function sfAutoCheckUpdate(force) {
 async function sfAutoCheckUpdateOnce() { return AUTO_CHECK.once(); }
 
 // 名单同步编排（sfAutoPull / sfAutoSameList 是锚点，真实逻辑在工厂内）
+/* 2027-01-01 P1：云端更新载荷验签（BG.verifyCloudPayload 由 entries/background.js 提供；
+   缺签名 / 被篡改 / 公钥不符 → false，三个同步工厂都拒绝写入）。 */
+function _autoVerifyCloudSig(obj) { return BG.verifyCloudPayload(obj); }
 const AUTO_CLOUD = AUTO.createCloudSync({
   flags: AUTO_FLAGS, fetchJson: AUTO_FETCH, storage: PF.storage, runtime: PF.runtime,
   CLOUD_KEYS: SF_AUTO_CLOUD_KEYS, CLOUD_API: AUTO.CLOUD_API, CLOUD_API_KEY: AUTO.CLOUD_API_KEY,
@@ -2573,6 +2632,7 @@ const AUTO_CLOUD = AUTO.createCloudSync({
   cloudVersionOf: BG.AUTO_CLOUD_PURE.cloudVersionOf,
   cloudStoredVersion: BG.AUTO_CLOUD_PURE.cloudStoredVersion,
   cloudVersionOlder: BG.AUTO_CLOUD_PURE.cloudVersionOlder,
+  verifySig: _autoVerifyCloudSig,
   sanitize: _autoSanitize, normCorrect: _autoNormCorrect,
   log: console.log.bind(console), warn: console.warn.bind(console), now: function () { return Date.now(); }
 });
@@ -2590,6 +2650,7 @@ const AUTO_GRAY = AUTO.createGraySync({
   CLOUD_KEY: AUTO.CLOUD_GRAY_KEY, LAST_KEY: AUTO.LAST_GRAY_KEY, grayPeriod: AUTO.GRAY_PERIOD,
   apiTimeout: AUTO.CLOUD_GRAY_API_TIMEOUT, mirrorTimeout: AUTO.CLOUD_GRAY_MIRROR_TIMEOUT,
   mirror: AUTO.CLOUD_MIRROR,
+  verifySig: _autoVerifyCloudSig,
   decryptSnapshot: function (env) {
     return BG.decryptCloudEnvelope(env, AUTO.CLOUD_MIRROR.encryptPass, AUTO.CLOUD_MIRROR.encryptTag);
   },
@@ -2612,6 +2673,7 @@ const AUTO_CLUSTER = AUTO.createClusterSync({
   CLOUD_KEY: AUTO.CLOUD_CLUSTER_KEY, LAST_KEY: AUTO.LAST_CLUSTER_KEY, clusterPeriod: AUTO.CLUSTER_PERIOD,
   apiTimeout: AUTO.CLOUD_CLUSTER_API_TIMEOUT, mirrorTimeout: AUTO.CLOUD_CLUSTER_MIRROR_TIMEOUT,
   mirror: AUTO.CLOUD_CLUSTER_MIRROR,
+  verifySig: _autoVerifyCloudSig,
   decryptSnapshot: function (env) {
     return BG.decryptCloudEnvelope(env, AUTO.CLOUD_CLUSTER_MIRROR.encryptPass, AUTO.CLOUD_CLUSTER_MIRROR.encryptTag);
   },

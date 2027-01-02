@@ -2,7 +2,7 @@
 
 **语言 / Language:** 简体中文（本页）· [English ↓](#english)
 
-Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.30.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
+Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.31.16**，以 `manifest.json` 的 `version` 为准），用于检测并拦截「银狐木马（Silver Fox / 游蛇）」相关的钓鱼站、仿冒官网和恶意下载入口。
 
 **检测、评分、名单比对与拦截全部在本地完成**，不依赖在线服务即可工作。默认开启的 RDAP / ICP 辅助核验会发送**域名**；云端黑 / 白名单、威胁情报 API、社区黑名单都是**需要你主动开启或点击**的增强项。当前版本包含 41 维加权检测引擎、六类名单（云端 / 内置 / 自定义 × 黑白）与三层“例外”放行层、下载与自动下载拦截、云端名单每日自动同步（默认开启、可关；Worker 侧 GitHub 优先、Gitee 回落）、可选四家威胁情报与五份社区黑名单、六款急救工具下载引导（含自制 SilverFoxCleaner），界面明暗四档（黑暗 / 明亮 / 跟随系统 / 反转系统），以及 GitHub / Gitee / 蓝奏云三个更新入口（另有「从 Edge / Chrome 扩展商店检查更新」两枚按钮与「检查环境」，商店版走浏览器原生更新检查）。
 
@@ -21,7 +21,25 @@ Chrome / Edge 浏览器扩展（Manifest V3，当前版本 **v4.30.16**，以 `m
 
 ---
 
-## 🆕 本次更新（v4.30.16）：自动上报的完整页面地址与完整主机名子开关改为默认开启 / Full page URL and full hostname sub-switches for auto-report ON by default
+## 🆕 本次更新（v4.31.16）：误报治理 P0–P2（完整 PSL / 语料门禁、云端验签 / 知名域软豁免 / 文案护栏、本地二维码 / 欢迎页 / 透明度页）/ False-positive reduction P0–P2 (full PSL / corpus gate, cloud signature / safe-bloom / wording guards, local QR scan / welcome page / transparency page)
+
+**中文**
+
+- **P0 · 注册域与语料门禁**：引入完整公共后缀表（ICANN + PRIVATE + 通配/例外，`src/data/psl.js`），注册域统一由 `domain/net/host.js` 的 `registrableDomain` 计算；`github.io`、`weebly.com` 等多租户平台下子域各自成注册域，不再跨租户连坐。新增本地语料评测与变更门禁（Tranco top 100k、rank 100,001–120,000 留出集、Phishing Army；工具与基线 `tools/data/`，不随包），新增 `tools/audit-corpus.js`、`test-psl`、`test-corpus-audit`；透明度页公开当前数字与复现命令。
+- **P1 · 云端验签与误报降噪**：云端名单/灰名单/聚类快照载荷改用 ECDSA P-256 签名，缺少签名、载荷被篡改或公钥不符一律拒绝写入；云端例外只推翻云端黑名单，不覆盖内置黑名单与用户自定义黑名单。新增知名良性注册域 Bloom 软豁免（约 10 万注册域，仅对「域名仿冒 / 拼写变体」降噪，不挡黑名单、不豁免多租户子域）；新增文案否定窗口与科普/教学标题豁免、标题「自称品牌 vs 提及品牌」权重区分。
+- **P2 · 本地二维码、欢迎页与透明度**：新增图片右键菜单「扫描二维码（本地解码）」：用户点击后后台读取图片字节（不带 Cookie）或回退到当前标签页截图，用随包 jsQR（Apache-2.0，仅打入后台 bundle）在本机解码；仅网盘 / 可执行文件 / 压缩包链接并入当前页检测并重判，其余内容只显示；图片与解码结果不出本机、不落盘，换路由即清。首次安装（仅 `reason=install`）打开欢迎页；新增公开透明度页 `docs/transparency/index.html`；Firefox manifest 改由 Chromium manifest 派生；离线主机名 n-gram 逻辑回归模型仅作开发参考，不随包、不进拦截主链。
+- **权限与数据面**：新增 `contextMenus` 权限（API 权限 **8 → 9 项**），只服务上述图片右键二维码菜单；**不新增第三方、不新增请求目标、不新增上送字段、不新增存储键**；二维码图片与解码内容全程本机处理。
+- **文档与测试**：README / PRIVACY（中英）/ 隐私页 / 4 份商店文案同步更新；新增门禁 `test-qr-scan`、`test-welcome`、`test-transparency`、`test-host-ml`、`test-manifest-derive`。版本号同步到 **v4.31.16**。
+
+**English**
+
+- **P0 · Registrable domain and corpus gate**: ships the complete Public Suffix List (ICANN + PRIVATE + wildcard/exception rules, `src/data/psl.js`) and unifies registrable-domain computation in `domain/net/host.js`; tenants under `github.io`, `weebly.com` and other multi-tenant platforms become separate registrable domains and no longer share domain-level linkage. Adds a local corpus evaluation and change gate (Tranco top 100k, held-out rank 100,001–120,000, Phishing Army; tooling and baselines live in `tools/data/` and are not shipped) plus `tools/audit-corpus.js`, `test-psl` and `test-corpus-audit`; the transparency page publishes the current numbers and reproduction commands.
+- **P1 · Cloud signatures and false-positive reduction**: cloud allow/block/gray/cluster payloads are now signed with ECDSA P-256; missing signatures, tampered payloads or mismatched public keys are rejected. Cloud exceptions override only the cloud blacklist — never the built-in or user custom blacklist. Adds a Bloom soft-exemption for well-known legitimate registrable domains (~100k domains; brand-impersonation / typo noise reduction only; never blocks blacklists and does not exempt multi-tenant subdomains), wording negation windows / educational-title exemptions, and title "self-claims a brand vs mentions a brand" weighting.
+- **P2 · Local QR scan, welcome page and transparency**: adds the image context-menu item "Scan QR code (local only)". The background fetches the image bytes (no cookies) or falls back to a screenshot of the visible tab and decodes locally with the bundled jsQR (Apache-2.0, background bundle only); only netdisk / executable / archive links are merged into the current page's analysis and re-scored, other content is only displayed. Images and results never leave the device or touch storage, and are cleared on route change. A welcome page opens on first install only (`reason=install`); adds the public transparency page `docs/transparency/index.html`; derives the Firefox manifest from the Chromium manifest; the offline hostname n-gram logistic-regression model is a development reference only and is not shipped or wired into the blocking path.
+- **Permissions and data plane**: adds the `contextMenus` permission (**8 → 9 API permissions**), used solely by the image right-click QR menu. **No new third parties, request targets, uploaded fields or storage keys**; QR images and decoded content stay on-device.
+- **Docs and tests**: README / PRIVACY (Chinese and English) / privacy page / all four store listings are updated; new gates `test-qr-scan`, `test-welcome`, `test-transparency`, `test-host-ml`, `test-manifest-derive`. Version bumped to **v4.31.16**.
+
+## 🕘 上一版（v4.30.16）：自动上报的完整页面地址与完整主机名子开关改为默认开启 / Full page URL and full hostname sub-switches for auto-report ON by default
 
 **中文**
 
@@ -645,7 +663,7 @@ A **refactor release** — no new detection capability. The changes are in code 
 |---|---|---|---|
 | **自定义例外**（你自己就能改） | 设置 →「规则与名单」→「自定义恶意域名黑名单」下方的**「自定义黑名单例外」**文本框，一行一个域名 | 只推翻**自定义黑名单** | 手滑把官网填进了自己的黑名单 |
 | **扩展内置例外**（随扩展发版） | `rules/iocs.js` 里的 `EXCEPTION_DOMAINS` 数组 | 推翻**扩展内置黑名单** | 内置名单与真实官网冲突，随版本修正 |
-| **云端例外**（作者下发，优先级最高） | 云端 `whitelist.json` 的 `exceptions` 数组，随云端名单同步到本地 | 推翻**云端黑名单** | 云端通配误伤一堆官网，需要热修、不必等发版 |
+| **云端例外**（作者下发，只推翻云端黑名单） | 云端 `whitelist.json` 的 `exceptions` 数组，随云端名单同步到本地 | 只推翻**云端黑名单**（2027-01-01 起不能放行内置黑名单 / 自定义黑名单） | 云端通配误伤一堆官网，需要热修、不必等发版 |
 
 判定顺序是固定的一条链，命中即停：
 
@@ -655,6 +673,8 @@ A **refactor release** — no new detection capability. The changes are in code 
 ```
 
 刻意**不让**自定义例外推翻云端 / 内置黑名单：否则钓鱼站只要骗你点一次「信任」，就能绕过整条防线。
+
+云端数据的能力边界（2027-01-01 起）：**云端例外只推翻云端黑名单**，不能放行内置黑名单（随包发布、经人工审核的确定性恶意域名）或你自定义的黑名单（你的明确意志）——云端数据只能收紧、不能放宽，即使云端误发或签名私钥泄露也解不开这两层。另外云端更新载荷现在必须带作者 ECDSA P-256 签名（Worker 与加密镜像同规则），缺签名 / 内容被改 / 公钥不符一律拒绝写入。
 
 **云端例外的粒度（2026-12-14）**：`exceptions` 里**显式写了 `www.`** 的条目只放行那一台主机，不再等价于主域及其全部子域。于是「黑名单写 `*.example.com` 拦整族、例外里逐台放行 `www.example.com` / `pay.example.com`」可以同时成立；不带 `www.` 的写法（`pay.example.com`）仍是后缀语义，连它的子域一起放行。白名单与黑名单里的 `www.` 保持旧语义（剥掉 = 整站），以免一次语法改动悄悄缩小既有名单的覆盖面。
 
@@ -761,7 +781,7 @@ SilverFoxBlocker/
 
 ## 🔑 权限说明
 
-`manifest.json` 只申请 **8 项 API 权限 + 1 项主机权限**，每一条都对应一个你能直接看到的动作，没有「先申请着、以后可能用」的权限。
+`manifest.json` 只申请 **9 项 API 权限 + 1 项主机权限**，每一条都对应一个你能直接看到的动作，没有「先申请着、以后可能用」的权限。
 
 | 权限 | 具体用在哪 | 申请理由 | 不授予的后果 | 外发数据 |
 |---|---|---|---|---|
@@ -773,6 +793,7 @@ SilverFoxBlocker/
 | `alarms` | ① 四组每日更新任务（OpenPhish / PhishDestroy / HaGeZi / 两份 AdBlock 格式名单共用一组），覆盖 **5 份**社区名单；② 「自动更新」云端名单的 24 小时同步；③ 「立即更新」一次性任务 | MV3 不允许常驻定时器，`setInterval` 在 SW 回收后失效 | 社区名单与云端名单都只能手动刷新 | 否 |
 | `webRequest` | **只读、非阻塞**监听真实导航的 302 跳转（`onBeforeRedirect`）做被动提前学习；**不阻断、不改写、不注入请求头**，因此不需要 `webRequestBlocking`；不再打开探测标签页 | `webNavigation` 只给顶层导航，看不到解析器跳转后的真实目标；同源端点后面的载荷域只能靠请求本身看见 | 「运行时取链」维度失效 | 否（不发往任何第三方） |
 | `declarativeNetRequest` | 默认关闭的「危险页网络级硬拦截」（开关在「检测拦截」页底部）：开启后仅对已判危（danger）主机按 `initiatorDomains` 对该页发起的框架 / XHR / fetch / other 等子资源下载型请求下发本地 block 规则（顶层 `main_frame` 导航一律放行，避免把 AdGuard / uBlock 等拦截扩展的「继续访问」顶成错误页；带 `regexFilter` 的 main_frame 规则已注释预留，先观察放行效果）；不读取请求或响应内容、不改写 URL 或请求头；主机表 `sfNetBlockHosts` 存 `storage.session`（关浏览器即清、单条 24h 过期），关闭开关或「完全放行」后立即清空规则 | 外部下载器（IDM 等）能绕过浏览器下载栈；只有网络层能在请求发出前阻断 | 关闭时维持原有页面层 / 下载栈拦截；开启后危险页的下载请求发不出去 | 否（规则仅在本机） |
+| `contextMenus` | 只增加一个图片右键菜单项「扫描二维码（本地解码）」：用户点击后由后台取该图片字节（`credentials: 'omit'`）或回退到当前标签页截图，本地解码（随包内置 jsQR，Apache-2.0）；解出的网盘 / 可执行文件 / 压缩包链接并入当前页面检测，其余内容只提示、不参与判定。图片与解码结果不出本机 | 浏览器只向申请该权限的扩展暴露图片右键菜单；它是用户主动触发二维码扫描的入口 | 右键菜单不出现，无法手动扫描页面里的网盘二维码（其余检测不受影响） | 否（全程本机） |
 | `host_permissions: <all_urls>` | ① 内容脚本在 `document_start` 注入所有 http(s) 页面做实时检测与下载拦截；② 后台请求 RDAP / ICP / 情报源 / 名单 CDN / 工具官网；③ 扩展页面直接读名单镜像（Gitee raw 不带 CORS 头也能读） | 投放站每天换域名，无法预先枚举主机；要把「任意站点」都纳入检测，只能申请全站主机权限 | 只能对固定站点生效，等于没有防护 | 请求目标由代码里的固定清单决定（见下一节），该权限本身不产生任何请求 |
 | `web_accessible_resources` | 页面内浮层加载打包字体 `fonts/SmileySans-Oblique.woff2`、搜索结果页折叠条加载打包图标 `icons/icon48.png`；「关于」页读 `sponsors.json` | 浮层渲染在第三方页面里，字体文件必须允许该页面请求 | 浮层回退系统字体，功能不受影响 | 否（只是把打包内静态文件暴露给页面，不含用户数据） |
 | `content_security_policy` | `script-src 'self'`、`object-src 'self'`；`connect-src 'self' https:` | 前者保证「不执行远程代码」由浏览器强制；后者是连接 HTTPS 接口所必需，**没有做域名白名单**，实际目标仍由代码固定清单决定 | —— | 否 |
@@ -789,7 +810,7 @@ SilverFoxBlocker/
    ```bash
    python tools/build_release.py
    ```
-   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v4.30.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
+   产出 `Release/SilverFoxBlocker/SilverFoxBlocker_v4.31.16.zip`：`background` 只有 `service_worker`，**不含** `background.scripts` 与 `browser_specific_settings`（那两个是 Firefox 线的东西，Chromium 的 MV3 会直接报错）。脚本会自检这两项，不合格直接报错、不产出「看起来成功」的包。
 
    只压**运行时**文件（`manifest.json` 必须在压缩包根目录，不能再套一层文件夹）。下列目录是开发/后端产物，**不要**打进包：`tools/`、`Cloud/`（密文快照）、`worker/` + `wrangler.toml`（Cloudflare Worker 后端）、`.bak_*` 与 `.bak/`、`.bg_*.js`、`.workbuddy/`。
    打包后核对：根目录第一层应只有 `manifest.json`、`background.js`、`crypto-helper.js`、`sponsors.json`、`content/`、`rules/`、`ui/`、`icons/`、`fonts/`、`_locales/`、`LICENSE`、`README.md`、`PRIVACY.md`。
@@ -1057,6 +1078,8 @@ curl -s -H "X-API-Key: $LIST_API_KEY" https://api.silverfoxblocker.dpdns.org/hea
 
 ## 🔒 隐私
 
+- **语料评测与透明度**：地址层误报 / 召回的官方语料数字、冻结基线、门禁预算与复现命令见 [docs/transparency/index.html](./docs/transparency/index.html)。
+
 - 检测、评分、名单比对与拦截全部在本地完成；不建立账号、不接入统计或崩溃上报，**不保存、不上传任何浏览历史**（评分时只读当前这一页的 URL 与 DOM，读完即弃，见 [PRIVACY.md §8.4](./PRIVACY.md)）。唯一的「自动跟随」是对**已判危**页面的同源跳转端点做一次后台重访（见《网络请求清单》第 3b 项）：不新增第三方、不附带任何本地数据，可在「拦截行为 → 运行时取链探测」关闭。
 - **可选自动上报（父开关默认关闭）**：在「检测拦截」页底部开启父开关后，才会把候选页的本地明细记在本机（`sfAutoReportStore`：主机、注册域、完整 URL（默认记录）、落地路径（不含查询串）、品牌 / 厂商标识、目标主机与 `sf-auto-1` 载荷；≤300 主机 × 5 指纹、14 天过期），并每日最多发一个批次到既有 Worker 的 `/auto-report`；批次含 1/2 态字段、明文注册域名 `siteDomain`（用于云端复核聚类是否误伤正常站）、每批轮换盐的主机哈希 `siteHostHash`，并默认附带 `reviewUrl`（完整 URL 含查询串）与 `siteHost`（完整主机名）——对应「自动上报附带完整页面地址（含查询串）」/「自动上报附带完整主机名」两个子开关 v4.30.16 起默认开启，可在「检测拦截」页单独关闭，关闭后不记录、不附带；`landing` / 品牌 / 厂商 / 发布者 / generator 原文等 0 态字段永不离机，主机 / 路径列表改传逐项哈希；Worker 原样存 KV 90 天、不发邮件。可在卡片上随时清空本地记录或关掉开关。
 - **会联网，但只发域名 / URL 或取公开名单**：默认开启的 RDAP / ICP 只发送**注册域名**；合作者官网名单（本地官网快照）默认每 15 天从 `site-directory-cache.pages.dev` 拉取一次公开 JSON（只发普通 GET，不带任何本地数据，可在设置页关闭）；威胁情报源（VirusTotal / GSB / URLhaus / NetAPI / FoxAPI）**默认关闭**，开启后发送当前页面的域名或 URL，绝不发送页面正文、Cookie、表单内容或任何标识符。完整清单见《网络请求清单》。
@@ -1120,7 +1143,7 @@ SilverFoxBlocker is a Manifest V3 extension for Chrome and Edge (Firefox has a s
 
 | Item | Value |
 |---|---|
-| Current version | v4.30.16 (`manifest.json` is the source of truth) |
+| Current version | v4.31.16 (`manifest.json` is the source of truth) |
 | Platforms | Chrome / Edge, Manifest V3 |
 | Permissions | 7 API permissions + host access to all sites |
 | Detection | 41 weighted signals, six lists (cloud / built-in / custom × allow / block), three exception layers |
@@ -1220,12 +1243,15 @@ Every permission maps to a feature you can see. Remove one and that feature disa
 | `notifications` | Native warning when a page is dangerous or a download is blocked, including in background tabs | An in-page banner is invisible if the tab is already gone |
 | `alarms` | Daily refresh of the five optional community blocklists, plus one-off "update now" jobs | MV3 forbids persistent timers |
 | `webRequest` | **Read-only, non-blocking** observation of the single hidden probe tab the extension opens on an already-blocked page, to see where a same-origin redirect endpoint lands | `webNavigation` only exposes top-level navigation and cannot see the resolver's own XHR / fetch |
+| `contextMenus` | Adds one right-click menu item on images ("Scan QR code (local only)"): on click the background fetches the clicked image (`credentials: 'omit'`) or falls back to a screenshot of the visible tab, decodes the QR locally with a bundled decoder (jsQR, Apache-2.0) and feeds a netdisk / executable / archive link into the current page check; anything else is only shown as a toast. The image and the decoded text never leave the device | The browser only exposes image context menus to extensions that request this permission; it is the user-initiated trigger for QR scanning | the menu item does not appear and page QR codes cannot be scanned manually (all other checks are unaffected) | No (local only) |
 | `host_permissions: <all_urls>` | Content script on every http(s) page at `document_start`; background requests to RDAP / ICP / intelligence / list CDN; reading public list mirrors without CORS headers | Delivery domains rotate daily and cannot be enumerated; a fixed host list would protect nothing. The permission itself makes no request |
 
 **Deliberately not requested:** `tabs`, `cookies`, `history`, `bookmarks`, `scripting`, `webRequestBlocking`, `nativeMessaging`, `identity`, `management`, `clipboardRead`, `clipboardWrite`, `geolocation`, `downloads.open`, `proxy`. In particular there is no blocking `webRequest` (`webRequestBlocking`); the optional, off-by-default `declarativeNetRequest` switch only generates local dynamic block rules for requests initiated by hosts already judged dangerous, and it never reads response bodies, rewrites URLs or injects headers.
 
 ## Privacy
 
+
+- **Corpus evaluation & transparency**: official address-layer false-positive / recall numbers, the frozen baseline, gate budgets and the reproduce command are published at [docs/transparency/index.html](./docs/transparency/index.html).
 The complete data flow — every request, every stored key, every third party, and a per-field justification for store review — is in [PRIVACY.md](./PRIVACY.md), which now carries a full English policy in addition to the Chinese one.
 
 A standalone, publicly reachable copy of the English policy — the page used for the store listing — is published from `docs/privacy/index.html` (GitHub Pages) and generated from `PRIVACY.md` by `tools/build_privacy_page.py`, so the two cannot drift apart.

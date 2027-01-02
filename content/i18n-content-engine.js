@@ -2,7 +2,7 @@
  * ⚠️ 本文件是构建产物，请勿直接编辑。
  *    源码：src/i18n/content-engine.js（+ src/i18n/lang.js、src/platform/browser.js）
  *    构建：node build/build.mjs
- *    版本：4.30.16
+ *    版本：4.31.16
  * 拆分前的单文件原件保留在 .bak/ 快照与 git 历史里。
  */
 (() => {
@@ -25,6 +25,7 @@
   var webNavigation = H.webNavigation;
   var scripting = H.scripting;
   var declarativeNetRequest = H.declarativeNetRequest;
+  var contextMenus = H.contextMenus;
 
   // src/i18n/lang.js
   var LANG_ZH = "zh_CN";
